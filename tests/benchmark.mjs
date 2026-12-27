@@ -20,6 +20,7 @@ try {
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas style="width:800px;height:400px"></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto('http://127.0.0.1:4198/bench')
+  const regressions=[]
   const cases=[['ballad',0,120,44100],['swing',2,100,48000],['runs',-2,144,32000],['ballad',0,120,44100,true]]
   if(process.env.LONG) cases.push(['ballad',0,120,22050,false,46])
   for(const [style,key,bpm,rate,mixed=false,bars=3] of cases) {
@@ -36,6 +37,16 @@ try {
     const scores=measure(ref,result,result.line,result.chords)
     console.log(JSON.stringify({style,mixed,bars,ms:result.ms,heapMiB:result.heapMiB,...scores}))
     await writeFile('test-results/'+style+(mixed?'-mix':'')+'.json',JSON.stringify(result))
+    // Keep collecting diagnostics for the other cases on a musical
+    // regression. Runtime and heap numbers remain device-dependent.
+    if(bars===3) {
+      const check=(ok,metric)=>{if(!ok) regressions.push({style,mixed,metric})}
+      check(scores.melody.recall===1 && scores.melody.f1>=.9,'melody')
+      check(scores.bass.recall===1 && scores.bass.f1>=.7,'bass')
+      check(scores.full.f1>=.9 && scores.full.repeats===0,'attacks')
+      check(scores.chordLabel===1 && scores.chordPitchSet===1,'chords')
+      check(scores.beatMs!==null && scores.beatMs<60 && scores.bpmError<2,'pulse')
+    }
     if(style==='ballad' && !mixed && bars===3) {
       for(const speed of [.25,1,1.25]) console.log('Roll',await page.evaluate(v=>window.sync(v),speed))
       if(process.env.AUDITION) for(const part of ['full','melody','bass','chords']) {
@@ -45,4 +56,5 @@ try {
       if(process.env.QUICK) break
     }
   }
+  assert.deepEqual(regressions,[],'Musical regression '+JSON.stringify(regressions))
 } finally { await browser?.close();await server.close() }

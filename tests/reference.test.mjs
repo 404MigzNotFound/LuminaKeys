@@ -20,7 +20,9 @@ for(const args of [['ballad',0,120],['swing',2,100],['runs',-2,144]]) {
     const line=scoreParts(ref.notes.filter(n=>n.role!=='voice'),tones).vocalLine
     const score=evaluate(ref.notes.filter(n=>n.role==='voice'),line)
     console.log(args[0],JSON.stringify(score))
-    assert.ok(score.f1>=.70)
+    assert.equal(score.missing,0)
+    assert.equal(score.extra,0)
+    assert.equal(score.f1,1)
   })
 }
 test('three minutes of silent PCM produce no vocal or anti-phase artifacts',()=>{
