@@ -103,6 +103,14 @@ try {
   // Count actual long stereo PCM voices, independently of UI loading labels.
   await page.addInitScript(() => {
     window.c5Strikes = 0
+    window.sampleAttempts=0
+    // One transient failure on a cold start must not poison the cache.
+    const fetchAsset=window.fetch
+    window.fetch=function(url,...args) {
+      if(String(url).endsWith('/60-11.mp3') && ++window.sampleAttempts===1)
+        return Promise.resolve(new Response('',{status:503}))
+      return fetchAsset.call(this,url,...args)
+    }
     window.recordingPlays = 0
     const objectURL = URL.createObjectURL
     URL.createObjectURL = function(blob) {
@@ -161,6 +169,7 @@ try {
   }
   await button('Audio mixer').click()
   await page.getByText('Acoustic samples').waitFor({ timeout: 20000 })
+  await page.waitForFunction(()=>window.sampleAttempts>=2)
   await button('Soft Piano').click()
   await button('Grand Piano').click()
   await button('Close').click()

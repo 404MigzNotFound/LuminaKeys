@@ -414,7 +414,8 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands): Song 
         if(Math.abs(line[j].pitchMidi-n.pitchMidi)===1){adjacent=true;break}
       }
       const level=adjacent ? .48 : n.pitchMidi<36 ? .58 : n.pitchMidi<48 ? .71 : .76
-      n.amplitude*=under ? level : .89
+      const treble=under && n.pitchMidi>line[i].pitchMidi+9 && (n.confidence??1)<.58
+      n.amplitude*=under ? level*(treble?.62:1) : .89
     }
   }
   if(voiced && hands!=='Both') selected=selected.filter(n=>n.hand===hands)

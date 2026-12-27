@@ -1,5 +1,5 @@
 import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
-import { trimLeadIn } from './trim.ts'
+import { ceilingCurve, trimLeadIn } from './trim.ts'
 import { limitedMemory } from './device.ts'
 import { clamp } from './music.ts'
 import type { Instrument } from './transport.ts'
@@ -40,7 +40,9 @@ interface Voice {
 // Decode only the working set. Manual and automatic playback share the PCM
 // buffer but have separate release groups, even if they play the same note.
 export class Piano implements Instrument {
-  private limiter = new Compressor(-13, 3).toDestination()
+  private limiter = new Compressor(-13, 3)
+  private ceiling = getContext().createWaveShaper()
+  private retryAt = new Map<string,number>()
   private output = new Gain(.78).connect(this.limiter)
   private room = new Reverb({ decay: 1.9, preDelay: .014, wet: .13 }).connect(this.output)
   private meter = getContext().createAnalyser()
@@ -86,6 +88,9 @@ export class Piano implements Instrument {
 
   constructor() {
     getContext().lookAhead = .012
+    this.ceiling.curve=ceilingCurve()
+    this.limiter.connect(this.ceiling)
+    this.ceiling.connect(getContext().rawContext.destination)
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
     // A speculative warm set alone can evict the first chord on a 38 MiB
@@ -103,9 +108,9 @@ export class Piano implements Instrument {
   }
 
   monitor(node:AudioWorkletNode) {
-    this.limiter.connect(node)
+    this.ceiling.connect(node)
     node.connect(getContext().rawContext.destination)
-    return () => { this.limiter.disconnect(node); node.disconnect() }
+    return () => { this.ceiling.disconnect(node); node.disconnect() }
   }
 
   unlock() { return start() }
@@ -128,7 +133,7 @@ export class Piano implements Instrument {
   private want(name: string, priority: 'strike' | 'phrase' | 'background' = 'background') {
     const loaded = this.cache.get(name)
     if (loaded) { loaded.last = performance.now(); return loaded }
-    if (this.closed || this.pending.has(name)) return
+    if (this.closed || this.pending.has(name) || (this.retryAt.get(name)??0)>performance.now()) return
     if (priority === 'strike') this.upcoming = new Set([name, ...this.upcoming])
     else if (priority === 'phrase') this.upcoming.add(name)
     else this.queued.add(name)
@@ -145,13 +150,28 @@ export class Piano implements Instrument {
       if (this.pending.has(key) || this.cache.has(key)) continue
       this.pending.add(key)
       ++this.busy
-      void this.decode(key).catch(() => {
+      void this.loadSample(key).catch(() => {
+        this.retryAt.set(key,performance.now()+2500)
         if (!this.closed && !this.failed) { this.failed = true; this.onStatus() }
       }).finally(() => {
         this.pending.delete(key)
         --this.busy
         this.pump()
       })
+    }
+  }
+
+  private async loadSample(key:string) {
+    try { await this.decode(key) }
+    catch (error) {
+      if(this.closed) throw error
+      await new Promise(resolve=>setTimeout(resolve,160))
+      if(!this.closed) await this.decode(key)
+    }
+    this.retryAt.delete(key)
+    if(!this.closed && this.failed && this.ready && !this.retryAt.size) {
+      this.failed=false
+      this.onStatus()
     }
   }
 
@@ -227,11 +247,16 @@ export class Piano implements Instrument {
   // Warm upcoming notes without waiting for the slower AI worker or a full bank.
   prefetch(m: number, velocity: number) {
     const root = rootOf(m)
-    const key = root + '-' + layerOf(this.response(velocity, false))
+    const v=this.response(velocity,false)
+    const key = root + '-' + layerOf(v)
     this.requested.delete(key)
     this.requested.add(key)
     if (this.requested.size > 12) this.requested.delete(this.requested.values().next().value!)
     this.want(key,'phrase')
+    if(!this.small) {
+      const blend=[.37,.59,.79].findIndex(x=>Math.abs(x-v)<.025)
+      if(blend>=0) for(const layer of dynamics.slice(blend,blend+2)) this.want(root+'-'+layer)
+    }
     this.want('up-' + root)
     if (root <= 87) this.want('ring-' + root)
   }
@@ -326,7 +351,12 @@ export class Piano implements Instrument {
     }
     const tail = (m < 55 ? .46 : .27) * (this.preset === 'Cinematic Piano' ? 1.6 : 1)
     const voice:Voice = { entries:[], stops:[], pitch:m, channel, manual, lead, down:true, start:when-offset, velocity:v, tail }
-    const gain = .12 + .78*v**1.25
+    // Leave headroom for coincident accompaniment while the lead stays
+    // articulated. Use scheduled times, independent of the polling interval.
+    let simultaneous=0
+    if(!manual && !lead) for(const voice of this.voices.values())
+      if(!voice.manual && Math.abs(voice.start-when)<.045) simultaneous++
+    const gain=(.12+.78*v**1.25)/Math.sqrt(1+.11*Math.max(0,simultaneous-2))
     const play = (e:Entry|undefined, amount:number) => {
       if (e) { e.last=performance.now(); voice.entries.push(e) }
       if (manual) {
@@ -429,5 +459,6 @@ export class Piano implements Instrument {
     this.meter.disconnect()
     this.output.dispose()
     this.limiter.dispose()
+    this.ceiling.disconnect()
   }
 }

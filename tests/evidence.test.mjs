@@ -56,3 +56,14 @@ test('unstable upper breakthrough between close notes is distinct from an articu
   line[1].onsetDip=.06
   assert.equal(scoreParts([],line).vocalLine.length,3)
 })
+
+import {ceilingCurve} from '../src/trim.ts'
+test('sampler safety curve has unity low-level response, a monotone knee and bounded peaks',()=>{
+  const curve=ceilingCurve()
+  assert.equal(curve[2048],0)
+  for(let i=1;i<curve.length;i++){
+    assert.ok(curve[i]>curve[i-1] && Math.abs(curve[i])<.98)
+    assert.equal(Math.abs(curve[i]),Math.abs(curve[curve.length-1-i]))
+    if(Math.abs(i-2048)<=1500) assert.equal(curve[i],i/2048-1)
+  }
+})

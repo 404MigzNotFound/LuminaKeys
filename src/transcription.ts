@@ -1,5 +1,5 @@
 import { transients, type Pulse } from './evidence.ts'
-import { clamp, endOf } from './music.ts'
+import { clamp, endOf, lowerBound } from './music.ts'
 import type { Note } from './music.ts'
 import { clean } from './arrange.ts'
 
@@ -504,6 +504,78 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?
   return restoreReleases(removeLockedOctaves(confirmed,pcm),pcm,joined)
 }
 
+// Long ringing chords have beating partials. Their local phases can
+// diverge even though no new hammer was heard. Require a strong onset,
+// sustained energy, a falling envelope and multiple recurring detections.
+// A fresh broadband attack, a rest or an independently rising tone ends it.
+export function ringingChords(notes:Note[],pcm:Float32Array,pulses:Pulse[]) {
+  const keys=notes.map(n=>({...n}))
+  const rms=(time:number,width=.11)=>{
+    const a=Math.max(0,Math.round(time*sampleRate)), b=Math.min(pcm.length,a+Math.round(width*sampleRate))
+    let sum=0
+    for(let i=a;i<b;i++) sum+=pcm[i]**2
+    return Math.sqrt(sum/Math.max(1,b-a))
+  }
+  const energy=(n:Note,at:number)=>tonalSupport(pcm,{...n,startTimeSeconds:at,durationSeconds:.11})*rms(at)**2
+  for(let i=0;i<pulses.length;i++) {
+    const pulse=pulses[i], at=pulse.time
+    if(pulse.strength<7) continue
+    let j=i+1
+    while(j<pulses.length && pulses[j].strength<3) j++
+    const until=Math.min(at+8,pcm.length/sampleRate,pulses[j]?.time??Infinity)
+    if(until-at<1.65) continue
+    const first=rms(at,.3),last=rms(until-.32,.29)
+    if(first<.015 || last>first*.57) continue
+    let continuous=true,prev=first
+    for(let t=at+.22;t<until-.12;t+=.12) {
+      const v=rms(t,.12)
+      if(v<first*.012 || v>prev*2 || v>first*1.75) {continuous=false;break}
+      prev=v
+    }
+    if(!continuous) continue
+    const from=lowerBound(keys,Math.max(0,at-.065))
+    const end=lowerBound(keys,until-.055)
+    const cluster=keys.slice(from,end).filter(n=>!n.lead)
+    if(cluster.length<5 || new Set(cluster.map(n=>n.pitchMidi)).size<2) continue
+    const voices=new Map<number,Note>()
+    for(const n of cluster) {
+      const start=n.startTimeSeconds
+      const attack=Math.max(energy(n,at+.015),energy(n,at+.12))
+      if(attack<first*first*.004) continue
+      const value=energy(n,start)
+      if(start-at>.1 && value>attack*4) continue
+      const held=voices.get(n.pitchMidi)
+      if(held && start-endOf(held)<.34 && value<attack*3.5) {
+        held.durationSeconds=Math.max(endOf(n),endOf(held))-held.startTimeSeconds
+        n.durationSeconds=0
+      } else {
+        // A quieter partial may cross the detector threshold only towards
+        // the end. Do not strike it there if it was stronger at onset, is
+        // already ringing before the detection, and has no independent rise.
+        if(!held && start-at>1 && attack>value*3 && energy(n,start-.15)>value*.28 &&
+           (n.confidence??1)<.68 && !pulses.slice(i+1,j).some(p=>p.strength>2.6 && Math.abs(p.time-start)<.06)) {
+          n.durationSeconds=0
+          continue
+        }
+        if(!held && start-at>.08 && start-at<.8 && attack>first*first*.025) {
+          n.durationSeconds=endOf(n)-at
+          n.startTimeSeconds=at
+        }
+        voices.set(n.pitchMidi,n)
+      }
+    }
+    // Very quiet pre-echo followed by the same much louder key.
+    if(rms(at-.28,.22)<first*.1) {
+      for(let k=from-1;k>=0 && keys[k].startTimeSeconds>=at-.42;k--) {
+        const n=keys[k]
+        if(!n.lead && voices.has(n.pitchMidi) && (n.confidence??1)<.6 && n.durationSeconds<.42 &&
+          endOf(n)<at+.065 && rms(n.startTimeSeconds,Math.min(.085,at-n.startTimeSeconds-.015))<.1*first) n.durationSeconds=0
+      }
+    }
+  }
+  return keys.filter(n=>n.durationSeconds>0).sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
+}
+
 export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, side?:Float32Array, pulses:Pulse[]=transients(pcm,sampleRate)) {
   let pulse=0
   const attacks = new Set<Note>()
@@ -544,5 +616,5 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, 
     prior.set(note.pitchMidi,note)
   }
   const notes = removePartialTails(clean(accepted,attacks),pcm)
-  return stabilizeChords(stabilizeBass(notes,pcm),pcm,false,side)
+  return ringingChords(stabilizeChords(stabilizeBass(notes,pcm),pcm,false,side),pcm,pulses)
 }

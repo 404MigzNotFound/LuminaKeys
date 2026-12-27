@@ -21,3 +21,16 @@ test('vibrato within a key stays continuous while four separately struck notes s
   assert.equal(stabilizeChords(notes,pcm(false)).length,1)
   assert.equal(stabilizeChords(notes,pcm(true)).length,4)
 })
+
+import {ringingChords} from '../src/transcription.ts'
+import {transients} from '../src/evidence.ts'
+test('beating chord tails do not retrigger, while separately struck chords remain independent',()=>{
+  const notes=Array.from({length:8},(_,i)=>chord([48,52,55]).map(n=>({...n,startTimeSeconds:i*.32,durationSeconds:.3}))).flat()
+  const audio=repeat=>Float32Array.from({length:Math.round(2.56*22050)},(_,i)=>{
+    const t=i/22050,u=repeat?t%.32:t
+    return .18*[48,52,55].reduce((sum,p)=>sum+Math.sin(2*Math.PI*440*2**((p-69)/12)*u),0)*Math.exp(-(repeat?9:.7)*u)
+  })
+  const sustained=audio(false),struck=audio(true)
+  assert.equal(ringingChords(notes,sustained,transients(sustained,22050)).length,3)
+  assert.equal(ringingChords(notes,struck,transients(struck,22050)).length,24)
+})

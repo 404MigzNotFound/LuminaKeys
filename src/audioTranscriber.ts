@@ -1,10 +1,11 @@
+import { transients } from './evidence.ts'
 import { rhythmOf } from './rhythm.ts'
 import { chordsOf } from './harmony.ts'
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
 import { residual, scoreParts } from './lead.ts'
 import { beatOf } from './arrange.ts'
-import { monoForPitch, sampleRate, stabilizeBass, stabilizeChords, stereoEvidence } from './transcription.ts'
+import { monoForPitch, sampleRate, ringingChords, stabilizeBass, stabilizeChords, stereoEvidence } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
 const leadVersion = 10
@@ -84,9 +85,10 @@ export class AudioTranscriber {
     const bed = song.accompaniment ?? song.notes.filter(n=>!n.lead)
     const tracked = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : undefined
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
-    const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true,tracked?.side)
+    const cues=transients(pcm,sampleRate)
+    const accompaniment=ringingChords(stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true,tracked?.side),pcm,cues)
     const parts = scoreParts(accompaniment,tracked?.line ?? song.vocalLine ?? song.notes.filter(n=>n.lead))
-    const updated = {...song,...parts,instruments:accompaniment,tracked:tracked?.line ?? song.tracked,...rhythmOf(parts.notes,song.duration),
+    const updated = {...song,...parts,instruments:accompaniment,tracked:tracked?.line ?? song.tracked,...rhythmOf(parts.notes,song.duration,cues),
       bassReviewed:true,leadVersion,chords:chordsOf(accompaniment,song.beat)}
     this.reviewed.set(song,updated)
     return updated

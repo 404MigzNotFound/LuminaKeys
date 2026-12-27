@@ -15,3 +15,13 @@ export function trimLeadIn(pcm:AudioBuffer) {
   }
   return first===length ? 0 : Math.max(0,first-Math.round(.002*pcm.sampleRate))
 }
+
+// Transparent through ordinary playing levels. A smooth knee after the
+// compressor caps the first transient even on a dense fortissimo chord.
+export function ceilingCurve() {
+  return Float32Array.from({length:4097},(_,i)=>{
+    const x=i/2048-1
+    const level=Math.abs(x)
+    return level<=.76 ? x : Math.sign(x)*(.76+.22*Math.tanh((level-.76)/.22))
+  })
+}
