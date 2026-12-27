@@ -46,6 +46,8 @@ interface Profile {
   seconds: number
   history: Session[]
   best: Record<string, number>
+  assisted: Record<string, number>
+  timed: Record<string, number>
   daily: number
   count: number
 }
@@ -63,7 +65,7 @@ function yesterday() {
 const profileKey = 'lumina-keys:profile:1'
 function initial(): Profile {
   const empty: Profile = { lists: [], recent: [], favorites: [], xp: 0, streak: 0, last: '',
-    correct: 0, seconds: 0, history: [], best: {}, daily: 0, count: 0 }
+    correct: 0, seconds: 0, history: [], best: {}, assisted: {}, timed: {}, daily: 0, count: 0 }
   try { return { ...empty, ...JSON.parse(localStorage.getItem(profileKey) || '{}') } }
   catch { return empty }
 }
@@ -72,7 +74,7 @@ export const challenge = 25
 export const badges = (p: Profile) => [
   ['First take',p.correct > 0], ['Centurion',p.correct >= 100],
   ['Three days',p.streak >= 3], ['Flawless',Object.values(p.best).includes(100)],
-  ['Lesson graduate',lessons.every(s => p.best[idOf(s)] >= 80)],
+  ['Lesson graduate',lessons.every(s => Math.max(p.best[idOf(s)] ?? 0,p.assisted[idOf(s)] ?? 0) >= 80)],
 ] as const
 
 export function useLibrary() {
@@ -118,10 +120,17 @@ export function useLibrary() {
       const xp = 2 * take.correct + take.perfect + (daily >= challenge && before < challenge ? 50 : 0)
       const session: Session = { ...take, title:s.title, song:id, date:now, day:current, xp, mode }
       const best = { ...p.best }
-      if (take.completed && full) best[id] = Math.max(best[id] || 0,take.accuracy)
+      const assisted={...p.assisted}, timed={...p.timed}
+      if (take.completed && full) {
+        const result=take.assisted ? take.accuracy : Math.min(take.accuracy,take.timing ?? take.accuracy)
+        const part=take.assisted ? assisted : timed
+        part[id]=Math.max(part[id] ?? 0,result)
+        // Retain legacy bests without assigning a timing grade to old takes.
+        if (!take.assisted) best[id]=Math.max(best[id] ?? 0,result)
+      }
       return { ...p, daily, count:p.count+1, correct:p.correct+take.correct, seconds:p.seconds+take.seconds,
         streak: take.correct ? (same ? p.streak : p.last === prior ? p.streak+1 : 1) : p.streak,
-        last:take.correct ? current : p.last, best, xp:p.xp+xp, history:[session,...p.history].slice(0,100) }
+        last:take.correct ? current : p.last, best, assisted, timed, xp:p.xp+xp, history:[session,...p.history].slice(0,100) }
     })
   }, [])
   const all = [...demos,...custom,...lessons]

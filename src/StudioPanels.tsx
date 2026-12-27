@@ -6,7 +6,7 @@ import { arrange, keyOf, lessons } from './arrange.ts'
 import type { Difficulty, Hands } from './arrange.ts'
 import { badges, challenge, saveOffline, today } from './library.ts'
 import type { Library } from './library.ts'
-import { clamp, clock, idOf, nameOf, songFromNotes } from './music.ts'
+import { audioScore, clamp, clock, idOf, nameOf, songFromNotes } from './music.ts'
 import type { Note, Song } from './music.ts'
 import { presets } from './piano.ts'
 import type { Piano } from './piano.ts'
@@ -30,6 +30,7 @@ function Toggle({ name, value, change, detail }: {
 export function Sound({ piano, update }: { piano:Piano, update:()=>void }) {
   return <>
     <h3 className="row-title">Yamaha C5 <small>{piano.ready ? 'Acoustic samples' : piano.failed ? 'Synth fallback' : 'Loading samples…'}</small></h3>
+    <small>Recent samples ready {piano.coverage}% · Alternate sounds used {piano.fallbacks} times</small>
     <div className="presets">{presets.map(p =>
       <button key={p} aria-pressed={piano.preset === p} onClick={() => {
         piano.setPreset(p)
@@ -154,20 +155,21 @@ export function Progress({ lib, song, select }: { lib:Library, song:Song, select
     </div>
     <div className="panel-unit">
       <h3 className="row-title"><span className="truncate">{song.title}</span> <small>{best}% mastery</small></h3>
+      <p>With help {p.assisted[idOf(song)] ?? 0}% · In time {p.timed[idOf(song)] ?? 0}%</p>
       <progress max={100} value={best}/>
-      <p>Best recent take {Math.max(0,...records.map(r=>r.accuracy))}% · Mastery uses complete, two-hand original arrangements.</p>
+      <p>Best recent take {Math.max(0,...records.map(r=>r.accuracy))}% · New mastery scores require timed practice of the complete original arrangement with both hands.</p>
     </div>
     <h3>Achievements</h3>
     <div className="badges">{badges(p).map(([name,earned])=>
       <span key={name} className={earned?'earned':''}><Trophy size={14}/>{name}{!earned && ' · locked'}</span>)}</div>
     <h3>Guided lessons</h3>
     {lessons.map((s,i) => <button key={i} className="history-row" onClick={()=>select(s)}>
-      <span>{i+1}. {s.title}</span><small>{p.best[idOf(s)] ?? 0}%</small><ChevronRight size={16}/></button>)}
+      <span>{i+1}. {s.title}</span><small>{Math.max(p.best[idOf(s)] ?? 0,p.assisted[idOf(s)] ?? 0)}%</small><ChevronRight size={16}/></button>)}
     <h3 className="mt-5">History</h3>
     <p>{p.correct} notes correct · {clock(p.seconds)} of scored playback</p>
     {!p.history.length && <p>Finish a song or section with scoring enabled to save a take.</p>}
     {p.history.map(session=><div className="history-row" key={session.date}>
-      <span className="truncate">{session.title}<small className="block">{new Date(session.date).toLocaleDateString()} · {session.mode}</small></span>
+      <span className="truncate">{session.title}<small className="block">{new Date(session.date).toLocaleDateString()} · {session.mode}{session.assisted ? ' · Wait' : session.timing!==undefined ? ' · '+session.timing+'% on time' : ''}</small></span>
       <span>{session.accuracy}%</span><small>+{session.xp} XP</small></div>)}
   </>
 }
@@ -187,20 +189,22 @@ export function Practice({ song, t, difficulty, hands, apply, listen, update, se
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
     <Segments options={['Original','Intermediate','Beginner'] as const} value={level} pick={setLevel}
-      labels={song.kind === 'Audio' ? {Original:'Full score',Intermediate:'Bass + lead',Beginner:'Melody'} : undefined}/>
+      labels={audioScore(song) ? {Original:'Full score',Intermediate:'Bass + lead',Beginner:'Melody'} : undefined}/>
     <Segments options={['Both','Left','Right'] as const} value={side} pick={setSide}/>
     <button className="primary w-full" disabled={!preview.notes.length} onClick={()=>apply(level,side)}>
       {preview.notes.length ? 'Practice ' + preview.notes.length + ' notes' : 'No notes for this hand'}
     </button>
-    {song.kind === 'Audio' ?
+    {audioScore(song) ?
       <p>Full score keeps the bass, chords and lead. Melody is optional one-note practice. Use Edit notes to check uncertain pitches.</p> :
       <p>Beginner keeps one line. Intermediate keeps a bass and melody. Hand and finger assignments are suggestions.</p>}
     <div className="panel-unit">
-      <Toggle name="Score my playing" value={t.coaching} detail="Perfect, Good, Early, Late or Miss" change={v=>{t.setCoach(v);update()}}/>
-      <Toggle name="Increase speed" value={t.autoSpeed} detail="Add 0.05× after a 90% take with at least 3 hits"
+      <Toggle name="Score my playing" value={t.coaching} detail={t.wait ? 'Correct notes count without a timing grade.' : 'Perfect, Good, Early, Late or Miss'} change={v=>{t.setCoach(v);update()}}/>
+      <Toggle name="Increase speed" value={t.autoSpeed} detail="Add 0.05× after two timed takes with 90% pitch, 85% rhythm and at least 3 targets each."
         change={v=>{ t.autoSpeed=v; if(v)t.setCoach(true);update() }}/>
       <Toggle name="Finger numbers" value={t.fingers} detail="1 is your thumb, 5 is your little finger" change={v=>{ t.fingers=v;t.visualRevision++;update() }}/>
-      <Toggle name="Mic Wait mode" value={t.ear} detail="Play the matching keys on a real piano to advance." change={listen}/>
+      <Toggle name="Full-range MIDI" value={t.fullRange} detail="Match original octaves on an 88-key controller. Turn off for compact keys."
+        change={v=>{ t.setFullRange(v); update() }}/>
+      <Toggle name="Mic Wait mode" value={t.ear} detail="Use headphones. Allow a second of quiet, then play each key. Try octave notes separately." change={listen}/>
     </div>
     <h3 className="row-title">Loop section <small>{clock(a)} – {clock(b)}</small></h3>
     <div className="section-fields">
@@ -220,7 +224,7 @@ export function Practice({ song, t, difficulty, hands, apply, listen, update, se
       <button className="secondary" onClick={download}><Download/>Export MIDI</button>
     </div>
     <p>Editing uses the full score. MIDI exports the active arrangement.</p>
-    {song.kind === 'Audio' && song.source && <button className="secondary w-full mt-4" onClick={reanalyze}>
+    {audioScore(song) && song.source && <button className="secondary w-full mt-4" onClick={reanalyze}>
       <Sparkles/>Remove vocals and save a new full score</button>}
     <button className="secondary w-full mt-4" onClick={()=>select(lessons[0])}><Sparkles/>Start beginner lessons</button>
   </>
@@ -249,7 +253,7 @@ export function Editor({ song, time, save, audition }: {
   function commit() {
     const length = notes.reduce((max,n)=>Math.max(max,n.startTimeSeconds+n.durationSeconds),song.duration)
     save({ ...songFromNotes(title.trim(), 'Edited score', notes.slice(), length, song.beat, 'Edit', song.source),
-      backing:song.backing })
+      originKind:song.originKind ?? song.kind, backing:song.backing, pedals:song.pedals, meter:song.meter, grid:song.grid })
   }
   return <>
     <input className="search" value={title} maxLength={100} aria-label="Score title" onChange={e=>setTitle(e.target.value)}/>
@@ -267,6 +271,13 @@ export function Editor({ song, time, save, audition }: {
       <label>Hand<select value={n.hand ?? 'Auto'} onChange={e=>patch({hand:e.target.value==='Auto'?undefined:e.target.value as Note['hand']})}>
         <option>Auto</option><option>Left</option><option>Right</option>
       </select></label>
+      <label>Finger<select value={n.finger ?? ''} onChange={e=>patch({finger:Number(e.target.value)||undefined})}>
+        <option value="">Auto</option>{[1,2,3,4,5].map(i=><option key={i}>{i}</option>)}
+      </select></label>
+      {n.confidence!==undefined && <label>Detection strength <small>{Math.round(n.confidence*100)}%</small>
+        <button className="secondary" disabled={!notes.some(x=>(x.confidence ?? 1)<.5)}
+          onClick={()=>{for(let i=1;i<=notes.length;i++){const j=(cursor+i)%notes.length
+            if ((notes[j].confidence ?? 1)<.5) { setCursor(j); break }}}}>Next uncertain note</button></label>}
       <label>Start (s)<input type="number" min={0} step={.01} value={+n.startTimeSeconds.toFixed(3)}
         onChange={e=>{
           const startTimeSeconds = clamp(Number(e.target.value),0,Math.max(0,song.duration-.05))

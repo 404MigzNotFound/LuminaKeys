@@ -168,3 +168,34 @@ progress { width:100%; height:8px; margin:10px 0 0; accent-color:var(--lilac); }
 @media(max-width:350px) {
   .listen-part { display:none; }
 }
+
+.first-note {
+  position:absolute; top:62px; left:50%; transform:translateX(-50%); display:flex; align-items:center;
+  border:1px solid #8a6abb; border-radius:12px; background:#211a36f5; box-shadow:0 5px 25px #07071070;
+  white-space:nowrap; font-size:14px;
+}
+.first-note button,.lesson-actions button { display:flex; align-items:center; gap:8px; padding:0 13px; min-height:44px; color:#e1d5ff; }
+.first-note button:last-child { padding:0 14px; color:#c4b7de; }
+.first-note button:hover,.lesson-actions button:hover { background:#ffffff0e; border-radius:10px; }
+.instruction,.take-result { flex-direction:column; gap:4px; text-align:center; max-width:min(360px,84%); top:55px; }
+.instruction>span,.lesson-actions { display:flex; align-items:center; gap:7px; justify-content:center; }
+.instruction small { color:#ddd2ff; font-size:12px; line-height:1.4; }
+.take-result { width:max-content; }
+.lesson-actions { flex-wrap:wrap; gap:4px; }
+.lesson-actions button { background:#ffffff0a; font-size:12px; border-radius:7px; padding:0 8px; }
+.lesson-actions button:last-child { background:#bca2ff; color:#221435; }
+.source-choice { margin:12px 0; }
+@media (max-width:700px) {
+  .first-note { top:52px; font-size:13px; }
+  .studio-nav button { touch-action:manipulation; }
+  .score-strip { pointer-events:auto; max-width:55%; }
+  .instruction,.take-result { top:49px; }
+  .instruction small { font-size:11px; }
+  .instruction ~ .score-strip .score-part { display:none; }
+  .instruction ~ .score-strip { left:auto; right:6px; bottom:40%; }
+}
+@media (max-height:560px) and (orientation:landscape) {
+  .first-note,.instruction,.take-result { top:8px; max-width:46%; }
+  .instrument:has(.part-switch) .instruction { top:40px; }
+  .lesson-actions button { min-height:32px; }
+}

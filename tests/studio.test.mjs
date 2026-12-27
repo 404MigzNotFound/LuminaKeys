@@ -178,6 +178,14 @@ test('A/B loops, score completion, automatic progression and two pedal sources',
   }
   t.tick(1900)
   assert.equal(t.time,.2)
+  assert.equal(t.speed,1)
+  // A second clean pass earns the increase, even on a short A/B loop.
+  for (const [m,now] of [[60,1900],[62,2100],[64,2300]]) {
+    t.tick(now)
+    t.press('key',m,.7,now)
+    t.release('key')
+  }
+  t.tick(2800)
   assert.equal(t.speed,1.05)
   assert.equal(summary.accuracy,100)
   assert.equal(summary.completed,false)

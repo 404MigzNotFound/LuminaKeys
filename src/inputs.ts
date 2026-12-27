@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react'
-import { keyboardPitch, pianoPitch } from './music.ts'
+import { keyboardPitch } from './music.ts'
 import type { Transport } from './transport.ts'
 
 export function useInputs(t: Transport, octave: RefObject<number>, shift: (step: number) => void,
@@ -22,7 +22,7 @@ export function useInputs(t: Transport, octave: RefObject<number>, shift: (step:
       if (p === undefined) return
       e.preventDefault()
       unlock()
-      t.press('kbd:' + e.code, p)
+      t.press('kbd:' + e.code, p, .75, e.timeStamp)
     }
     const up = (e: KeyboardEvent) => {
       if (e.code === 'Space') t.pedal('space', false)
@@ -59,9 +59,9 @@ export function useInputs(t: Transport, octave: RefObject<number>, shift: (step:
           const [status, n, v] = event.data
           const command = status & 240
           const prefix = 'midi:' + input.id + ':' + (status & 15) + ':'
-          if (command === 144 && v > 0) t.press(prefix + n, pianoPitch(n), v / 127)
+          if (command === 144 && v > 0) t.press(prefix + n, n, v / 127, event.timeStamp ?? performance.now())
           else if (command === 128 || command === 144) t.release(prefix + n)
-          else if (command === 176 && n === 64) t.pedal(prefix, v >= 64)
+          else if (command === 176 && n === 64) t.pedal(prefix, v >= 64, v / 127)
           else if (command === 176 && (n === 120 || n === 123)) t.clearHands(prefix)
         }
       }

@@ -6,7 +6,7 @@ Learn from an MP3, WAV, MIDI file, microphone performance, or a built-in score. 
 
 ## Start playing
 
-Select **Library** to choose a song. The demos are beginner arrangements of Moonlight Sonata, Ode to Joy and Twinkle, Twinkle, Little Star. The first is a study transposed to A minor. For a guided start, choose **Progress → First five notes**.
+Select **Library** to choose a song. The demos are beginner arrangements of Moonlight Sonata, Ode to Joy and Twinkle, Twinkle, Little Star. The first is a study transposed to A minor. On your first visit, tap **Play my first note** to start at middle C. Open **Progress → First five notes** to return. On a phone the lesson zooms in on the keys you need. The zoom button restores the full keyboard.
 
 Play when a bar reaches its matching key. The default colors are purple for left hand and cyan for right hand. Imported recordings use an estimated hand split that can cross middle C. Tap the keys, play a MIDI keyboard or use the two chromatic computer rows.
 
@@ -29,22 +29,22 @@ Open **Audio mixer** for Grand Piano, Soft Piano, Bright Piano or Cinematic Pian
 
 The [Salamander Grand Piano v3](https://archive.org/details/SalamanderGrandPianoV3) was recorded by Alexander Holm. We use the [FLAC edition remapped by kinwie](https://github.com/sfzinstruments/SalamanderGrandPiano) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Lumina Keys selects pitches and dynamic layers, trims silence and tails, fades and peak-matches them and encodes stereo MP3s. See [recording credits](public/credits.txt).
 
-The bank has 84 sustained recordings (21 roots at four strengths), 21 key releases, 18 resonance recordings and two pedal sounds. Tone.js Sampler repitches neighboring notes. The engine loads the initial register first, anticipates upcoming notes and reuses decoded buffers across manual and tutorial playing. A lightweight synth covers cold starts and unavailable samples. The bank is about 19.5 MiB compressed. Decoded audio uses a larger working set with eviction of idle samples and lower memory targets on devices reporting 4 GB of RAM or less.
+The bank has 84 sustained recordings (21 roots at four strengths), 21 key releases, 18 resonance recordings and two pedal sounds. Manual keys use Tone.js Sampler. Scheduled playback shares the decoded recordings and uses individually cancellable Web Audio sources. The scheduler looks ahead 150 ms independently of canvas updates. The engine prioritizes middle C and upcoming notes, and blends nearby velocity layers when both are cached and capacity permits. A lightweight synth covers cold starts and unavailable samples. The bank is about 19.5 MiB compressed. Decoded audio uses a larger working set with eviction of idle samples and lower memory targets on devices reporting 4 GB of RAM or less.
 
 ## Learn and correct music
 
 - **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It checks for stereo cancellation, combines overlapping analysis windows, refines attacks from local energy and filters weak harmonics and duplicate tails. MIDI import skips percussion channel 10.
 - **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode listens for your playing during an existing lesson without echoing the detected keys. Use headphones and play each note again for repeated pitches.
-- **Melody** opens by default for MP3 and WAV uploads. It follows one continuous part and spaces the attacks for practice. **Full score** restores the detected chords and accompaniment at the same playback position. Both modes play only piano notes. The recording itself is silent. Pitched singing or instruments can still contribute notes to the piano arrangement. These are estimates, not isolated studio stems or a verified score. For an older upload choose **Practice → Reanalyze audio as a new score** to run the updated detector without overwriting your saved version.
+- **Full score** opens by default for MP3 and WAV uploads. **Melody** follows one continuous part and spaces the attacks for practice. Switching preserves the playback position. Choose **Solo piano** to skip vocal separation. **Mixed recording** creates a separate instrumental backing that can be played alone or with the piano. Pitched singing or instruments can still contribute notes to the piano arrangement. These are estimates, not isolated studio stems or a verified score. For an older upload choose **Practice → Reanalyze audio as a new score** to run the updated detector without overwriting your saved version.
 - **Practice** shows estimated BPM and key. Choose both hands or one hand. Original keeps the score, Intermediate keeps the outer voices and Beginner selects a slower single line. Finger numbers are suggestions. The thumb is 1, the little finger is 5.
-- **Edit notes** edits the full score. Change pitch, hand, onset, length and velocity, audition a pitch, add or delete notes and save a new song. Export MIDI uses the currently applied arrangement with one track per hand. Export preserves timing in seconds at a single tempo. It does not recreate controller automation or pitch bends.
-- Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. For audio uploads the piano plays the original pitches from A0 to C8. The visual keyboard and practice targets fold notes outside C2 to C7 by octaves. Original pitches remain available for editing and export.
+- **Edit notes** edits the full score. Change pitch, hand, fingering, onset, length and velocity, audition a pitch, add or delete notes and save a new song. Export MIDI uses the currently applied arrangement with tracks grouped by hand and channel. For imported MIDI, tempo changes, meter and CC64 sustain events are retained. Other controllers and pitch bends are omitted.
+- Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. For audio uploads the piano plays the original pitches from A0 to C8. The visual keyboard and practice targets fold notes outside C2 to C7 by octaves. Turn on **Full-range MIDI** to practice the original octaves with an external keyboard. Original pitches remain available for editing and export.
 
 ## Practice and progress
 
-Wait mode pauses for the required pitches. You can enter a chord one note at a time. In free-time scoring, Perfect is within 45 ms, Good within 105 ms, and Early or Late within 230 ms. Misses include wrong or skipped notes. Wait mode accepts correct pitches at the gate without a timing penalty. Auto-play never earns hits.
+Wait mode pauses for the required pitches. You can enter a chord one note at a time. In free-time scoring, Perfect is within 45 ms, Good within 105 ms, and Early or Late within 230 ms. Misses include wrong or skipped notes. Wait mode credits each target once, including a strike up to 110 ms before the prompt, and pauses auto-play. For timed practice choose **Try in time** after a lesson. A two-beat count-in leads into the exercise at 0.70×. Auto-play never earns hits.
 
-Set a section in seconds and press **Set loop**. Enable automatic speed increases to gain 0.05× after a take with at least 90% accuracy and three hits, capped at 1.25×. A scored song or loop with a hit saves a take when it finishes. Seeking starts a new attempt. Full-song mastery is the best score for the complete original arrangement with both hands.
+Set a section in seconds and press **Set loop**. Enable automatic speed increases to gain 0.05× after two consecutive timed takes with at least three targets, 90% pitch accuracy and 85% Perfect or Good timing on each take, capped at 1.25×. A scored song or loop with a hit saves a take when it finishes. Seeking starts a new attempt. Progress shows separate assisted and timed bests for complete original arrangements with both hands, alongside historical mastery.
 
 Earn two XP per hit, one extra for Perfect and 50 more for reaching 25 correct notes in a local calendar day. Every 250 XP adds a level. **Progress** includes streaks, achievements, five progressive lessons, personal bests and the latest 100 takes.
 
@@ -61,7 +61,7 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | Location | Purpose |
 | --- | --- |
 | `src/App.tsx`, `src/StudioPanels.tsx`, `src/styles.css`, `src/studio.css` | React studio, controls and responsive layout |
-| `src/piano.ts`, `src/transport.ts`, `src/inputs.ts` | Sampled instrument, playback clock and keyboard controllers |
+| `src/piano.ts`, `src/scheduler.ts`, `src/transport.ts`, `src/inputs.ts` | Sampled instrument, playback clock and keyboard controllers |
 | `src/audioTranscriber.ts`, `src/pitch.worker.ts`, `src/listener.ts` | File and microphone analysis |
 | `src/music.ts`, `src/arrange.ts`, `src/midi.ts`, `src/practice.ts` | Demos, arrangements, file interchange and scoring |
 | `src/PianoCanvas.tsx`, `src/roll.ts` | Touch controls, cached keyboard and animation |

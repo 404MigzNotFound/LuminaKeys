@@ -1,76 +1,97 @@
 import { useEffect, useRef } from 'react'
 import type { PointerEvent } from 'react'
 import { Roll } from './roll.ts'
+import { clamp, isBlack } from './music.ts'
 import type { Transport } from './transport.ts'
 
 interface Props {
   transport: Transport
   labels: boolean
+  visible: number
+  first: number
   onUpdate: () => void
   unlock: () => void
 }
 
-// Keep note positions out of React. Sleeping when the view is stationary also
-// lets an idle studio keep the model ready without continually repainting it.
-export function PianoCanvas({ transport: t, labels, unlock, onUpdate }: Props) {
+// Only the audio scheduler dispatches future playback. Park the drawing loop
+// when the viewport and the practice prompt have stopped changing.
+export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpdate }:Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const roll = useRef<Roll | null>(null)
   useEffect(() => {
-    const element = canvas.current!
-    const view = roll.current = new Roll(element)
-    let frame = 0, lastUI = -Infinity, dirty = true, last = '', previousSong = t.song
-    const resize = () => {
-      view.resize(labels)
-      dirty = true
+    const element=canvas.current!
+    const view=roll.current=new Roll(element)
+    let frame=0, lastUI=-Infinity, dirty=true, expiry=0, gradeAt=-1
+    const redraw = (now:number) => {
+      frame=0
+      const wasPlaying=t.playing, waiting=t.pending.size
+      t.tick(now)
+      view.draw(t,now)
+      const gradeChanged=gradeAt!==t.coach.changedAt
+      if (gradeChanged) {
+        gradeAt=t.coach.changedAt
+        window.clearTimeout(expiry)
+        if (t.coach.grade) expiry=window.setTimeout(onUpdate,1020)
+      }
+      if (dirty || wasPlaying!==t.playing || waiting!==t.pending.size || gradeChanged ||
+          ((t.playing || t.listening) && now-lastUI>=65)) {
+        lastUI=now
+        onUpdate()
+      }
+      dirty=false
+      if (!frame && (t.listening || (t.playing && !t.pending.size) ||
+          (t.effects && (t.held.size || t.trails.size)) || view.animating(now)))
+        frame=requestAnimationFrame(redraw)
     }
-    const observer = new ResizeObserver(resize)
+    t.wake=()=>{
+      dirty=true
+      if (!frame) frame=requestAnimationFrame(redraw)
+    }
+    const resize=()=>{ view.resize(labels); t.wake() }
+    const observer=new ResizeObserver(resize)
     observer.observe(element)
     resize()
-    document.fonts.ready.then(() => { if (roll.current === view) resize() })
-    const redraw = (now: number) => {
-      t.tick(now)
-      const signature = [t.song.title, t.time, t.playing, t.listening, t.visualRevision, t.sustain, ...t.held.values(), '/', ...t.pending].join(',')
-      if (dirty || previousSong !== t.song || t.listening || t.held.size || t.sustain || (t.playing && !t.pending.size) || signature !== last || view.animating(now)) {
-        view.draw(t, now)
-        if (dirty || now - lastUI > 60 || (last !== signature && (!t.playing || t.pending.size))) {
-          onUpdate()
-          lastUI = now
-        }
-        last = signature
-        previousSong = t.song
-        dirty = false
-      }
-      frame = requestAnimationFrame(redraw)
-    }
-    frame = requestAnimationFrame(redraw)
-    return () => {
-      roll.current = null
+    document.fonts.ready.then(()=>{ if (roll.current===view) resize() })
+    return ()=>{
+      t.wake=()=>{}
+      roll.current=null
       observer.disconnect()
       cancelAnimationFrame(frame)
+      window.clearTimeout(expiry)
       t.clearHands('pointer:')
     }
-  }, [t, labels, onUpdate])
+  },[t,labels,onUpdate])
+  useEffect(()=>{
+    roll.current?.setRange(visible,first)
+    t.wake()
+  },[t,visible,first,labels,t.visualRevision,t.song,t.listening])
 
-  function input(event: PointerEvent<HTMLCanvasElement>) {
-    const el = event.currentTarget
-    if (event.type === 'pointerdown') {
-      if (event.button !== 0) return
+  function input(event:PointerEvent<HTMLCanvasElement>) {
+    const el=event.currentTarget
+    if (event.type==='pointerdown') {
+      if (event.button!==0) return
       unlock()
       el.setPointerCapture(event.pointerId)
     } else if (!el.hasPointerCapture(event.pointerId)) return
-    const rect = el.getBoundingClientRect()
-    const p = roll.current?.hit(event.clientX - rect.left, event.clientY - rect.top)
-    const id = 'pointer:' + event.pointerId
-    if (p === undefined) t.release(id)
+    const rect=el.getBoundingClientRect()
+    const x=event.clientX-rect.left, y=event.clientY-rect.top
+    const view=roll.current
+    if (!view) return
+    const p=view.hit(x,y)
+    const id='pointer:'+event.pointerId
+    const last=t.held.get(id)
+    if (p===undefined) t.release(id)
     else {
-      const strength = event.pointerType === 'pen' && event.pressure ? event.pressure :
-        Math.max(.3, .92 - (rect.bottom - event.clientY) / Math.min(270, rect.height * .48))
-      t.press(id, p, strength)
+      if (last!==undefined && isBlack(last)===isBlack(p) && view.retain(last,x,y)) return
+      const strength=event.pointerType==='pen' && event.pressure ?
+        clamp(event.pressure,.08,1) : view.velocity(p,y)
+      t.press(id,p,strength,event.timeStamp)
     }
   }
-  const up = (e: PointerEvent<HTMLCanvasElement>) => t.release('pointer:' + e.pointerId)
+  const up=(e:PointerEvent<HTMLCanvasElement>)=>t.release('pointer:'+e.pointerId)
   return <canvas className="absolute inset-0 h-full w-full touch-none" ref={canvas}
-    aria-label="61-key piano, C2 to C7. Use the keyboard shortcuts button for computer controls."
+    aria-label={visible===36?'61-key piano, C2 to C7. Use the keyboard shortcuts button for computer controls.':
+      'Focused piano. Use the lower and higher key buttons to move across the keyboard.'}
     onPointerDown={input} onPointerMove={input} onPointerUp={up} onLostPointerCapture={up}
-    onPointerCancel={up} onContextMenu={e => e.preventDefault()} />
+    onPointerCancel={up} onContextMenu={e=>e.preventDefault()} />
 }

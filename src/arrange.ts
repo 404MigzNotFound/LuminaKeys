@@ -1,17 +1,17 @@
-import { chordEnd, clamp, endOf, pianoPitch, songFromNotes } from './music.ts'
+import { audioScore, chordEnd, clamp, endOf, pianoPitch, songFromNotes } from './music.ts'
 import type { Hand, Note, Song } from './music.ts'
 export type Difficulty = 'Original' | 'Intermediate' | 'Beginner'
 export type Hands = 'Both' | Hand
 
 // Weak, short activations and retriggered tails are common transcription artifacts.
 // Do not gate hand-entered notes or MIDI ornaments with the detector thresholds.
-export function clean(notes: Note[]) {
+export function clean(notes: Note[], attacks = new Set<Note>()) {
   const out: Note[] = [], last = new Map<number, Note>()
   for (const n of notes.slice().sort((a,b) => a.startTimeSeconds - b.startTimeSeconds)) {
     if (!Number.isFinite(n.startTimeSeconds + n.durationSeconds + n.pitchMidi + n.amplitude) ||
         n.durationSeconds < .065 || (n.durationSeconds < .12 && n.amplitude < .33)) continue
     const previous = last.get(n.pitchMidi)
-    if (previous && n.startTimeSeconds - previous.startTimeSeconds < .065) {
+    if (previous && n.startTimeSeconds - previous.startTimeSeconds < .065 && !attacks.has(n)) {
       previous.durationSeconds = Math.max(endOf(previous), endOf(n)) - previous.startTimeSeconds
       previous.amplitude = Math.max(previous.amplitude, n.amplitude)
       continue
@@ -102,7 +102,7 @@ export function melody(notes: Note[], beat: number, hands: Hands) {
     const lead = hands === 'Both' ? clamp((p-56)/16,-.65,.65) : 0
     const edge = p < 36 || p > 96 ? .8 : 0
     const brief = n.durationSeconds < .13 ? .55 : 0
-    const strength = .38 + n.amplitude*1.75 + Math.min(.55,n.durationSeconds)*1.45
+    const strength = .38 + ((n.confidence ?? 1)-1)*.9 + n.amplitude*1.75 + Math.min(.55,n.durationSeconds)*1.45
     cost[i] = link + strength + lead - edge - brief + (topVoice.has(n) ? .52 : 0)
     if (cost[i] > cost[best]) best = i
   }
@@ -123,55 +123,136 @@ export function melody(notes: Note[], beat: number, hands: Hands) {
   return line
 }
 
-// Keep contiguous voices together while allowing wide intervals to move the split.
-// Finger hints use the local reach of each hand and are editable by changing notes.
-export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
-  let selected: Note[] = []
-  let boundary = 60, previous = -10
-  const adaptive = song.kind !== 'Demo' && song.kind !== 'Lesson'
-  for (let i = 0; i < song.notes.length;) {
-    const end = chordEnd(song.notes, i)
-    const group = song.notes.slice(i,end).sort((a,b) => a.pitchMidi - b.pitchMidi)
-    i = end
-    const at = group[0].startTimeSeconds
-    if (adaptive && group.length > 1) {
-      let largest = 6
-      for (let j = 1; j < group.length; j++) {
-        const gap = group[j].pitchMidi - group[j-1].pitchMidi
-        if (gap > largest) {
-          largest = gap
-          boundary = clamp((group[j].pitchMidi + group[j-1].pitchMidi) / 2, 49, 70)
-        }
+interface Split { cut:number, left?:number, right?:number, cost:number, back:number }
+
+// Optimize a sequence of chord splits once, before filtering by practice hand.
+function splitHands(song: Song) {
+  const groups: Note[][] = [], paths: Split[][] = []
+  const learned = song.kind!=='Lesson' && song.kind!=='Demo'
+  let previous = -Infinity
+  for (let i=0; i<song.notes.length;) {
+    const end=chordEnd(song.notes,i), time=song.notes[i].startTimeSeconds
+    const group=song.notes.slice(i,end).sort((a,b)=>a.pitchMidi-b.pitchMidi)
+    const pitches=group.map(n=>n.pitchMidi)
+    const options: Split[]=[]
+    const natural=pitches.filter(p=>p<60).length
+    const prior=paths.at(-1)
+    const continuity=clamp((1.2-(time-previous))/.7,0,1)
+    const last=pitches.length-1
+    // Bound work on malformed files containing hundreds of simultaneous events.
+    const splits = learned && last<24 ? Array.from({length:last+2},(_,k)=>k) : [natural]
+    for (const cut of splits) {
+      const left=cut ? (pitches[0]+pitches[cut-1])/2 : undefined
+      const right=cut<=last ? (pitches[cut]+pitches[last])/2 : undefined
+      const excess=(lo:number,hi:number)=>hi<=lo?0:
+        Math.max(0,pitches[hi]-pitches[lo]-9)**2*.7 + Math.max(0,hi-lo-4)*30
+      let cost = excess(0,cut-1)+excess(cut,last)
+      for (let k=0;k<=last;k++) {
+        const hand=k<cut?'Left':'Right'
+        if (group[k].hand && group[k].hand!==hand) cost+=100
+        if ((pitches[k]<60)!==(k<cut)) cost+=.45+Math.abs(pitches[k]-59.5)*.22
       }
-    } else if (at - previous > 1) boundary = 60
-    const candidates = group.map(n => ({
-      ...n, hand: n.hand ?? (n.pitchMidi < boundary ? 'Left' : 'Right') as Hand,
-    })).filter(n => hands === 'Both' || n.hand === hands)
-    if (!candidates.length) continue
-    if (difficulty === 'Beginner' && song.kind !== 'Audio') {
-      if (at - previous < Math.min(.3, song.beat * .48)) continue
-      selected.push(candidates.findLast(n => n.hand === 'Right') ?? candidates[0])
-    } else if (difficulty === 'Intermediate') {
-      const bass = candidates.find(n => n.hand === 'Left')
-      const lead = candidates.findLast(n => n.hand === 'Right')
-      if (bass) selected.push(bass)
-      if (lead) selected.push(lead)
-    } else selected.push(...candidates)
-    previous = at
+      if (cut && cut<=last) cost+=.65-Math.min(14,pitches[cut]-pitches[cut-1])*.11
+      let back=-1, best=Infinity
+      if (prior) for (let k=0;k<prior.length;k++) {
+        const p=prior[k]
+        const shift=(a?:number,b?:number)=>a===undefined||b===undefined ? 0 :
+          Math.abs(a-b)*.075 + Math.max(0,Math.abs(a-b)-9)*.15
+        const switchHand=last===0 && ((left && !p.left)||(right && !p.right)) ? 1.1 : 0
+        const value=p.cost+continuity*(shift(p.left,left)+shift(p.right,right)+switchHand)
+        if (value<best) { best=value; back=k }
+      }
+      options.push({cut,left,right,cost:cost+(prior?best:0),back})
+    }
+    groups.push(group)
+    paths.push(options)
+    previous=time
+    i=end
   }
-  selected.sort((a,b) => a.startTimeSeconds - b.startTimeSeconds || a.pitchMidi - b.pitchMidi)
-  if (song.kind === 'Audio' && difficulty === 'Beginner') selected = melody(selected,song.beat,hands)
-  for (const hand of ['Right','Left']) {
-    const part = selected.filter(n => n.hand === hand)
-    for (let i = 0; i < part.length; i++) {
-      const n = part[i]
-      const loc = part.slice(Math.max(0,i-3),i+5).map(v => pianoPitch(v.pitchMidi))
-      const lo = Math.min(...loc), hi = Math.max(...loc)
-      const finger = 1 + Math.round(4 * (pianoPitch(n.pitchMidi) - lo) / Math.max(1, hi - lo))
-      n.finger ??= hand === 'Left' ? 6 - finger : finger
+  const last=paths.at(-1) ?? []
+  let best=last.reduce((index,s,k)=>s.cost<last[index].cost?k:index,0)
+  for (let i=groups.length-1;i>=0;i--) {
+    const split=paths[i][best]
+    groups[i]=groups[i].map((n,j)=>({...n, hand:n.hand ?? (j<split.cut?'Left':'Right')}))
+    best=split.back
+  }
+  return groups
+}
+
+function fingers(part:Note[], hand:Hand) {
+  let held:Note[]=[]
+  for (let i=0;i<part.length;) {
+    const end=chordEnd(part,i), start=part[i].startTimeSeconds
+    const chord=part.slice(i,end).sort((a,b)=>a.pitchMidi-b.pitchMidi)
+    held=held.filter(n=>endOf(n)>start+.015)
+    const unavailable=new Set(held.filter(n=>!chord.some(c=>c.pitchMidi===n.pitchMidi)).map(n=>n.finger))
+    const nearby=part.slice(Math.max(0,i-3),end+4).map(n=>pianoPitch(n.pitchMidi))
+    const lo=Math.min(...nearby), hi=Math.max(...nearby)
+    let best:number[] = [], cost=Infinity
+    function choose(values:number[], first:number, score:number) {
+      if (score>=cost) return
+      const j=values.length
+      if (j===chord.length) { best=values; cost=score; return }
+      const n=chord[j]
+      const target=1+4*(pianoPitch(n.pitchMidi)-lo)/Math.max(1,hi-lo)
+      for (let digit=first;digit<=6-chord.length+j;digit++) {
+        const f=hand==='Left'?6-digit:digit
+        if ((n.finger && n.finger!==f) || unavailable.has(f)) continue
+        const interval=j ? (n.pitchMidi-chord[j-1].pitchMidi)/2 : 0
+        const stretch=j ? Math.abs(Math.abs(f-values[j-1])-interval)*.45 : 0
+        choose([...values,f],digit+1,score+Math.abs(target-digit)+stretch)
+      }
+    }
+    if (chord.length<=5 && chord.at(-1)!.pitchMidi-chord[0].pitchMidi<=12) choose([],1,0)
+    chord.forEach((n,j)=>{ if (best[j]) n.finger ??= best[j] })
+    held.push(...chord)
+    i=end
+  }
+}
+
+export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
+  let selected: Note[]=[]
+  const audio=audioScore(song)
+  let previous=-Infinity
+  const last = new Map<Hand,Note>()
+  for (const group of splitHands(song)) {
+    const candidates=group.filter(n=>hands==='Both'||n.hand===hands)
+    if (!candidates.length) continue
+    const at=Math.min(...candidates.map(n=>n.startTimeSeconds))
+    if (difficulty==='Beginner' && !audio) {
+      if (at-previous<Math.min(.3,song.beat*.48)) continue
+      selected.push(candidates.findLast(n=>n.hand==='Right') ?? candidates[0])
+    } else if (difficulty==='Intermediate') {
+      for (const hand of ['Left','Right'] as const) {
+        const prev=last.get(hand)
+        let pick:Note|undefined, best=-Infinity
+        for (const n of candidates) {
+          if (n.hand!==hand || (n.confidence ?? 1)<.27) continue
+          const jump=prev && at-endOf(prev)<.65 ? Math.abs(n.pitchMidi-prev.pitchMidi) : 0
+          const rank=(hand==='Left'?-1:1)*n.pitchMidi*.1+n.amplitude*.35+
+            (n.confidence ?? 1)*.55-Math.max(0,jump-7)*.14
+          if (rank>best) { best=rank; pick=n }
+        }
+        if (pick) { selected.push(pick); last.set(hand,pick) }
+      }
+    } else selected.push(...candidates)
+    previous=at
+  }
+  selected.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
+  if (difficulty==='Beginner') {
+    if (audio) {
+      const explicit = new Map<string,Hand>()
+      for (const n of song.notes) if (n.hand) explicit.set(n.pitchMidi+'@'+n.startTimeSeconds,n.hand)
+      selected=melody(selected,song.beat,hands)
+      for (const n of selected) n.hand=explicit.get(n.pitchMidi+'@'+n.startTimeSeconds) ?? n.hand
+    }
+    for (let i=1;i<selected.length;i++) {
+      const n=selected[i-1]
+      n.durationSeconds=Math.min(n.durationSeconds,selected[i].startTimeSeconds-n.startTimeSeconds-.012)
     }
   }
-  return { ...song, notes: selected }
+  for (const hand of ['Right','Left'] as const) fingers(selected.filter(n=>n.hand===hand),hand)
+  return {...song,notes:selected}
 }
 
 export const lessons: Song[] = [
@@ -185,6 +266,7 @@ export const lessons: Song[] = [
   const beat = [1,.95,.77,1.1,1.35][i]
   const notes = sequence.flatMap((chord,j) => [chord].flat().map((pitchMidi,k) => ({
     pitchMidi, startTimeSeconds: j * beat, durationSeconds: beat * .78, amplitude: .62,
+    hand: i === 4 ? 'Right' as const : undefined,
     finger: i === 4 ? [1,3,5][k] : undefined,
   })))
   return { ...songFromNotes(String(row[0]), 'Lesson ' + (i+1), notes, sequence.length * beat, beat, 'Lesson'), id: 'lesson-' + i }

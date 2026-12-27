@@ -37,7 +37,9 @@ function fixture() {
 // The fixture is made only in the test process and never enters the site.
 async function voiceMix() {
   const speechURL = 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/a8d002cfd879315632a579e73f0148d06959de36/samples/jfk.wav'
-  const response = await fetch(speechURL,{signal:AbortSignal.timeout(30000)})
+  const response = process.env.SPEECH_FIXTURE
+    ? new Response(await (await import('node:fs/promises')).readFile(process.env.SPEECH_FIXTURE))
+    : await fetch(speechURL,{signal:AbortSignal.timeout(30000)})
   assert.ok(response.ok)
   const input = Buffer.from(await response.arrayBuffer())
   const data = input.indexOf('data')+8
@@ -78,7 +80,7 @@ function projectedDb(wav,source) {
 
 const { STUDIO_URL, EXPECTED_ENTRY } = process.env
 const server = STUDIO_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 4181, strictPort: true } })
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ executablePath:process.env.CHROMIUM_PATH, args: ['--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(9000)
@@ -394,7 +396,8 @@ try {
   }
   await page.getByText(/100% accuracy/).waitFor({timeout:16000})
   await button('Progress').click()
-  await page.getByText('100% mastery').waitFor()
+  await page.getByText('With help 100% · In time 0%').waitFor()
+  await page.getByText('0% mastery',{exact:true}).waitFor()
   await button('Close').click()
   console.log('Playlists, pedal, lessons, scoring, and mastery passed.')
 
@@ -432,6 +435,56 @@ try {
   assert.equal(await page.evaluate(() => window.recordingPlays),0)
   assert.deepEqual(errors, [])
   console.log('Offline reload, stored MIDI, favorites, sample playback and transcription passed.')
+
+  const phone = await browser.newPage({ viewport:{width:390,height:844}, isMobile:true, hasTouch:true, deviceScaleFactor:3 })
+  phone.on('pageerror', e=>errors.push(e.message))
+  phone.setDefaultTimeout(16000)
+  const profile = await phone.context().newCDPSession(phone)
+  await profile.send('Emulation.setCPUThrottlingRate',{rate:4})
+  await phone.addInitScript(()=>{
+    Object.defineProperty(navigator,'deviceMemory',{get:()=>2})
+    window.testVoices=[]
+    const start=AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start=function(when,...args) {
+      if (this.buffer?.duration>5) window.testVoices.push([when,this.context.currentTime])
+      return start.call(this,when,...args)
+    }
+  })
+  await phone.goto(target,{timeout:45000})
+  const mobileButton=name=>phone.getByRole('button',{name,exact:true})
+  const prompt=name=>phone.getByText(name,{exact:true})
+  await mobileButton('Play my first note').tap()
+  await prompt('Play C4').waitFor()
+  assert.equal(await mobileButton('Auto-play').isDisabled(),true)
+  await mobileButton('Show all keys').waitFor()
+  for (const [width,height] of [[320,640],[390,844],[412,915]]) {
+    await phone.setViewportSize({width,height})
+    await phone.waitForTimeout(300)
+    const [overflow,pixels,scale]=await phone.locator('canvas').evaluate(c=>
+      [document.body.scrollWidth>innerWidth,c.width*c.height,c.width/c.clientWidth])
+    assert.ok(!overflow && pixels<=2010000 && scale<=2.01)
+    if (process.env.STUDIO_PREVIEW) await phone.screenshot({path:'test-results/lesson-'+width+'.png',scale:'css'})
+  }
+  const touchBox=await phone.locator('canvas').boundingBox()
+  const tapKey=index=>phone.touchscreen.tap(touchBox.x+(index+.5)*touchBox.width/8,touchBox.y+touchBox.height-12)
+  await tapKey(2)
+  await phone.getByText(/Move one white key left/).waitFor()
+  await tapKey(1)
+  await prompt('Play D4').waitFor()
+  await mobileButton('Pause').tap()
+  await mobileButton('Show all keys').tap()
+  await mobileButton('Zoom keyboard').waitFor()
+  await mobileButton('Library').tap()
+  await phone.locator('.song-choice').filter({hasText:'Moonlight Sonata'}).tap()
+  await mobileButton('Audio mixer').tap()
+  await prompt('Acoustic samples').waitFor()
+  await mobileButton('Close').tap()
+  await mobileButton('Play').tap()
+  await phone.waitForFunction(()=>window.testVoices.some(([at,now])=>at-now>.03))
+  await mobileButton('Pause').tap()
+  await phone.close()
+  assert.deepEqual(errors,[])
+  console.log('Mobile first lesson, corrective feedback, touch, DPR and scheduled audio passed with CPU throttling.')
 
 } finally {
   await browser.close()

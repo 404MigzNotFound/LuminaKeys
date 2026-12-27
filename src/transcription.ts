@@ -20,8 +20,8 @@ export function frameTime(frame: number) {
 export function monoForPitch(left: Float32Array, right?: Float32Array) {
   const pcm = new Float32Array(left.length)
   let mix = .5, peak = 0, previous = 0, highpass = 0
-  for (let start = 0; start < left.length; start += 4096) {
-    const end = Math.min(left.length, start + 4096)
+  for (let start = 0; start < left.length; start += 2048) {
+    const end = Math.min(left.length, start + 2048)
     let target = .5
     if (right) {
       let l = 0, r = 0, cross = 0
@@ -31,7 +31,9 @@ export function monoForPitch(left: Float32Array, right?: Float32Array) {
         cross += left[i] * right[i]
       }
       if (l + r < 1e-9) target = mix
-      else if (2 * cross < -.65 * (l+r)) target = 1
+      else if (2 * cross < -.65 * (l+r)) {
+        target = l>1.12*r ? 1 : r>1.12*l ? 0 : mix>=.5 ? 1 : 0
+      } else if (2*cross < -.52*(l+r)) target=mix
     }
     if (!start) mix = target
     for (let i = start; i < end; i++) {
@@ -43,8 +45,8 @@ export function monoForPitch(left: Float32Array, right?: Float32Array) {
       peak = Math.max(peak,Math.abs(highpass))
     }
   }
-  if (peak > 1e-5 && peak < .5) {
-    const gain = Math.min(24,.75/peak)
+  if (peak > .0005 && peak < .5) {
+    const gain = Math.min(12,.75/peak)
     for (let i=0; i<pcm.length; i++) pcm[i] *= gain
   }
   return pcm
@@ -91,7 +93,8 @@ function tonalSupport(pcm: Float32Array, n: Note) {
 
 // Snap only to an unambiguous local energy rise, never a global tempo grid.
 // This corrects blurred attacks while leaving rubato and rolled chords intact.
-function attackTime(pcm: Float32Array, estimate: number) {
+function attackTime(pcm: Float32Array, note: Candidate) {
+  const estimate=note.startTimeSeconds
   const step = 110
   const center = Math.round(estimate*sampleRate)
   const energy = new Float64Array(23)
@@ -109,7 +112,26 @@ function attackTime(pcm: Float32Array, estimate: number) {
       target = Math.max(0,(center+(j-12)*step)/sampleRate)
     }
   }
+  if (target===estimate) return estimate
+  // A snare can dominate the broadband envelope just before a quieter note.
+  // Require a pitched body immediately after the proposed attack.
+  const distance=Math.abs(target-estimate)
+  const probe={...note,startTimeSeconds:target,durationSeconds:Math.min(.026,distance+.008)}
+  if (tonalSupport(pcm,probe)<.045 || (distance>.020 && note.onset>=.44)) return estimate
   return target
+}
+
+function freshAttack(pcm:Float32Array, at:number, prior:number) {
+  const bin=Math.round(.006*sampleRate)
+  const start=Math.floor(at*sampleRate)
+  let floor=Infinity, peak=0
+  for (let j=-4;j<4;j++) {
+    let power=0
+    for (let i=Math.max(0,start+j*bin);i<Math.min(pcm.length,start+(j+1)*bin);i++) power+=pcm[i]**2
+    if (j<0) floor=Math.min(floor,power)
+    else peak=Math.max(peak,power)
+  }
+  return at-prior>.028 && peak>floor*3+1e-7
 }
 
 // A short detection an octave above a held note can be its harmonic. Look
@@ -117,7 +139,7 @@ function attackTime(pcm: Float32Array, estimate: number) {
 // to its parent. A separately struck high key typically decays independently.
 function removePartialTails(notes: Note[], pcm: Float32Array) {
   return notes.filter((n,i) => {
-    if (n.durationSeconds > .26) return true
+    if (n.durationSeconds > .26 || (n.confidence ?? 0)>.87) return true
     let first = i
     while (first > 0 && n.startTimeSeconds-notes[first-1].startTimeSeconds < .035) first--
     for (let j=first; j<notes.length && notes[j].startTimeSeconds-n.startTimeSeconds < .035; j++) {
@@ -140,13 +162,16 @@ function removePartialTails(notes: Note[], pcm: Float32Array) {
   })
 }
 
-export function refine(candidates: Candidate[], pcm: Float32Array) {
+export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) {
+  const attacks = new Set<Note>()
   const prior = new Map<number, Note>()
   const accepted: Note[] = []
   for (const n of candidates.sort((a,b) => a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)) {
     if (n.durationSeconds < .058 || !Number.isFinite(n.amplitude)) continue
     const support = tonalSupport(pcm,n)
     const weak = n.peak < .52 && n.onset < .44
+    if (mixed && support<.012 && n.durationSeconds<.16 &&
+        tonalSupport(pcm,{...n,pitchMidi:n.pitchMidi+12})<.015 && n.onset<.58) continue
     // Reject short percussion leaks and weak, synchronous harmonics. Real
     // octave doublings with independent attacks survive these checks.
     if (support === 0 || (weak && support < .009 && (n.durationSeconds < .18 || n.amplitude < .31))) continue
@@ -157,17 +182,20 @@ export function refine(candidates: Candidate[], pcm: Float32Array) {
         bass.amplitude > 1.6*n.amplitude && endOf(bass) >= endOf(n)-.06 && support < .055
     })) continue
     const prev = prior.get(n.pitchMidi)
-    const start = attackTime(pcm,n.startTimeSeconds)
+    const start = attackTime(pcm,n)
+    const fresh = prev && n.onset>=.27 && freshAttack(pcm,start,prev.startTimeSeconds)
     const end = endOf(n)
-    if (prev && start-endOf(prev) <= .06 && n.onset < .29 && n.amplitude < prev.amplitude * 1.18) {
+    if (prev && !fresh && start-endOf(prev) <= .06 && n.onset < .29 && n.amplitude < prev.amplitude * 1.18) {
       prev.durationSeconds = Math.max(endOf(prev),end) - prev.startTimeSeconds
       continue
     }
     const note = { pitchMidi:n.pitchMidi, startTimeSeconds:start,
+      confidence:clamp(n.onset*.45+n.peak*.35+.2*Math.min(1,support*10),0,1),
       durationSeconds:end-start, amplitude:clamp(n.amplitude,.22,1) }
     if (note.durationSeconds < .065) continue
+    if (fresh) attacks.add(note)
     accepted.push(note)
     prior.set(note.pitchMidi,note)
   }
-  return removePartialTails(clean(accepted),pcm)
+  return removePartialTails(clean(accepted,attacks),pcm)
 }

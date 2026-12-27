@@ -1,0 +1,115 @@
+import { endOf, clamp } from './music.ts'
+import type { Song, Note, PedalEvent } from './music.ts'
+import type { Instrument } from './transport.ts'
+
+type Event = { time:number, id:number, note:Note, up:boolean } | { time:number, pedal:PedalEvent }
+
+// A separate cursor owns future audio. Neither painting nor grading dispatches
+// these notes. A new run cancels even voices already queued in Web Audio.
+export class Scheduler {
+  private events: Event[] = []
+  private cursor = 0
+  private timer?: ReturnType<typeof setInterval>
+  private audio?: Instrument
+  private song?: Song
+  private anchor = 0
+  private offset = 0
+  private speed = 1
+  private stop = 0
+  private media?: HTMLAudioElement
+  private stalled = false
+
+  get active() { return !!this.audio }
+  start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement) {
+    this.cancel()
+    if (!audio.clock) return
+    this.audio = audio
+    this.media = media
+    this.offset = from
+    this.speed = speed
+    this.stop = stop
+    if (song !== this.song) {
+      this.song = song
+      const events: Event[] = []
+      song.notes.forEach((note,id)=>{
+        events.push({time:note.startTimeSeconds,note,id,up:false},{time:endOf(note),note,id,up:true})
+      })
+      for (const pedal of song.pedals ?? []) events.push({time:pedal.time,pedal})
+      this.events = events.sort((a,b)=>a.time-b.time)
+    }
+    this.restore(from)
+    this.fill()
+    this.timer = setInterval(this.fill,20)
+  }
+  private restore(from:number) {
+    const audio = this.audio!
+    this.anchor = audio.clock!() + .012
+    this.cursor = 0
+    const pedals = new Map<number,number>()
+    const sustained = new Map<number,Note>()
+    while (this.cursor < this.events.length && this.events[this.cursor].time < from) {
+      const e = this.events[this.cursor++]
+      if ('pedal' in e) {
+        const {channel,value} = e.pedal
+        pedals.set(channel,value)
+        if (value < .5) for (const [id,n] of sustained)
+          if ((n.channel ?? 0) === channel && endOf(n) <= e.time) sustained.delete(id)
+      } else if (!e.up) sustained.set(e.id,e.note)
+      else if ((pedals.get(e.note.channel ?? 0) ?? 0) < .5) sustained.delete(e.id)
+    }
+    for (const [channel,depth] of pedals) audio.pedal?.('file:'+channel,depth>=.5,depth,this.anchor,true)
+    for (const [id,n] of sustained) {
+      const pitch = clamp(n.pitchMidi,21,108)
+      audio.attack(pitch,n.amplitude,false,this.anchor,id,n.channel,(from-n.startTimeSeconds)/this.speed)
+      if (endOf(n)<from) audio.release(pitch,false,this.anchor,id,true)
+    }
+  }
+  private fill = () => {
+    const audio = this.audio
+    if (!audio?.clock) return
+    const now = audio.clock()
+    if (this.media && (this.media.paused || this.media.seeking || this.media.readyState<3)) {
+      if (!this.stalled) audio.silence?.(false)
+      this.stalled = true
+      return
+    }
+    if (this.media) {
+      const drift = this.media.currentTime - (this.offset+(now-this.anchor)*this.speed)
+      if (this.stalled || Math.abs(drift) > .075) {
+        audio.silence?.(false)
+        this.restore(this.media.currentTime)
+        this.stalled = false
+      }
+      this.offset = this.media.currentTime
+      this.anchor = now
+    }
+    while (this.cursor < this.events.length) {
+      const e = this.events[this.cursor]
+      const when = this.anchor+(e.time-this.offset)/this.speed
+      if (when > now+.15 || e.time >= this.stop) break
+      ++this.cursor
+      const at = Math.max(now,when)
+      if ('pedal' in e) {
+        const {channel,value} = e.pedal
+        audio.pedal?.('file:'+channel,value>=.5,value,at)
+      } else {
+        const pitch = clamp(e.note.pitchMidi,21,108)
+        if (e.up) audio.release(pitch,false,at,e.id)
+        else if (when+e.note.durationSeconds/this.speed>now)
+          audio.attack(pitch,e.note.amplitude,false,at,e.id,e.note.channel,at-when)
+      }
+    }
+  }
+  reset() {
+    this.cancel()
+    this.events = []
+    this.song = undefined
+  }
+  cancel() {
+    clearInterval(this.timer)
+    this.timer = undefined
+    this.audio?.silence?.(false)
+    this.audio = this.media = undefined
+    this.stalled = false
+  }
+}

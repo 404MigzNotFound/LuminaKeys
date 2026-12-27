@@ -15,13 +15,14 @@ function colors(hex: string) {
   return [tint(255,.65), tint(255,.3), tint(0,.17), hex, channels[0]*.3 + channels[1]*.59 + channels[2]*.11 > 118 ? '#10121d' : '#ffffff']
 }
 
-export function geometry(width: number) {
-  const unit = width / 36
+export function geometry(width: number, visible = 36, first = 0) {
+  const unit = width / visible
   const keys: Key[] = []
-  let i = 0
+  let i = -first
   for (let midi = LOW; midi <= HIGH; midi++) {
     const black = isBlack(midi)
-    keys.push({ midi, x: (i - (black ? .312 : 0)) * unit, w: unit * (black ? .624 : 1), black })
+    const offset = [1,6].includes(midi%12) ? -.04 : [3,10].includes(midi%12) ? .04 : 0
+    keys.push({ midi, x: (i + offset - (black ? .312 : 0)) * unit, w: unit * (black ? .624 : 1), black })
     if (!black) i++
   }
   return keys
@@ -57,7 +58,30 @@ export class Roll {
   private keyHeight = 0
   private labels = true
   private song?: Song
-  private maxLength = 0
+  private ends: number[] = []
+  private fade!: CanvasGradient
+  private rim?: CanvasGradient
+  private marker = new Map<number,number>()
+  private bands = new Map<number,[number,number]>()
+  private visible = 36
+  private first = 0
+  private get lowPower() { return ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 8)<=4 }
+  setRange(visible:number,first:number) {
+    if (this.first===first && this.visible===visible) return
+    this.first=first
+    this.visible=visible
+    this.resize(this.labels)
+  }
+  velocity(m:number,y:number) {
+    const height = this.keyHeight*(isBlack(m) ? .625 : 1)
+    return .2 + .75*clamp((y-this.line)/height,0,1)
+  }
+  retain(m:number,x:number,y:number) {
+    const k=this.keys[m-LOW]
+    const pad=Math.min(2.5,k.w*.11)
+    return x>=k.x-pad && x<k.x+k.w+pad && y>=this.line &&
+      y<=this.line+this.keyHeight*(k.black ? .625 : 1)+pad
+  }
   private impacts = new Map<number, number>()
   private active = new Set<number>()
   private light = 0
@@ -81,13 +105,17 @@ export class Roll {
     this.labels = labels
     this.keyHeight = Math.min(h * .38, clamp(w * .112, 94, 166), Math.max(82, h * .26))
     this.line = h - this.keyHeight
-    const r = this.ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt((((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 8) <= 4 ? 2000000 : 4600000) / (w * h)))
+    const r = this.ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt((this.lowPower ? 2000000 : 4600000) / (w * h)))
     this.canvas.width = this.backdrop.width = Math.round(w * r)
     this.canvas.height = this.backdrop.height = Math.round(h * r)
     const c = this.backdrop.getContext('2d')!
     c.scale(r, r)
     this.ctx.setTransform(r, 0, 0, r, 0, 0)
-    this.keys = geometry(w)
+    this.keys = geometry(w,this.visible,this.first)
+    this.rim=undefined
+    this.fade=this.ctx.createLinearGradient(0,0,0,Math.min(94,this.line*.32))
+    this.fade.addColorStop(0,'#0d0e16ec')
+    this.fade.addColorStop(1,'#0d0e1600')
     const line = this.line
     const bg = c.createLinearGradient(0, 0, 0, line)
     bg.addColorStop(0, '#0d0e16')
@@ -195,9 +223,14 @@ export class Roll {
     c.restore()
   }
 
-  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number) {
+  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number, raw = m) {
     const k = this.keys[m - LOW], col = side === undefined ? this.palette(m) : this.shades[side]
-    const w = k.w * (k.black ? .96 : .81), x = k.x + (k.w - w) / 2
+    const centerX=k.x+k.w/2
+    if (centerX<0 || centerX>this.w) return
+    const half=k.w*(k.black ? .48 : .405)
+    const edges=this.bands.get(m)
+    const x=Math.max(centerX-half,edges?.[0] ?? 0)
+    const w=Math.max(2,Math.min(centerX+half,edges?.[1] ?? this.w)-x)
     const h = Math.max(4, bottom - top - 3)
     top = bottom - h
     const g = c.createLinearGradient(0, top, 0, bottom)
@@ -212,6 +245,20 @@ export class Roll {
     c.stroke()
     c.fillStyle = '#ffffff35'
     c.fillRect(x + 2, top + r, 1.25, h - 2 * r)
+    if (raw!==m && this.labels && w>=12 && h>(finger ? 51 : 34)) {
+      c.fillStyle=col[4]
+      c.font='700 10px "Geist Variable", sans-serif'
+      c.textAlign='center'
+      c.textBaseline='middle'
+      c.fillText((raw>m?'↑':'↓')+Math.abs(raw-m)/12, x+w/2, top+(finger ? 23 : 9), w-2)
+    }
+    if (side!==undefined && w>23 && h>42) {
+      c.fillStyle=col[4]
+      c.font='700 9px "Geist Variable", sans-serif'
+      c.textAlign='left'
+      c.textBaseline='middle'
+      c.fillText(side?'R':'L',x+3,top+10)
+    }
     if (finger && w >= 12 && h > (this.labels ? 36 : 15)) {
       c.fillStyle = col[4]
       c.font = '650 11px "Geist Variable", sans-serif'
@@ -237,16 +284,19 @@ export class Roll {
 
   draw(t: Transport, now: number) {
     const { ctx: c, line, w, h, ratio } = this
-    if (w <= 0 || h <= 0) return
+    if (w <= 0 || h <= 0 || !this.fade) return
     const { song, time, listening } = t
     if (this.colorKey !== t.colors.join()) {
       this.colorKey = t.colors.join()
       this.shades = t.colors.map(colors)
+      this.rim = undefined
     }
     this.byNote.clear()
     if (song !== this.song) {
       this.song = song
-      this.maxLength = song.notes.reduce((max, n) => Math.max(max, n.durationSeconds), 0)
+      let end=0
+      this.ends=song.notes.map(n=>end=Math.max(end,endOf(n)))
+      this.marker.clear()
       this.impacts.clear()
       this.beams.clear()
       this.active.clear()
@@ -269,12 +319,35 @@ export class Roll {
       }
     }
     const position = listening ? (now - t.liveStart) / 1000 : time
-    for (let i = Math.floor(position / song.beat); i <= (position + ahead) / song.beat; i++) {
-      const y = Math.round(line - (i * song.beat - position) * scale)
-      c.fillStyle = i % 4 === 0 ? '#c6d1ff21' : '#c6d1ff0e'
-      c.fillRect(0, y, w, 1)
+    const beatLine = (at:number,measure?:number) => {
+      const y = Math.round(line - (at-position)*scale)
+      c.fillStyle = measure ? '#c6d1ff38' : '#c6d1ff16'
+      c.fillRect(0,y,w,measure ? 1.5 : 1)
+      if (measure && y>22 && y<line-8) {
+        c.font='600 11px "Geist Variable", sans-serif'
+        c.fillStyle='#bec7eaad'
+        c.fillText(String(measure),7,y-4)
+      }
     }
-    const active = new Set(t.held.values())
+    if (!listening && song.grid?.length) {
+      const grid=song.grid
+      let a=0,b=grid.length
+      while(a<b) { const j=(a+b)>>1; if(grid[j].time<position) a=j+1; else b=j }
+      for(let i=a;i<grid.length && grid[i].time<=position+ahead;i++)
+        beatLine(grid[i].time,grid[i].measure)
+    } else for (let i=Math.floor(position/song.beat);i<=(position+ahead)/song.beat;i++)
+      beatLine(i*song.beat,!listening && (song.kind==='Demo'||song.kind==='Lesson') && i%4===0 ? 1+i/4:undefined)
+    if (t.coaching && !t.wait && t.playing) {
+      for (const window of [.105,.045]) {
+        c.fillStyle=window<.05?'#bbf8ff33':'#c2a4ff1c'
+        c.fillRect(0,line-window*t.speed*scale,w,window*t.speed*scale)
+      }
+    }
+    const active = new Set<number>()
+    for (const p of t.held.values()) active.add(pianoPitch(p))
+    const pending=new Set<number>()
+    for (const p of t.pending) pending.add(pianoPitch(p))
+    this.bands.clear()
     if (listening) {
       for (const [p, since] of t.live) {
         active.add(p)
@@ -284,20 +357,39 @@ export class Roll {
       }
     } else {
       const notes = song.notes
-      const first = lowerBound(notes, time - this.maxLength)
+      let first=0,last=this.ends.length
+      while(first<last) { const j=(first+last)>>1; if(this.ends[j]<=time) first=j+1; else last=j }
+      const until=lowerBound(notes,time+ahead+.00001)
+      this.marker.clear()
+      // Only adjacent semitone lanes can overlap. Compare the vertical intervals
+      // in onset order and leave the uncontested edges at full width.
+      for (let i=first;i<until;i++) {
+        const n=notes[i], p=pianoPitch(n.pitchMidi)
+        if (endOf(n)<=time) continue
+        for (const near of [p-1,p+1]) {
+          if ((this.marker.get(near) ?? -1)<=n.startTimeSeconds || isBlack(near)===isBlack(p)) continue
+          const left=Math.min(p,near), right=left+1
+          const l=this.keys[left-LOW],r=this.keys[right-LOW]
+          const seam=(l.x+l.w/2+r.x+r.w/2)/2
+          this.bands.set(left,[this.bands.get(left)?.[0] ?? 0,seam-.6])
+          this.bands.set(right,[seam+.6,this.bands.get(right)?.[1] ?? w])
+        }
+        this.marker.set(p,Math.max(endOf(n),this.marker.get(p) ?? 0))
+      }
+      const targets=t.gateNotes
       for (let i = first; i < notes.length; i++) {
         const n = notes[i], start = n.startTimeSeconds
         if (start > time + ahead) break
         if (endOf(n) <= time) continue
         const p = pianoPitch(n.pitchMidi)
-        const waiting = !!t.pending.size && Math.abs(start - time) <= .061
+        const waiting = targets.some(target=>target.startTimeSeconds===start && pianoPitch(target.pitchMidi)===p)
         const bottom = waiting ? line - 5 : line - (start - time) * scale
         const side = (n.hand ?? (n.pitchMidi < MIDDLE ? 'Left':'Right')) === 'Left' ? 0 : 1
-        if (start <= time && !waiting) active.add(p)
+        if (start <= time && !waiting && !t.wait && (!t.coaching || t.auto)) active.add(p)
         if (start <= time || waiting) this.byNote.set(p,side)
-        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined)
+        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.pitchMidi)
       }
-      for (const p of t.pending) active.add(p)
+
     }
     if (fx) {
       for (const p of active) {
@@ -328,10 +420,7 @@ export class Roll {
       }
       c.globalAlpha = 1
     }
-    const fade = c.createLinearGradient(0, 0, 0, Math.min(94, line * .32))
-    fade.addColorStop(0, '#0d0e16ec')
-    fade.addColorStop(1, '#0d0e1600')
-    c.fillStyle = fade
+    c.fillStyle = this.fade
     c.fillRect(0, 0, w, line)
     c.restore()
     for (const k of this.keys) if (!k.black && active.has(k.midi))
@@ -339,12 +428,42 @@ export class Roll {
     // Redraw black keys over their neighbours whenever a white key lights.
     for (const k of this.keys) if (k.black && (active.has(k.midi) ||
       active.has(k.midi - 1) || active.has(k.midi + 1))) this.key(c, k, active.has(k.midi))
-    const rim = c.createLinearGradient(0, 0, w, 0)
-    rim.addColorStop(0, this.shades[0][2])
-    rim.addColorStop(.36, this.shades[0][1])
-    rim.addColorStop(.43, this.shades[1][1])
-    rim.addColorStop(1, this.shades[1][2])
-    c.fillStyle = rim
+    for (const p of pending) {
+      const k=this.keys[p-LOW]
+      const center=k.x+k.w/2
+      if (center<0 || center>w) {
+        const left=center<0
+        c.fillStyle=this.palette(p)[1]
+        c.font='700 14px "Geist Variable", sans-serif'
+        c.textAlign=left ? 'left' : 'right'
+        c.fillText(left ? '← '+nameOf(p) : nameOf(p)+' →',left ? 6 : w-6,line-12)
+        continue
+      }
+      c.strokeStyle=this.palette(p)[3]
+      c.lineWidth=Math.min(3,k.w/5)
+      const top = k.black ? line+3 : line+this.keyHeight*.65
+      shape(c,k.x+1.5,top,Math.max(2,k.w-3),this.keyHeight*(k.black ? .625 : 1)+line-top-6,3)
+      c.stroke()
+      if (fx) glow(c,k.x+k.w/2,line,k.w*1.7,42,this.palette(p)[3]+'89')
+    }
+    // A short tap may begin and end between two animation frames.
+    for (const [p,at] of t.confirmations) {
+      if (now-at>=180) { t.confirmations.delete(p); continue }
+      const key=this.keys[p-LOW]
+      this.burstUntil=Math.max(this.burstUntil,at+180)
+      c.fillStyle='#94ffe4'
+      c.globalAlpha=fx ? clamp(1-(now-at)/180,0,1) : 1
+      c.fillRect(key.x+1,line+1,key.w-2,5)
+      c.globalAlpha=1
+    }
+    if (!this.rim) {
+      const rim=this.rim=c.createLinearGradient(0,0,w,0)
+      rim.addColorStop(0,this.shades[0][2])
+      rim.addColorStop(.36,this.shades[0][1])
+      rim.addColorStop(.43,this.shades[1][1])
+      rim.addColorStop(1,this.shades[1][2])
+    }
+    c.fillStyle = this.rim
     c.fillRect(0, line - 2, w, 2)
     for (const m of active) {
       const k = this.keys[m - LOW], x = k.x + k.w / 2, col = this.palette(m)

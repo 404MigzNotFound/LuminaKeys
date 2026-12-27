@@ -1,12 +1,14 @@
 import { chordEnd, clamp, demos, endOf, lowerBound, pianoPitch } from './music.ts'
-import { Coach, type Take } from './practice.ts'
+import { Scheduler } from './scheduler.ts'
+import { Coach, targetsFor, type Take } from './practice.ts'
 import type { Note, Song } from './music.ts'
 
 export interface Instrument {
-  attack(pitch: number, velocity: number, manual: boolean): void
-  release(pitch: number, manual: boolean): void
+  clock?(): number
+  attack(pitch:number, velocity:number, manual:boolean, when?:number, id?:number, channel?:number, offset?:number): void
+  release(pitch:number, manual:boolean, when?:number, id?:number, quiet?:boolean): void
   volume(value: number): void
-  pedal?(source: string, down: boolean): void
+  pedal?(source:string, down:boolean, depth?:number, when?:number, quiet?:boolean): void
   silence?(manual: boolean): void
   prefetch?(pitch: number, velocity: number): void
   level?(): number
@@ -19,6 +21,36 @@ export type Mix = 'Piano' | 'Instruments' | 'Both'
 export class Transport {
   song = demos[0]
   coach = new Coach()
+  targets = targetsFor(this.song.notes)
+  fullRange = false
+  private scheduler = new Scheduler()
+  private gate = new Map<number,number>()
+  private passes = 0
+  private gateCursor = 0
+  private manual = new Map<string,number>()
+  wrongPitch?: number
+  heard = ''
+  wake = () => {}
+  get gateNotes() { return [...this.gate.values()].map(i=>this.targets[i]) }
+  get nextTarget() { return this.targets[this.gateCursor] }
+  setFullRange(value:boolean) {
+    this.fullRange = value
+    this.targets = targetsFor(this.song.notes,value)
+    this.seek(this.time)
+  }
+  private schedule() {
+    this.scheduler.cancel()
+    if (this.playing && this.auto && !this.wait && this.mix !== 'Instruments' && this.voice?.clock)
+      this.scheduler.start(this.voice,this.song,this.time,this.speed,
+        this.loop && this.loopRegion ? this.loopRegion[1] : this.song.duration,this.useBacking ? this.backing : undefined)
+  }
+  private warmPhrase() {
+    const notes = this.song.notes
+    while (this.preload < notes.length && notes[this.preload].startTimeSeconds < this.time + 1.8) {
+      const n = notes[this.preload++]
+      this.voice?.prefetch?.(this.pitch(n),n.amplitude)
+    }
+  }
   coaching = false
   autoSpeed = false
   fingers = false
@@ -27,20 +59,25 @@ export class Transport {
   colors = ['#bb66ff','#32dfff']
   effects = true
   loopRegion?: [number, number]
-  private pedals = new Set<string>()
+  private pedals = new Map<string, number>()
+  confirmations = new Map<number,number>()
   trails = new Set<number>()
   private preload = 0
   private previousTick = 0
   private finished = false
   onTake = (_song: Song, _result: Take) => {}
   onEnd = () => {}
-  get sustain() { return this.pedals.size > 0 }
+  get sustain() {
+    for (const depth of this.pedals.values()) if (depth >= .5) return true
+    return false
+  }
   level() { return this.voice?.level?.() ?? 0 }
 
-  pedal(source: string, down: boolean) {
-    if (down) this.pedals.add(source)
+  pedal(source: string, down: boolean, depth=Number(down)) {
+    if (depth > 0) this.pedals.set(source,depth)
     else this.pedals.delete(source)
-    this.voice?.pedal?.(source,down)
+    this.voice?.pedal?.(source,down,depth)
+    this.wake()
     if (!this.sustain) this.trails.clear()
     this.visualRevision++
   }
@@ -49,6 +86,7 @@ export class Transport {
     this.ear = value
     this.clearHands('ear:')
     this.resumeClock(performance.now())
+    this.schedule()
   }
   setSection(range?: [number,number]) {
     this.loopRegion = range
@@ -56,8 +94,12 @@ export class Transport {
     this.seek(range?.[0] ?? this.time)
   }
   setCoach(on: boolean) {
+    if (this.coaching !== on) this.passes = 0
+    this.confirmations.clear()
     this.coaching = on
-    this.coach.reset(this.cursor)
+    this.coach.reset(lowerBound(this.targets,this.time))
+    this.wrongPitch = undefined
+    this.wake()
     this.finished = false
     this.previousTick = 0
   }
@@ -65,10 +107,12 @@ export class Transport {
     if (!this.coaching || this.finished) return
     this.finished = true
     if (!this.coach.correct && !this.coach.errors) return
-    const result = this.coach.result(whole)
+    const result = this.coach.result(whole,this.wait)
     this.onTake(this.song, result)
-    if (this.autoSpeed && result.accuracy >= 90 && result.correct >= 3)
-      this.setSpeed(Math.round((this.speed + .05) * 100) / 100)
+    const strong = this.autoSpeed && !this.wait && result.accuracy >= 90 &&
+      (result.timing ?? 0) >= 85 && (result.expected ?? 0) >= 3
+    this.passes = strong ? this.passes+1 : 0
+    if (this.passes >= 2) this.setSpeed(Math.round((this.speed + .05) * 100) / 100)
   }
   time = 0
   playing = false
@@ -87,7 +131,7 @@ export class Transport {
   private offset = 0
   private waitingUntil = 0
   private sounding = new Map<number, number>()
-  private recent = new Map<number, number>()
+  private recent = new Set<number>()
   private voice?: Instrument
   private backing?: HTMLAudioElement
   mix: Mix = 'Piano'
@@ -140,14 +184,18 @@ export class Transport {
     }
     const wasSolo = this.mix === 'Instruments'
     this.mix = mix
+    this.scheduler.cancel()
     if (mix === 'Instruments') this.silence()
     else if (wasSolo) this.restoreSustains()
     this.resumeClock(performance.now())
+    this.schedule()
   }
 
   connect(voice: Instrument) {
     this.voice = voice
     voice.volume(this.pianoVolume)
+    this.preload = this.cursor
+    this.warmPhrase()
   }
 
   setVolume(piano: number) {
@@ -162,7 +210,9 @@ export class Transport {
       this.releaseBacking()
       this.mix = 'Piano'
     }
+    this.scheduler.reset()
     this.song = song
+    this.targets = targetsFor(song.notes,this.fullRange)
     this.loopRegion = undefined
     this.seek(0)
   }
@@ -170,7 +220,7 @@ export class Transport {
   // Octave folding is a display aid on the 61-key controller. Preserve the
   // recorded piano octave on playback, including the low A and highest C.
   private pitch(n: Note) {
-    return this.song.source || this.song.kind === 'Audio' ? clamp(n.pitchMidi, 21, 108) : pianoPitch(n.pitchMidi)
+    return clamp(n.pitchMidi,21,108)
   }
 
   private resumeClock(now: number) {
@@ -181,9 +231,10 @@ export class Transport {
 
   play(now = performance.now()) {
     if (this.playing || this.listening) return
-    if (this.time >= this.song.duration) this.seek(this.loopRegion?.[0] ?? 0)
+    if (this.time >= this.song.duration) this.seek(this.loop && this.loopRegion ? this.loopRegion[0] : 0,now,true)
     this.previousTick = now
     this.playing = true
+    this.wake()
     this.resumeClock(now)
     this.restoreSustains()
     this.tick(now)
@@ -191,18 +242,23 @@ export class Transport {
 
   pause() {
     this.playing = false
+    this.wake()
     this.backing?.pause()
     this.silence()
   }
 
-  seek(time: number, now = performance.now()) {
+  seek(time: number, now = performance.now(), repeat = false) {
+    if (!repeat) this.passes = 0
+    this.gate.clear()
     this.silence()
     this.pending.clear()
     this.recent.clear()
     const segment = this.loop && this.loopRegion
     this.time = segment ? clamp(time, segment[0], segment[1] - .001) : clamp(time, 0, this.song.duration)
     this.cursor = lowerBound(this.song.notes, this.time)
+    this.gateCursor = lowerBound(this.targets,this.time)
     this.preload = this.cursor
+    this.warmPhrase()
     this.setCoach(this.coaching)
     this.resumeClock(now)
     this.restoreSustains()
@@ -210,29 +266,45 @@ export class Transport {
   }
 
   setSpeed(value: number) {
+    this.passes = 0
     this.speed = clamp(value, .25, 1.25)
     this.anchor = performance.now()
     this.offset = this.time
     if (this.backing) this.backing.playbackRate = this.speed
+    this.schedule()
+  }
+
+  setLoop(on: boolean) {
+    this.loop = on
+    this.passes = 0
+    if (on && this.loopRegion) this.seek(this.loopRegion[0])
+    else this.schedule()
   }
 
   setAuto(on: boolean) {
     this.auto = on
+    this.wake()
     if (!on) this.silence()
     else this.restoreSustains()
   }
 
   setWait(on: boolean) {
+    if (this.wait === on) return
     this.wait = on
-    if (on && !this.coaching) this.setCoach(true)
-    if (!on && this.pending.size) {
-      this.pending.clear()
-      this.resumeClock(performance.now())
-    }
+    this.passes = 0
+    this.pending.clear()
+    this.gate.clear()
+    this.recent.clear()
+    this.silence()
+    this.cursor = lowerBound(this.song.notes,this.time)
+    this.gateCursor = lowerBound(this.targets,this.time)
+    this.setCoach(on || this.coaching)
+    this.resumeClock(performance.now())
+    this.restoreSustains()
   }
 
   private sound(n: Note) {
-    if (this.mix === 'Instruments' || !this.auto || endOf(n) <= this.time) return
+    if (this.scheduler.active || this.mix === 'Instruments' || !this.auto || endOf(n) <= this.time) return
     const p = this.pitch(n)
     const lastEnd = this.sounding.get(p)
     if (lastEnd !== undefined) this.voice?.release(p, false)
@@ -241,6 +313,7 @@ export class Transport {
   }
 
   private silence() {
+    this.scheduler.cancel()
     for (const pitch of this.sounding.keys()) this.voice?.release(pitch, false)
     this.sounding.clear()
     this.voice?.silence?.(false)
@@ -249,48 +322,80 @@ export class Transport {
 
   private restoreSustains() {
     if (!this.playing || !this.auto || this.pending.size || this.wait) return
+    this.schedule()
+    if (this.scheduler.active) return
     for (let i = 0; i < this.cursor; i++) {
       const note = this.song.notes[i]
       if (endOf(note) > this.time) this.sound(note)
     }
   }
 
-  press(id: string, pitch: number, velocity = .75, now = performance.now()) {
-    if (this.held.get(id) === pianoPitch(pitch)) return
+  press(id:string, pitch:number, velocity=.75, now=performance.now(), detectedAt=now) {
+    const raw = clamp(pitch,0,127)
+    const p = this.fullRange ? raw : pianoPitch(raw)
+    if (this.held.get(id) === raw) return
     this.release(id)
-    const p = pianoPitch(pitch)
-    if (!id.startsWith('ear:') && ![...this.held.values()].includes(p)) this.voice?.attack(p, velocity, true)
-    this.trails.delete(p)
-    if (this.playing && this.coaching) {
-      if (this.pending.size && !this.pending.has(p)) this.coach.strike([],p,this.time,this.speed,now,true)
-      else this.coach.strike(this.song.notes,p,this.time,this.speed,now,this.pending.has(p))
+    if (!id.startsWith('ear:')) {
+      const sound = clamp(raw,21,108)
+      if (![...this.manual.values()].includes(sound)) this.voice?.attack(sound,velocity,true)
+      this.manual.set(id,sound)
     }
-    this.held.set(id, p)
-    if (!this.wait || !this.playing) return
-    if (!this.pending.size) {
-      this.recent.set(p, now)
+    this.held.set(id,raw)
+    this.trails.delete(pianoPitch(raw))
+    this.wake()
+    if (!this.playing) return
+    const at = this.useBacking ? this.backing!.currentTime :
+      this.offset + Math.max(0,now-this.anchor)*this.speed/1000
+    if (!this.wait) {
+      if (this.coaching) {
+        const hits = this.coach.correct
+        this.coach.strike(this.targets,p,at,this.speed,now,false)
+        if (this.coach.correct > hits) this.confirmations.set(pianoPitch(p),detectedAt)
+      }
       return
     }
-    if (this.pending.delete(p) && !this.pending.size) {
-      this.cursor = this.waitingUntil
-      this.previousTick = now
-      this.resumeClock(now)
+    if (!this.pending.size) {
+      // Pre-hits are tentative until the next gate opens. Never grade twice.
+      for (let i=this.gateCursor; i<this.targets.length; i++) {
+        const n=this.targets[i]
+        if (n.startTimeSeconds-at > .110001*this.speed) break
+        if (n.pitchMidi===p && !this.recent.has(i)) { this.recent.add(i); break }
+      }
+      return
+    }
+    const index = this.gate.get(p)
+    if (index === undefined) {
+      this.wrongPitch = p
+      if (this.coaching) this.coach.wrong(now,this.time)
+      return
+    }
+    this.wrongPitch = undefined
+    if (this.coaching) this.coach.accept(index,this.time,now)
+    this.confirmations.set(pianoPitch(p),detectedAt)
+    this.pending.delete(p)
+    this.gate.delete(p)
+    if (!this.pending.size) {
+      this.gateCursor = this.waitingUntil
+      this.previousTick = detectedAt
+      this.resumeClock(detectedAt)
     }
   }
 
   release(id: string) {
-    const p = this.held.get(id)
-    if (p === undefined) return
+    const raw = this.held.get(id)
+    if (raw === undefined) return
     this.held.delete(id)
-    if (![...this.held.values()].includes(p)) {
-      if (this.sustain) this.trails.add(p)
-      this.voice?.release(p, true)
+    const sound = this.manual.get(id)
+    if (sound !== undefined && this.manual.delete(id) && ![...this.manual.values()].includes(sound)) {
+      if (this.sustain) this.trails.add(pianoPitch(raw))
+      this.voice?.release(sound,true)
     }
+    this.wake()
   }
 
   clearHands(prefix = '') {
     for (const id of this.held.keys()) if (id.startsWith(prefix)) this.release(id)
-    for (const id of this.pedals) if (id.startsWith(prefix)) this.pedal(id,false)
+    for (const id of this.pedals.keys()) if (id.startsWith(prefix)) this.pedal(id,false)
     if (!prefix) this.voice?.silence?.(true)
     this.recent.clear()
   }
@@ -301,35 +406,40 @@ export class Transport {
     const stop = this.loop && this.loopRegion ? this.loopRegion[1] : duration
     if (this.coaching && this.previousTick) this.coach.seconds += Math.max(0, now - this.previousTick) / 1000
     this.previousTick = now
-    while (this.preload < notes.length && notes[this.preload].startTimeSeconds < this.time + 1.4) {
-      const n = notes[this.preload++]
-      this.voice?.prefetch?.(this.pitch(n),n.amplitude)
-    }
+    this.warmPhrase()
     const player = this.useBacking ? this.backing : undefined
     const target = player ? (player.ended ? duration : player.currentTime)
       : this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
     this.time = Math.min(target, stop)
     const limit = this.time >= stop ? stop - 1e-7 : this.time
-    while (this.cursor < notes.length && notes[this.cursor].startTimeSeconds <= limit) {
-      const n = notes[this.cursor]
-      if (this.wait) {
-        this.waitingUntil = chordEnd(notes, this.cursor)
-        while (this.waitingUntil > this.cursor + 1 && notes[this.waitingUntil-1].startTimeSeconds >= stop) --this.waitingUntil
-        for (let j = this.cursor; j < this.waitingUntil; j++) {
-          const p = pianoPitch(notes[j].pitchMidi)
-          if (now - (this.recent.get(p) ?? -Infinity) > Math.max(110,60 / this.speed)) this.pending.add(p)
+    if (this.wait) {
+      const targets = this.targets
+      while (this.gateCursor < targets.length && targets[this.gateCursor].startTimeSeconds <= limit) {
+        const first = this.gateCursor
+        this.waitingUntil = chordEnd(targets,first)
+        const encountered = new Set<number>()
+        for (let j=first; j<this.waitingUntil; j++) {
+          const n = targets[j], p = n.pitchMidi
+          if (n.startTimeSeconds >= stop || encountered.has(p)) { this.waitingUntil=j; break }
+          encountered.add(p)
+          if (this.recent.delete(j)) {
+            if (this.coaching) this.coach.accept(j,n.startTimeSeconds,now)
+            this.confirmations.set(pianoPitch(p),now)
+          } else {
+            this.gate.set(p,j)
+            this.pending.add(p)
+          }
         }
-        this.recent.clear()
         if (this.pending.size) {
-          this.time = n.startTimeSeconds
+          this.time = targets[first].startTimeSeconds
           this.backing?.pause()
-          this.silence()
           return
         }
-        this.cursor = this.waitingUntil
-      } else {
-        this.sound(n)
-        ++this.cursor
+        this.gateCursor = this.waitingUntil
+      }
+    } else {
+      while (this.cursor < notes.length && notes[this.cursor].startTimeSeconds <= limit) {
+        this.sound(notes[this.cursor++])
       }
     }
     for (const [p, end] of this.sounding) {
@@ -339,16 +449,17 @@ export class Transport {
         this.sounding.delete(p)
       }
     }
-    if (this.coaching) this.coach.advance(notes,this.time,this.speed,now,this.time >= stop)
+    if (this.coaching) this.coach.advance(this.targets,this.time,this.speed,now,this.time >= stop)
     if (this.time >= stop) {
       this.finish(!this.loopRegion || !this.loop)
-      if (this.loop && stop > 0) this.seek(this.loopRegion?.[0] ?? 0, now)
+      if (this.loop && stop > 0) this.seek(this.loopRegion?.[0] ?? 0, now,true)
       else { this.pause(); this.onEnd() }
     }
   }
 
   dispose() {
     this.pause()
+    this.scheduler.reset()
     this.clearHands()
     this.releaseBacking()
   }

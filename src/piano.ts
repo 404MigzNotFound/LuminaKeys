@@ -13,17 +13,21 @@ const hz = (p: number) => Frequency(p, 'midi').toFrequency()
 const lowMemory = () => ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4
 
 interface Entry {
+  pcm: AudioBuffer
   root: number
   layer: number
   bytes: number
   pan: Panner
-  samples: Sampler[]
+  sample: Sampler
   last: number
   busyUntil: number
 }
 
 interface Voice {
-  entry?: Entry
+  entries: Entry[]
+  stops: ((at:number, tail:number)=>void)[]
+  channel: number
+  tail: number
   pitch: number
   manual: boolean
   down: boolean
@@ -41,17 +45,30 @@ export class Piano implements Instrument {
   private wave = new Float32Array(256)
   private cache = new Map<string, Entry>()
   private voices = new Map<number, Voice>()
-  private pedals = new Set<string>()
+  private pedals = new Map<string,number>()
+  private filePedals = new Map<number,number>()
+  private scheduled = new Set<{ stop:(at:number,tail:number)=>void, end:number }>()
+  private aux = new Panner(0).connect(this.room)
+  private ringAt = -1
+  private rings = new Set<number>()
+  private requested = new Set<string>()
+  fallbacks = 0
+  get coverage() {
+    let hits = 0
+    for (const key of this.requested) if (this.cache.has(key)) hits++
+    return this.requested.size ? Math.round(100*hits/this.requested.size) : 0
+  }
+  clock() { return getContext().currentTime ?? getContext().now() }
   private queued = new Set<string>()
   private busy = 0
   private closed = false
   private controller = new AbortController()
   private budget = (lowMemory() ? 38 : 112) * 1048576
-  private fallback = [0, 1].map(() => new PolySynth(Synth, {
+  private fallback = new PolySynth(Synth, {
     oscillator: { type: 'custom', partials: [1, .42, .18, .08, .035] },
     envelope: { attack: .003, decay: 2, sustain: .025, release: .28, decayCurve: 'exponential' },
     volume: -10,
-  }).connect(this.room))
+  }).connect(this.room)
 
   preset: Preset = 'Grand Piano'
   touch = .5
@@ -59,14 +76,15 @@ export class Piano implements Instrument {
   onStatus = () => {}
   failed = false
   get ready() { return [...this.cache.values()].some(e => e.layer > 0) }
-  get sustained() { return this.pedals.size > 0 }
+  get sustained() { return [...this.pedals.values()].some(d=>d>=.5) }
 
   constructor() {
     getContext().lookAhead = .012
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
-    const warm = lowMemory() ? [45, 57, 63, 69, 39, 75, 84, 93] :
-      [45, 57, 63, 69, 72, 60, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96]
+    const warm = lowMemory() ? [60, 45, 57, 63, 66, 69, 48, 72] :
+      [60, 45, 57, 63, 69, 72, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96]
+    this.want('60-11')
     for (const p of warm)
       this.want(p + '-' + (p === 45 ? 11 : 8))
     this.want('pedal-D')
@@ -125,22 +143,21 @@ export class Piano implements Instrument {
     const [a,b] = key.split('-')
     const layer = Number(a) ? Number(b) : 0
     const root = layer ? Number(a) : Number(b) || 60
-    const pan = new Panner(clamp((root - 63) / 112, -.27, .27)).connect(this.room)
-    const samples = Array.from({length: layer ? 2 : 1}, () =>
-      new Sampler({ urls: { [root]: pcm }, attack: .001, release: root < 55 ? .52 : .33,
-        curve: 'exponential' }).connect(pan))
+    const pan = new Panner({ pan:clamp((root - 63) / 112, -.27, .27), channelCount:2 }).connect(this.room)
+    const sample = new Sampler({ urls: { [root]: pcm }, attack: .001, release: root < 55 ? .52 : .33,
+        curve: 'exponential' }).connect(pan)
     const first = layer > 0 && !this.ready
-    this.cache.set(key, { root, layer, bytes: pcm.length * pcm.numberOfChannels * 4,
-      samples, pan, last: performance.now(), busyUntil: 0 })
+    this.cache.set(key, { pcm, root, layer, bytes: pcm.length * pcm.numberOfChannels * 4,
+      sample, pan, last: performance.now(), busyUntil: 0 })
     this.trim()
-    if (first) this.onStatus()
+    if (first || this.requested.has(key)) this.onStatus()
   }
 
   private trim() {
     let size = 0
     for (const e of this.cache.values()) size += e.bytes
     if (size <= this.budget) return
-    const used = new Set([...this.voices.values()].map(v => v.entry))
+    const used = new Set([...this.voices.values()].flatMap(v => v.entries))
     for (const [key, e] of [...this.cache].sort((a,b) => a[1].last - b[1].last)) {
       if (used.has(e) || getContext().now() < e.busyUntil) continue
       this.free(e)
@@ -151,7 +168,7 @@ export class Piano implements Instrument {
   }
 
   private free(e: Entry) {
-    e.samples.forEach(s => s.dispose())
+    e.sample.dispose()
     e.pan.dispose()
   }
 
@@ -163,91 +180,195 @@ export class Piano implements Instrument {
   // Warm upcoming notes without waiting for the slower AI worker or a full bank.
   prefetch(m: number, velocity: number) {
     const root = rootOf(m)
-    this.want(root + '-' + layerOf(this.response(velocity, false)))
+    const key = root + '-' + layerOf(this.response(velocity, false))
+    this.requested.delete(key)
+    this.requested.add(key)
+    if (this.requested.size > 12) this.requested.delete(this.requested.values().next().value!)
+    this.want(key,true)
     this.want('up-' + root)
     if (root <= 87) this.want('ring-' + root)
   }
 
-  private effect(key: string, gain: number) {
-    const e = this.want(key)
-    if (!e) return
-    e.busyUntil = getContext().now() + 2.6
-    e.last = performance.now()
-    e.samples[0].triggerAttack(hz(e.root), undefined, gain)
-  }
-
-  attack(m: number, velocity: number, manual: boolean) {
-    const id = m + (manual ? 128 : 0)
-    const v = this.response(velocity, manual)
-    const root = rootOf(m), layer = layerOf(v)
-    this.finish(id, false)
-    if (this.voices.size >= (lowMemory() ? 24 : 48)) {
-      const victim = [...this.voices].find(([,s]) => !s.down) ?? this.voices.entries().next().value!
-      this.finish(victim[0], false)
-    }
-    let entry = this.want(root + '-' + layer, true)
-    // Use the closest loaded acoustic sample while the exact layer downloads.
-    if (!entry) {
-      let best = 9 + Math.abs(m - root)
-      for (const e of this.cache.values()) {
-        if (!e.layer) continue
-        const d = Math.abs(e.root - m) + .65 * Math.abs(dynamics.indexOf(e.layer) - dynamics.indexOf(layer))
-        if (d < best) { entry = e; best = d }
+  // Scheduled voices have their own source and envelope so a seek can
+  // cancel future starts without touching the player's live sampler.
+  private queue(e:Entry | undefined, pitch:number, when:number, volume:number, offset=0) {
+    const ctx = getContext(), gain = ctx.createGain()
+    const source = e ? ctx.createBufferSource() : ctx.createOscillator()
+    const rate = e ? 2 ** ((pitch-e.root)/12) : 1
+    source.connect(gain)
+    gain.connect((e?.pan ?? this.aux).input)
+    const life = e ? e.pcm.duration/rate-offset : 2.5
+    if (life<=0) { gain.disconnect(); source.disconnect(); return }
+    const level = gain.gain
+    level.setValueAtTime(0,when)
+    level.linearRampToValueAtTime(volume,when+(offset > .01 ? .008 : .001))
+    const item = {
+      end:when+life,
+      stop:(at:number,tail:number) => {
+        if (item.end <= at) return
+        item.end = at + tail
+        level.cancelScheduledValues(at)
+        if (at <= when) level.setValueAtTime(0,at)
+        else level.setTargetAtTime(0,at,Math.max(.001,tail/6))
+        source.stop(item.end)
       }
     }
-    const now = getContext().now()
-    if (entry) entry.last = performance.now()
-    const player = entry ? entry.samples[+manual] : this.fallback[+manual]
-    player.triggerAttack(hz(m), now, .12 + .78 * v ** 1.25)
-    this.voices.set(id, { entry, pitch: m, manual, down: true, start: now, velocity: v })
-    this.want('up-' + root)
-    if (root <= 87) this.want('ring-' + root)
+    this.scheduled.add(item)
+    source.onended = () => {
+      this.scheduled.delete(item)
+      source.disconnect()
+      gain.disconnect()
+    }
+    if ('buffer' in source && e) {
+      source.buffer = e.pcm
+      source.playbackRate.value = rate
+      source.start(when,offset*rate)
+    } else if ('frequency' in source) {
+      source.frequency.value = hz(pitch)
+      source.type = 'triangle'
+      level.setTargetAtTime(0,when+.015,.38)
+      source.start(when)
+      source.stop(when+life)
+    }
+    return item.stop
   }
 
-  release(m: number, manual: boolean) {
-    const id = m + (manual ? 128 : 0)
-    const v = this.voices.get(id)
-    if (!v) return
-    v.down = false
-    this.effect('up-' + rootOf(m), v.velocity * .028)
-    if (!this.sustained) this.finish(id, true)
+  private effect(key:string, gain:number, when:number, manual:boolean, pitch?:number) {
+    const e = this.want(key)
+    if (!e) return
+    const target = pitch ?? e.root
+    e.busyUntil = Math.max(e.busyUntil,when+e.pcm.duration*2**((e.root-target)/12)+.05)
+    if (manual) e.sample.triggerAttack(hz(target),when,gain)
+    else this.queue(e,target,when,gain)
   }
 
-  private finish(id: number, resonance: boolean) {
-    const v = this.voices.get(id)
+  attack(m:number, velocity:number, manual:boolean, when=getContext().now(), index=m, channel=0, offset=0) {
+    const id = manual ? -1-m : index
+    const v = this.response(velocity, manual)
+    const root = rootOf(m), layer = layerOf(v)
+    this.finish(id,false,when)
+    const limit = lowMemory()?24:48
+    if (this.voices.size >= limit) {
+      let victim: number | undefined, best = Infinity
+      for (const [key,s] of this.voices) {
+        if (s.manual && s.down && !manual) continue
+        const rank = (s.down ? 2 : 0) + (s.manual ? 1 : 0) +
+          s.velocity*Math.exp(-Math.max(0,when-s.start)*.7)
+        if (rank < best) { victim=key; best=rank }
+      }
+      if (victim === undefined) return
+      this.finish(victim,false,when,true)
+    }
+    let entry = this.want(root + '-' + layer,true)
+    if (!entry) {
+      this.fallbacks++
+      let best = 9+Math.abs(m-root)
+      for (const e of this.cache.values()) {
+        if (!e.layer) continue
+        const d = Math.abs(e.root-m) + .65*Math.abs(dynamics.indexOf(e.layer)-dynamics.indexOf(layer))
+        if (d < best) { entry=e; best=d }
+      }
+    }
+    const tail = (m < 55 ? .46 : .27) * (this.preset === 'Cinematic Piano' ? 1.6 : 1)
+    const voice:Voice = { entries:[], stops:[], pitch:m, channel, manual, down:true, start:when-offset, velocity:v, tail }
+    const gain = .12 + .78*v**1.25
+    const play = (e:Entry|undefined, amount:number) => {
+      if (e) { e.last=performance.now(); voice.entries.push(e) }
+      if (manual) {
+        if (e) e.sample.release=tail
+        const player=e?.sample ?? this.fallback
+        player.triggerAttack(hz(m),when,amount)
+      } else {
+        const stop=this.queue(e,m,when,amount,offset)
+        if (stop) voice.stops.push(stop)
+      }
+    }
+    const blend = [.37,.59,.79].findIndex(x=>Math.abs(x-v)<.025)
+    if (blend>=0 && this.voices.size<limit*.65 && this.scheduled.size<limit) {
+      const lo=this.cache.get(root+'-'+dynamics[blend]), hi=this.cache.get(root+'-'+dynamics[blend+1])
+      if (lo && hi) {
+        const angle=(v-[.37,.59,.79][blend]+.025)*Math.PI/.1
+        play(lo,gain*Math.cos(angle))
+        play(hi,gain*Math.sin(angle))
+      }
+    }
+    if (!voice.entries.length) play(entry,gain)
+    this.voices.set(id,voice)
+    this.want('up-'+root)
+    if (root<=87) this.want('ring-'+root)
+  }
+
+  private depth(v:Voice) {
+    return Math.max(v.manual?0:this.filePedals.get(v.channel) ?? 0, ...this.pedals.values())
+  }
+  release(m:number, manual:boolean, when=getContext().now(), index=m, quiet=false) {
+    const id = manual ? -1-m : index
+    const voice = this.voices.get(id)
+    if (!voice?.down) return
+    voice.down = false
+    if (!quiet) this.effect('up-'+rootOf(m),voice.velocity*.028,when,manual)
+    if (this.depth(voice)<.5) this.finish(id,true,when)
+  }
+
+  private finish(id:number,resonance:boolean,when:number,steal=false) {
+    const v=this.voices.get(id)
     if (!v) return
-    const now = getContext().now()
-    if (v.entry) {
-      v.entry.busyUntil = now + .65
-      const player = v.entry.samples[+v.manual]
-      player.release = (v.pitch < 55 ? .46 : .27) * (this.preset === 'Cinematic Piano' ? 1.6 : 1)
-      player.triggerRelease(hz(v.pitch), now)
-    } else this.fallback[+v.manual].triggerRelease(hz(v.pitch), now)
-    const root = rootOf(v.pitch)
-    if (resonance && root <= 87) this.effect('ring-' + root, .11 * v.velocity * Math.exp((v.start - now) * .9))
+    const depth=this.depth(v)
+    const tail=steal ? .009 : v.tail * (1+depth*1.6)
+    for (const e of v.entries) {
+      e.busyUntil=Math.max(e.busyUntil,when+Math.max(tail,v.tail+depth*.14)+.08)
+      if (v.manual) e.sample.triggerRelease(hz(v.pitch),when+(steal?0:depth*.14))
+    }
+    if (v.manual && !v.entries.length) this.fallback.triggerRelease(hz(v.pitch),when)
+    for (const stop of v.stops) stop(when,tail)
+    const root=rootOf(v.pitch)
+    if (resonance && root<=87) {
+      if (Math.abs(when-this.ringAt)>.025) { this.rings.clear(); this.ringAt=when }
+      if (!this.rings.has(root) && this.rings.size<(lowMemory()?8:14)) {
+        this.rings.add(root)
+        this.effect('ring-'+root,.11*v.velocity*Math.exp((v.start-when)*.9)/Math.sqrt(this.rings.size),
+          when,v.manual,v.pitch)
+      }
+    }
     this.voices.delete(id)
   }
 
-  pedal(source: string, down: boolean) {
-    const previous = this.sustained
-    if (down) this.pedals.add(source)
+  pedal(source:string,down:boolean,depth=Number(down),when=getContext().now(),quiet=false) {
+    const file=source.startsWith('file:'), channel=Number(source.slice(5))
+    const previous=file ? (this.filePedals.get(channel) ?? 0)>=.5 : this.sustained
+    if (file) this.filePedals.set(channel,depth)
+    else if (depth>0) this.pedals.set(source,depth)
     else this.pedals.delete(source)
-    if (this.sustained === previous) return
-    this.effect(down ? 'pedal-D' : 'pedal-U', .048)
-    if (!down) for (const [id,v] of this.voices) if (!v.down) this.finish(id, true)
+    const current=file?down:this.sustained
+    if (!quiet && previous!==current) this.effect(current?'pedal-D':'pedal-U',.048,when,!file)
+    if (!current) for (const [id,v] of this.voices) {
+      if (file && (v.manual || v.channel!==channel)) continue
+      if (!v.down && this.depth(v)<.5) this.finish(id,true,when)
+    }
   }
 
-  silence(manual: boolean) {
-    for (const [id,v] of this.voices) if (v.manual === manual) this.finish(id, false)
+  silence(manual:boolean) {
+    const now=this.clock()
+    if (!manual) {
+      this.filePedals.clear()
+      for (const item of this.scheduled) item.stop(now,.008)
+    }
+    for (const [id,v] of this.voices) if (v.manual===manual) {
+      if (manual) this.finish(id,false,now)
+      else this.voices.delete(id)
+    }
     this.trim()
   }
 
   dispose() {
+    this.silence(false)
+    this.silence(true)
+    this.aux.dispose()
     this.closed = true
     this.controller.abort()
     this.cache.forEach(e => this.free(e))
     this.cache.clear()
-    this.fallback.forEach(s => s.dispose())
+    this.fallback.dispose()
     this.room.dispose()
     this.meter.disconnect()
     this.output.dispose()

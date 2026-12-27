@@ -18,14 +18,14 @@ async function prepare(url: string) {
   return detector
 }
 
-async function analyze(pcm: Float32Array) {
+async function analyze(pcm: Float32Array, mixed=false) {
   const detector = await model
   type Event = NonNullable<ReturnType<typeof candidate>>
   const notes: Event[] = []
   // Overlap windows to keep both the model and onset detector away from seams.
   // Only accept attacks in the central interval, extending held notes at seams.
   const stride = rate * 30
-  const previous = new Map<number, Event>()
+  const previous = new Map<number, { note:Event, window:number }>()
   for (let i = 0; i < pcm.length; i += stride) {
     const start = Math.max(0, i - rate * 2)
     const end = Math.min(pcm.length, i + stride + rate * 2)
@@ -45,25 +45,33 @@ async function analyze(pcm: Float32Array) {
       tf.engine().endScope()
     }
     if (!frames.length) continue
-    const batch = outputToNotesPoly(frames, onsets, .41, .28, 4, true, null, null, true, 6)
+    const batch = outputToNotesPoly(frames, onsets, mixed ? .46 : .41, mixed ? .32 : .28, mixed ? 5 : 4, true, null, null, true, 6)
     batch.sort((a,b) => a.startFrame-b.startFrame)
     for (const raw of batch) {
       const n = candidate(raw,frames,onsets,(start-pad)/rate,pcm.length/rate)
       if (!n) continue
       const at = n.startTimeSeconds, until = at + n.durationSeconds
       if (at >= (i+stride)/rate || until <= i/rate) continue
-      const last = previous.get(n.pitchMidi)
-      if (last && (at < i/rate || Math.abs(at-last.startTimeSeconds)<.045)
-          && last.startTimeSeconds+last.durationSeconds >= at-.04) {
-        last.durationSeconds = Math.max(last.durationSeconds,until-last.startTimeSeconds)
-        continue
+      const match = previous.get(n.pitchMidi)
+      if (match && match.window !== i) {
+        const last = match.note
+        const close = Math.abs(at-last.startTimeSeconds)<.045
+        const overlaps = last.startTimeSeconds+last.durationSeconds>=at-.04
+        // A held note crossing the left context edge can appear as a new
+        // onset there. Only coalesce reports from different analysis runs.
+        if (overlaps && (close || (at<i/rate && (n.onset<.44 || at<=start/rate+.08 ||
+            at<=last.startTimeSeconds)))) {
+          last.durationSeconds = Math.max(last.durationSeconds,until-last.startTimeSeconds)
+          last.peak = Math.max(last.peak,n.peak)
+          continue
+        }
       }
       if (at < i/rate-.04) continue
-      previous.set(n.pitchMidi,n)
+      previous.set(n.pitchMidi,{note:n,window:i})
       notes.push(n)
     }
   }
-  const result = refine(notes,pcm)
+  const result = refine(notes,pcm,mixed)
   postMessage({ notes: result, beat: beatOf(result) })
 }
 
@@ -71,11 +79,11 @@ self.addEventListener('unhandledrejection', () => {
   postMessage({ error: 'Audio analysis stopped unexpectedly. Please retry the file.' })
 })
 
-self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array }>) => {
+self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array, mixed?:boolean }>) => {
   if (event.data.model) {
     model = prepare(event.data.model)
     model.then(() => postMessage({ ready: true }), () => postMessage({ error: 'Could not load Basic Pitch. Retry the upload to reload the model.' }))
   }
-  if (event.data.pcm) void analyze(event.data.pcm).catch(() =>
+  if (event.data.pcm) void analyze(event.data.pcm,event.data.mixed).catch(() =>
     postMessage({ error: 'Transcription failed. Try a shorter, clearer recording.' }))
 }

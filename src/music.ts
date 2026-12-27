@@ -1,5 +1,7 @@
 export type Hand = 'Left' | 'Right'
 export interface Note {
+  channel?: number
+  confidence?: number
   hand?: Hand
   finger?: number
   pitchMidi: number
@@ -8,7 +10,17 @@ export interface Note {
   amplitude: number
 }
 
+export interface PedalEvent { channel: number, time: number, value: number }
+export interface BeatMark { time: number, measure?: number }
 export interface Song {
+  originKind?: Song['kind']
+  pedals?: PedalEvent[]
+  grid?: BeatMark[]
+  meter?: {
+    ppq: number
+    tempos: { ticks:number, bpm:number }[]
+    signatures: { ticks:number, timeSignature:number[] }[]
+  }
   id?: string
   title: string
   artist: string
@@ -21,6 +33,8 @@ export interface Song {
   // Only a model-generated instrumental stem can enter the backing player.
   backing?: Blob
 }
+
+export const audioScore = (s: Song) => s.kind === 'Audio' || s.originKind === 'Audio' || !!s.source
 
 export const LOW = 36, HIGH = 96, MIDDLE = 60
 const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']

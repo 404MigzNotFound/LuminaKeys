@@ -104,7 +104,7 @@ export class AudioTranscriber {
           if (typeof data.progress === 'number') status('Transcribing · ' + Math.round(data.progress * 100) + '%')
           if (data.notes) { song.beat = data.beat; resolve(data.notes) }
         }
-        worker.postMessage({ pcm }, [pcm.buffer])
+        worker.postMessage({ pcm, mixed:removeVocals }, [pcm.buffer])
       })
       if (!notes.length) throw new Error('No instrumental notes detected. Try a clearer mix, or turn off vocal removal for an instrumental recording.')
       song.notes = notes.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds)
