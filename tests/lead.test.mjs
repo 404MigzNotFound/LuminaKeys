@@ -62,3 +62,17 @@ test('decoded sample trim preserves the attack, including when only one channel 
   x[0]=.15
   assert.equal(trimLeadIn(stereo),0)
 })
+
+test('wide vibrato and a momentary octave jump do not create a cascade of keys',()=>{
+  const expected=[56,58,63,61,58,56,58,61],hz=rate/4
+  let phase=0
+  const pcm=Float32Array.from({length:Math.round(hz*8)},(_,i)=>{
+    const t=i/hz, jump=t>3.35&&t<3.45 ? 12 : 0
+    const pitch=expected[Math.floor(t)]+.7*Math.sin(12*Math.PI*t)+jump
+    phase+=2*Math.PI*440*2**((pitch-69)/12)/hz
+    return .25*(Math.sin(phase)+.4*Math.sin(2*phase))
+  })
+  const notes=extractLead(pcm)
+  assert.deepEqual(notes.map(n=>n.pitchMidi),expected)
+  assert.ok(notes.every((n,i)=>Math.abs(n.startTimeSeconds-i)<.05))
+})

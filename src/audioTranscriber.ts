@@ -5,6 +5,10 @@ import { beatOf } from './arrange.ts'
 import { monoForPitch, sampleRate, stabilizeBass } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
+const leadVersion = 2
+export const needsReview = (song:Song) => song.kind==='Audio' && !!song.backing &&
+  (!song.bassReviewed || song.leadVersion!==leadVersion)
+
 export class AudioTranscriber {
   private worker?: Worker
   private separator?: Worker
@@ -74,17 +78,17 @@ export class AudioTranscriber {
   // without rerunning either model or overwriting the stored score or edits.
   private reviewed = new WeakMap<Song,Song>()
   async reviewSaved(song:Song) {
-    if (song.kind !== 'Audio' || !song.backing || (song.bassReviewed && song.vocalLine!==undefined)) return song
+    if (!needsReview(song) || !song.backing) return song
     const cached = this.reviewed.get(song)
     if (cached) return cached
     const request=++this.request
     const buffer = await this.decode(song.backing,sampleRate)
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const pcm = monoForPitch(buffer.getChannelData(0),buffer.numberOfChannels>1 ? buffer.getChannelData(1) : undefined)
-    const accompaniment = song.bassReviewed ? song.notes : stabilizeBass(song.notes,pcm)
+    const accompaniment = song.bassReviewed ? (song.accompaniment ?? song.notes) : stabilizeBass(song.notes,pcm)
     const vocalLine = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : []
     const notes = addLead(accompaniment,vocalLine)
-    const updated = {...song,notes,beat:beatOf(accompaniment),bassReviewed:true,vocalLine,accompaniment}
+    const updated = {...song,notes,beat:beatOf(accompaniment.length ? accompaniment : notes),bassReviewed:true,vocalLine,accompaniment,leadVersion}
     this.reviewed.set(song,updated)
     return updated
   }
@@ -145,6 +149,7 @@ export class AudioTranscriber {
     if (backing) {
       status('Finding the sung melody')
       song.vocalLine=await this.vocalLine(file,channels,request)
+      song.leadVersion=leadVersion
       check()
     }
     status('Loading Basic Pitch')

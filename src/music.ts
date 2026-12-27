@@ -34,6 +34,7 @@ export interface Song {
   // Only a model-generated instrumental stem can enter the backing player.
   backing?: Blob
   bassReviewed?: boolean
+  leadVersion?: number
   vocalLine?: Note[]
   accompaniment?: Note[]
 }

@@ -9,7 +9,7 @@ import './styles.css'
 import logo from './mark.svg'
 import moon from './moon.svg'
 import { limitedMemory } from './device.ts'
-import { AudioTranscriber } from './audioTranscriber.ts'
+import { AudioTranscriber, needsReview } from './audioTranscriber.ts'
 import { useInputs } from './inputs.ts'
 import { Listener } from './listener.ts'
 import { audioScore, chordEnd, clamp, clock, demos, isBlack, nameOf, pianoPitch, rows } from './music.ts'
@@ -279,7 +279,7 @@ function App() {
     count(0)
     if (!fromList) queue.current = []
     stopEar()
-    if (next.kind === 'Audio' && next.backing && (!next.bassReviewed || next.vocalLine===undefined)) {
+    if (needsReview(next)) {
       t.pause()
       setPanel(null)
       setError('')

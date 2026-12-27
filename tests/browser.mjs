@@ -36,12 +36,28 @@ function fixture() {
 // Mix a known bass part and stereo harmony under a public speech recording.
 // The fixture is made only in the test process and never enters the site.
 async function voiceMix() {
-  const speechURL = 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/a8d002cfd879315632a579e73f0148d06959de36/samples/jfk.wav'
-  const response = process.env.SPEECH_FIXTURE
-    ? new Response(await (await import('node:fs/promises')).readFile(process.env.SPEECH_FIXTURE))
-    : await fetch(speechURL,{signal:AbortSignal.timeout(30000)})
-  assert.ok(response.ok)
-  const input = Buffer.from(await response.arrayBuffer())
+  const repo='ggml-org/whisper.cpp', revision='a8d002cfd879315632a579e73f0148d06959de36'
+  async function pinnedSample() {
+    if(process.env.SPEECH_FIXTURE)
+      return (await import('node:fs/promises')).readFile(process.env.SPEECH_FIXTURE)
+    // GitHub's raw CDN occasionally returns an error during deployed-site
+    // verification. All routes refer to the same immutable public test file.
+    const urls=[
+      'https://raw.githubusercontent.com/'+repo+'/'+revision+'/samples/jfk.wav',
+      'https://api.github.com/repos/'+repo+'/contents/samples/jfk.wav?ref='+revision,
+      'https://cdn.jsdelivr.net/gh/'+repo+'@'+revision+'/samples/jfk.wav',
+    ]
+    for(const url of urls) {
+      try {
+        const response=await fetch(url,{headers:{Accept:'application/vnd.github.raw+json'},signal:AbortSignal.timeout(15000)})
+        if(!response.ok) continue
+        const wav=Buffer.from(await response.arrayBuffer())
+        if(wav.toString('ascii',0,4)==='RIFF' && wav.toString('ascii',8,12)==='WAVE') return wav
+      } catch { /* Try the next mirror of the pinned file. */ }
+    }
+    throw new Error('Unable to load pinned speech test sample')
+  }
+  const input = await pinnedSample()
   const data = input.indexOf('data')+8
   assert.ok(data>=44 && input.readUInt16LE(22)===1 && input.readUInt16LE(34)===16)
   const rate = input.readUInt32LE(24)
