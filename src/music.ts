@@ -40,6 +40,13 @@ export interface Song {
   sourceId?:string
   previousId?:string
   revision?:number
+  // Only an explicitly saved revision has an initial playback selection.
+  selection?:{
+    level:import('./arrange.ts').Difficulty
+    side:import('./arrange.ts').Hands
+    lead:boolean
+    settings:import('./arrange.ts').Arrangement
+  }
   analysisVersion?:number
   audit?:{counts:Record<string,number>,timing:import('./analysis.ts').Alignment}
   section?:[number,number]

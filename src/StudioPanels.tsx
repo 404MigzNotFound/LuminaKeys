@@ -263,7 +263,7 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
   song:Song, t:Transport, piano?:Piano, difficulty:Difficulty, hands:Hands,
   includeLead:boolean, options:Arrangement, apply:(level:Difficulty, hands:Hands, lead:boolean, settings:Arrangement)=>void, listen:(on:boolean)=>void, update:()=>void,
   select: SelectSong, edit:()=>void, download:()=>void, reanalyze:(mixed:boolean,section?:Section)=>void
-  draft?:Song, prior?:Song, discard:()=>void, saveVersion:()=>void
+  draft?:Song, prior?:Song, discard:()=>void, saveVersion:(selection:NonNullable<Song['selection']>)=>void
 }) {
   const [revised,setRevised]=useState(true)
   const [mixed,setMixed]=useState(!!original.backing)
@@ -287,10 +287,12 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
       <p>Use Compare by ear below for the selected version. Your saved score stays unchanged.</p>
       <div className="panel-actions">
         <button className="secondary" onClick={discard}>Keep saved score</button>
-        <button className="primary" onClick={saveVersion}>Save as new version</button>
+        <button className="primary" disabled={!revised || !preview.notes.length} onClick={()=>saveVersion({level,side,lead,settings})}>Save as new version</button>
       </div>
     </div>}
-    {song.source && <small>{versionLabel(song)}</small>}
+    {song.source && <small>{versionLabel(song)}
+      {!settings.raw && !!song.tracked?.length && (' · '+(lead ? settings.interpretation+' melody' : 'Sung melody off'))}
+    </small>}
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
     {song.audit && !song.section && <details className="chord-list"><summary>Instrument verification</summary>
