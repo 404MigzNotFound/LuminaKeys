@@ -236,7 +236,7 @@ export class Roll {
     c.restore()
   }
 
-  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number, raw = m, registers?:number[]) {
+  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number, raw = m, registers?:number[], uncertain=false) {
     const k = this.keys[m - LOW], col = side === undefined ? this.palette(m) : this.shades[side]
     const centerX=k.x+k.w/2
     if (centerX<0 || centerX>this.w) return
@@ -266,6 +266,10 @@ export class Roll {
     c.stroke()
     c.fillStyle = '#ffffff35'
     c.fillRect(x + 2, top + r, 1.25, h - 2 * r)
+    if(uncertain && w>4 && h>5) {
+      c.fillStyle='#ffcb69'
+      c.fillRect(x+1,bottom-5,w-2,3)
+    }
     const octaveMark = raw!==m && this.labels && w>=12 && h>(finger ? 51 : 34)
     if (octaveMark) {
       c.fillStyle=col[4]
@@ -423,7 +427,7 @@ export class Roll {
         const side = (n.hand ?? (n.pitchMidi < MIDDLE ? 'Left':'Right')) === 'Left' ? 0 : 1
         if (start <= time && !waiting && !t.wait && (!t.coaching || t.auto)) active.add(p)
         if (start <= time || waiting) this.byNote.set(p,side)
-        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi, registers?.get(p))
+        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi, registers?.get(p), (n.confidence??1)<.5)
       }
 
     }

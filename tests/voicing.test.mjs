@@ -12,6 +12,8 @@ test('practice parts partition the full score and optional beginner bass stays s
   const parts=voices(arrange(song,'Original','Both').notes,.5)
   assert.deepEqual(Object.values(parts).map(a=>a.length),[12,6,9])
   assert.equal(arrangement(song,'Beginner','Both',true,{...defaults,basicBass:true}).notes.length,18)
+  const duet=arrangement(song,'Intermediate','Both',true,{...defaults,duet:true})
+  assert.deepEqual(duet.notes,arrange({...song,chords:undefined},'Intermediate','Both').notes)
   const raw={...song,detected:song.notes.slice(0,2)}
   assert.deepEqual(arrangement(raw,'Advanced','Right',true,{...defaults,raw:true}).notes,raw.detected)
   assert.deepEqual(song,before)
@@ -35,4 +37,42 @@ test('revoicing respects held keys, spans, crossings, dense attacks and independ
     }
   }
   assert.equal(arrange(dense,'Original','Both').notes.length,dense.notes.length)
+})
+
+import { difficultSections } from '../src/practice.ts'
+test('a fast passage gets a loop with lead-in before lower-density sections',()=>{
+  const score=study('ballad',0,120,6)
+  const rapid=Array.from({length:16},(_,i)=>({...score.notes[0],startTimeSeconds:6.18+i*.11,pitchMidi:i%2?68:55}))
+  const notes=[...score.notes,...rapid].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+  const [hard]=difficultSections(notes,score.duration,score.beat)
+  assert.ok(hard.from<6.18 && hard.to>7.83 && hard.to<=score.duration)
+})
+
+import { Transport } from '../src/transport.ts'
+test('adaptive practice slows after missed timed targets and leaves manual speed alone when disabled',()=>{
+  for(const adaptive of [false,true]) {
+    const t=new Transport()
+    t.load({...song,duration:2,notes:[.4,.8,1.2].map((startTimeSeconds,i)=>({
+      pitchMidi:60+i,startTimeSeconds,durationSeconds:.12,amplitude:.6
+    }))})
+    t.adaptive=adaptive
+    t.setCoach(true)
+    t.play(1000)
+    t.press('key',60,.75,1400)
+    t.release('key')
+    t.tick(3100)
+    assert.equal(t.speed,adaptive?.95:1)
+    t.dispose()
+  }
+})
+
+test('a low residual doubling the bass leaves the solo without deleting the full score or a real leap',()=>{
+  const line=Array.from({length:30},(_,i)=>({lead:true,hand:'Right',pitchMidi:i===7||i===20?41:62+i%4,
+    startTimeSeconds:i*.4,durationSeconds:.37,amplitude:.7}))
+  const low={...line[7],pitchMidi:40,hand:'Left',lead:false}
+  const notes=[...line,low].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+  const grouped=voices(notes,.4)
+  assert.ok(grouped.Bass.includes(line[7]))
+  assert.ok(grouped.Melody.includes(line[20]))
+  assert.equal(new Set(Object.values(grouped).flat()).size,notes.length)
 })

@@ -1,3 +1,4 @@
+import { difficultSections } from './practice.ts'
 import { chordName } from './harmony.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -177,6 +178,15 @@ export function Progress({ lib, song, select }: { lib:Library, song:Song, select
 
 function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Piano}) {
   const [clip,setClip]=useState('')
+  const player=useRef<HTMLAudioElement>(null)
+  const duration=Math.min(8,to-from,song.duration-from)
+  function switchTake(piano:boolean) {
+    const audio=player.current
+    if(!audio) return
+    const offset=audio.currentTime>=duration+.5 ? audio.currentTime-duration-.5 : audio.currentTime
+    audio.currentTime=(piano?duration+.5:0)+(offset>=duration-.02?0:offset)
+    void audio.play().catch(()=>setError('Use the audio controls to start playback.'))
+  }
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const current=useRef<AbortController | undefined>(undefined)
@@ -211,7 +221,12 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
       {busy?'Cancel capture':'Capture piano'}</button>
     {error && <p role="alert">{error}</p>}
     {clip && <>
-      <audio aria-label="Original then piano" controls className="w-full" src={clip}/>
+      <div className="panel-actions">
+        <button className="secondary" onClick={()=>switchTake(false)}>Hear original</button>
+        <button className="secondary" onClick={()=>switchTake(true)}>Hear piano</button>
+      </div>
+      <small>Switch at the same point in the phrase.</small>
+      <audio ref={player} aria-label="Original then piano" controls className="w-full" src={clip}/>
       <a className="secondary w-full" href={clip} download={'Piano comparison '+from.toFixed(1)+'.wav'}><Download/>Download comparison</a>
     </>}
   </div>
@@ -230,6 +245,8 @@ export function Practice({ song, t, piano, difficulty, hands, includeLead, optio
   const [b,setB] = useState(t.loopRegion?.[1] ?? song.duration)
   const preview = useMemo(()=>arrangement(song,level,side,lead,settings),[song,level,side,lead,settings])
   const key = useMemo(()=>keyOf(song.notes),[song])
+  const sections=useMemo(()=>difficultSections(t.song.notes,t.song.duration,t.song.beat,t.song.grid),[t.song])
+  const uncertain=useMemo(()=>preview.notes.filter(n=>(n.confidence??1)<.5).length,[preview])
   return <>
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
@@ -245,6 +262,9 @@ export function Practice({ song, t, piano, difficulty, hands, includeLead, optio
       {settings.part==='All' && <>
         <h3>Arrangement</h3>
         <Segments options={['Original','Advanced','Intermediate','Beginner'] as const} value={level} pick={setLevel}/>
+        {level==='Intermediate' && !!song.chords?.length && <Toggle name="Bass + lead" value={settings.duet}
+          detail="Keep one line per hand without extra chord voices."
+          change={duet=>setSettings({...settings,duet})}/>}
         {level==='Beginner' && side==='Both' && <Toggle name="Basic bass" value={settings.basicBass}
           change={basicBass=>setSettings({...settings,basicBass})}/>}
       </>}
@@ -265,17 +285,28 @@ export function Practice({ song, t, piano, difficulty, hands, includeLead, optio
       settings.part!=='All'?'Solo uses the full score. Choose All to return to your arrangement.':
       level==='Original'?'Full score preserves all interpreted notes. Hand and finger assignments are suggestions.':
       level==='Advanced'?'Fuller voicings with up to five keys per hand and an octave span.':
-      level==='Intermediate'?'Bass and melody with light harmony where supported.':'One melodic line with optional bass.'}</p>
+      level==='Intermediate'?(settings.duet || !song.chords?.length?'One line per hand.':'Bass and melody with light harmony where supported.'):'One melodic line with optional bass.'}</p>
+    {!!uncertain && <p><span className="uncertain-mark"/> {uncertain} uncertain notes have an amber edge. Review them in Edit notes.</p>}
     <div className="panel-unit">
       <Toggle name="Score my playing" value={t.coaching} detail={t.wait ? 'Correct notes count without a timing grade.' : 'Perfect, Good, Early, Late or Miss'} change={v=>{t.setCoach(v);update()}}/>
       <Toggle name="Increase speed" value={t.autoSpeed} detail="Add 0.05× after two timed takes with 90% pitch, 85% rhythm and at least 3 targets each."
         change={v=>{ t.autoSpeed=v; if(v)t.setCoach(true);update() }}/>
+      <Toggle name="Adaptive speed" value={t.adaptive} detail="Slow by 0.05× after a difficult timed take. Speed up after two strong takes."
+        change={v=>{t.adaptive=v;if(v)t.setCoach(true);update()}}/>
       <Toggle name="Finger numbers" value={t.fingers} detail="1 is your thumb, 5 is your little finger" change={v=>{ t.fingers=v;t.visualRevision++;update() }}/>
       <Toggle name="Full-range MIDI" value={t.fullRange} detail="Match original octaves on an 88-key controller. Turn off for compact keys."
         change={v=>{ t.setFullRange(v); update() }}/>
       <Toggle name="Mic Wait mode" value={t.ear} detail="Use headphones. Allow a second of quiet, then play each key. Try octave notes separately." change={listen}/>
     </div>
     <h3 className="row-title">Loop section <small>{clock(a)} – {clock(b)}</small></h3>
+    {!!sections.length && <>
+      <small>Suggested loops for the active score</small>
+      <div className="panel-actions">{sections.map(({from,to},i)=>
+        <button className="secondary" key={from} title={clock(from)+' – '+clock(to)}
+          onClick={()=>{setA(from);setB(to);t.setSection([from,to]);update()}}>
+          {i===0?'Hardest · ':''}{clock(from)}
+        </button>)}</div>
+    </>}
     <div className="section-fields">
       <label>From (s)<input type="number" min={0} step={.1} max={song.duration} value={+a.toFixed(2)}
         onChange={e=>setA(clamp(Number(e.target.value),0,song.duration))}/></label>
@@ -319,18 +350,47 @@ export function Editor({ song, time, save, audition }: {
   const [cursor,setCursor] = useState(Math.max(0,song.notes.findIndex(n=>n.startTimeSeconds>=time)))
   const [title,setTitle] = useState(song.title + ' · edit')
   const n = notes[cursor]
-  const patch = (change:Partial<Note>) => setNotes(all=>all.map((note,i)=>i===cursor?{...note,...change}:note))
+  // Each history entry stores one delta, never the song or the recording.
+  type Change={at:number,before?:Note,after?:Note}
+  const history=useRef<{undo:Change[],redo:Change[]}>({undo:[],redo:[]})
+  function change(edit:Change,reverse=false) {
+    const {at,before,after}=edit
+    const remove=reverse?after:before, insert=reverse?before:after
+    const next=notes.slice()
+    next.splice(at,remove?1:0,...(insert?[insert]:[]))
+    setCursor(Math.min(next.length-1,insert?at:Math.max(0,at-1)))
+    setNotes(next)
+  }
+  function record(edit:Change) {
+    const {undo,redo}=history.current
+    undo.push(edit)
+    if(undo.length>150) undo.shift()
+    redo.length=0
+    change(edit)
+  }
+  function step(reverse:boolean) {
+    const {undo,redo}=history.current
+    const edit=(reverse?undo:redo).pop()
+    if(!edit) return
+    ;(reverse?redo:undo).push(edit)
+    change(edit,reverse)
+  }
+  const patch=(fields:Partial<Note>)=>record({at:cursor,before:n,after:{...n,...fields}})
   function commit() {
     const length = notes.reduce((max,n)=>Math.max(max,n.startTimeSeconds+n.durationSeconds),song.duration)
     save({ ...songFromNotes(title.trim(), 'Edited score', notes.slice(), length, song.beat, 'Edit', song.source),
       originKind:song.originKind ?? song.kind, backing:song.backing, pedals:song.pedals, meter:song.meter, grid:song.grid })
   }
   return <>
+    <div className="panel-actions">
+      <button className="secondary" disabled={!history.current.undo.length} onClick={()=>step(true)}>Undo</button>
+      <button className="secondary" disabled={!history.current.redo.length} onClick={()=>step(false)}>Redo</button>
+    </div>
     <input className="search" value={title} maxLength={100} aria-label="Score title" onChange={e=>setTitle(e.target.value)}/>
     <div className="inline-form">
       <button className="secondary" disabled={!cursor} onClick={()=>setCursor(cursor-1)}>Prev</button>
       <select value={cursor} aria-label="Selected note" onChange={e=>setCursor(Number(e.target.value))}>
-        {notes.map((note,i)=><option key={i} value={i}>{i+1} · {nameOf(note.pitchMidi)} at {note.startTimeSeconds.toFixed(2)}s{note.lead?' · lead':''}</option>)}
+        {notes.map((note,i)=><option key={i} value={i}>{i+1} · {nameOf(note.pitchMidi)} at {note.startTimeSeconds.toFixed(2)}s{note.lead?' · lead':''}{(note.confidence??1)<.5?' · uncertain':''}</option>)}
       </select>
       <button className="secondary" disabled={cursor===notes.length-1} onClick={()=>setCursor(cursor+1)}>Next</button>
     </div>
@@ -360,9 +420,9 @@ export function Editor({ song, time, save, audition }: {
       <button className="secondary" onClick={()=>audition(n.pitchMidi)}><Play/>Hear {nameOf(n.pitchMidi)}</button>
     </div>
     <div className="panel-actions">
-      <button className="secondary" onClick={()=>{setNotes([...notes,{...n}]);setCursor(notes.length)}}><Plus/>Add note</button>
+      <button className="secondary" onClick={()=>record({at:notes.length,after:{...n}})}><Plus/>Add note</button>
       <button className="secondary" disabled={notes.length===1} onClick={()=>{
-        setNotes(notes.filter((_,j)=>j!==cursor)); setCursor(Math.max(0,cursor-1))
+        record({at:cursor,before:n})
       }}><Trash2/>Remove</button>
     </div>
     <button className="primary mt-5 w-full" disabled={!title.trim()} onClick={commit}>Save as new song</button>

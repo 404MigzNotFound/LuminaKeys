@@ -57,6 +57,7 @@ export class Transport {
   }
   coaching = false
   autoSpeed = false
+  adaptive = false
   fingers = false
   ear = false
   visualRevision = 0
@@ -114,9 +115,14 @@ export class Transport {
     if (!this.coach.correct && !this.coach.errors) return
     const result = this.coach.result(whole,this.wait)
     this.onTake(this.song, result)
-    const strong = this.autoSpeed && !this.wait && result.accuracy >= 90 &&
+    const strong = (this.autoSpeed || this.adaptive) && !this.wait && result.accuracy >= 90 &&
       (result.timing ?? 0) >= 85 && (result.expected ?? 0) >= 3
     this.passes = strong ? this.passes+1 : 0
+    if(this.adaptive && !this.wait && (result.expected??0)>=3 &&
+       (result.accuracy<70 || (result.timing??100)<60)) {
+      this.setSpeed(Math.max(.25,Math.round((this.speed-.05)*100)/100))
+      return
+    }
     if (this.passes >= 2) this.setSpeed(Math.round((this.speed + .05) * 100) / 100)
   }
   time = 0

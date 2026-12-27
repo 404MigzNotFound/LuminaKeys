@@ -121,3 +121,37 @@ export class Coach {
       medianMs: sorted.length ? (sorted[(sorted.length-1)>>1]+sorted[sorted.length>>1])/2 : undefined }
   }
 }
+
+// Prioritize short, playable loops by density, simultaneous notes and
+// register changes. Anchor to the performance grid and include a lead-in.
+export function difficultSections(notes:Note[],duration:number,beat:number,grid?:{time:number,measure?:number}[]) {
+  const loops:{from:number,to:number,score:number}[]=[]
+  const measures=grid?.filter(g=>g.measure).map(g=>g.time)??[]
+  const boundaries=measures.length>=2 ? measures.slice() : []
+  if(!boundaries.length) for(let t=notes[0]?.startTimeSeconds??0;t<duration;t+=Math.max(1,beat*4)) boundaries.push(t)
+  for(let i=0;i<boundaries.length;i++) {
+    const from=boundaries[i],to=boundaries[i+2]??duration
+    if(to-from<.5) continue
+    let score=0
+    const previous=new Map<string,Note>()
+    for(let j=lowerBound(notes,Math.max(0,from-.055));j<notes.length && notes[j].startTimeSeconds<to-.055;j++){
+      const n=notes[j],hand=n.hand??(n.pitchMidi<60?'Left':'Right')
+      const last=previous.get(hand)
+      score++
+      if(last) {
+        const dt=n.startTimeSeconds-last.startTimeSeconds
+        const jump=Math.abs(n.pitchMidi-last.pitchMidi)
+        if(dt<.06) score+=.6+Math.max(0,jump-7)*.25
+        else if(dt<beat) score+=(1-dt/beat)*(1+Math.max(0,jump-4)*.4)
+      }
+      previous.set(hand,n)
+    }
+    if(score>=3) loops.push({from:Math.max(0,from-.065),to:Math.min(duration,to-.055),score:score/(to-from)})
+  }
+  const chosen:typeof loops=[]
+  for(const loop of loops.sort((a,b)=>b.score-a.score)){
+    if(chosen.every(l=>l.to<=loop.from+.02 || loop.to<=l.from+.02)) chosen.push(loop)
+    if(chosen.length===3) break
+  }
+  return chosen
+}

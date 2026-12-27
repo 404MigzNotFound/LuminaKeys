@@ -1,6 +1,6 @@
 // Separate test entry, never imported by the studio or included in dist.
 import { AudioTranscriber } from '../src/audioTranscriber.ts'
-import { arrange } from '../src/arrange.ts'
+import { arrange, voices } from '../src/arrange.ts'
 import { Piano } from '../src/piano.ts'
 import { Transport } from '../src/transport.ts'
 import { Roll } from '../src/roll.ts'
@@ -45,9 +45,8 @@ window.sync=async speed=>{
 }
 window.capture=async part=>{
   const full=arrange(song,'Original','Both')
-  const notes=part==='melody'?arrange(song,'Beginner','Both').notes:
-    part==='bass'?full.notes.filter(n=>n.pitchMidi<48):
-    part==='chords'?full.notes.filter(n=>n.pitchMidi>=48 && n.pitchMidi<65):full.notes
+  const parts=voices(full.notes,song.beat)
+  const notes=part==='full'?full.notes:parts[part[0].toUpperCase()+part.slice(1)]
   for(const n of notes) piano.prefetch(n.pitchMidi,n.amplitude)
   for(let i=0;i<100 && (!piano.ready || piano.coverage<100);i++) await new Promise(r=>setTimeout(r,50))
   return compare(piano,{...full,notes},0,song.duration,new AbortController().signal)

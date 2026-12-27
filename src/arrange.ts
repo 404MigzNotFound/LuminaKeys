@@ -9,9 +9,10 @@ export interface Arrangement {
   interpretation:Interpretation
   part:Part
   basicBass:boolean
+  duet:boolean
   raw:boolean
 }
-export const defaults:Arrangement={interpretation:'Natural',part:'All',basicBass:false,raw:false}
+export const defaults:Arrangement={interpretation:'Natural',part:'All',basicBass:false,duet:false,raw:false}
 export type Hands = 'Both' | Hand
 
 // Weak, short activations and retriggered tails are common transcription artifacts.
@@ -253,9 +254,27 @@ export function withLead(song:Song,enabled:boolean) {
 // The solo voice already has its own attack times, including quick syllables.
 // Only borrow the instrumental line in intros, breaks and outros.
 function practiceLine(notes:Note[],beat:number,hands:Hands,line?:Note[]) {
-  const voice=line?.length && hands!=='Left' ? line.map(n=>({...n})) : notes.filter(n=>n.lead)
-  if(!voice.length) return melody(notes,beat,hands)
-  const fill=melody(notes.filter(n=>!n.lead),beat,hands)
+  const tracked=line?.length && hands!=='Left' ? line.map(n=>({...n})) : notes.filter(n=>n.lead)
+  if(!tracked.length) return melody(notes,beat,hands)
+  // The vocal residual can briefly follow the moving bass. Reassign a
+  // register outlier only in practice, and only with independent backing
+  // support. A sustained lower vocal phrase or a lone leap stays intact.
+  const pitches=tracked.map(n=>n.pitchMidi).sort((a,b)=>a-b)
+  const floor=pitches.length<24 ? 0 : Math.min(48,pitches[Math.floor(pitches.length*.1)]-7)
+  const bass=notes.filter(n=>!n.lead && n.pitchMidi<48)
+  let cursor=0
+  const voice=tracked.filter((n,i)=>{
+    if(n.pitchMidi>=floor) return true
+    const at=n.startTimeSeconds
+    if([tracked[i-2],tracked[i+2]].some(m=>m && m.pitchMidi<floor && Math.abs(m.startTimeSeconds-at)<1.5)) return true
+    while(cursor<bass.length && endOf(bass[cursor])<at-.25) cursor++
+    for(let j=cursor;j<bass.length && bass[j].startTimeSeconds<at+.2;j++){
+      const d=Math.abs(bass[j].pitchMidi-n.pitchMidi)
+      if(endOf(bass[j])>at-.25 && (d<=2 || d===12)) return false
+    }
+    return true
+  })
+  const fill=melody(notes.filter(n=>!n.lead && n.pitchMidi>=floor),beat,hands)
   const notesForBreaks:Note[]=[]
   let i=0
   for(const n of fill) {
@@ -308,7 +327,8 @@ export function voices(notes:Note[],beat:number) {
     const other:Note[]=[]
     for(;i<end;i++){
       const n=notes[i]
-      if(n.lead || tune.has(key(n))) result.Melody.push(n)
+      if(tune.has(key(n))) result.Melody.push(n)
+      else if(n.lead) result.Bass.push(n)
       else other.push(n)
     }
     const low=other.filter(n=>n.pitchMidi<48 || (n.hand==='Left' && n.pitchMidi<56))
@@ -326,6 +346,8 @@ export function arrangement(song:Song,difficulty:Difficulty,hands:Hands,lead:boo
     const notes=voices(full.notes,song.beat)[options.part].filter(n=>hands==='Both'||n.hand===hands)
     return {...full,notes}
   }
+  if(difficulty==='Intermediate' && options.duet)
+    return arrange({...input,chords:undefined},difficulty,hands)
   const score=arrange(input,difficulty,hands)
   if(difficulty!=='Beginner'||!options.basicBass||hands!=='Both') return score
   let last=-Infinity
