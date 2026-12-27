@@ -1,5 +1,7 @@
 # Lumina Keys
 
+[Open Lumina Keys](https://404migznotfound.github.io/LuminaKeys/)
+
 ## Project file structure
 
 | File | Purpose |
@@ -40,6 +42,8 @@ Drop a WAV or MP3 anywhere in the studio, or choose Upload audio. The browser de
 Live mic uses Web Audio spectral peaks, harmonic rejection and temporal smoothing. Play or hum, then press Stop to practice the detected notes. It can miss close pitches and octave doublings. The microphone stream is disconnected when you stop or hide the page. The app keeps up to five recent user lessons in memory. Reloading clears them. Audio stays in the browser.
 
 ## Development and deployment
+
+GitHub Actions tests pushes and pull requests. Successful builds on `main` publish the tested `dist` folder to GitHub Pages. A separate job verifies the deployed HTML and runs the browser tests on the public site.
 
 Use Node.js 22.18 or later and npm. Microphone and MIDI access require localhost or HTTPS and a browser that supports the relevant device API. The piano uses two layers of Tone.js PolySynth voices. The renderer uses requestAnimationFrame and a cached canvas background. Frame rate depends on the device.
 

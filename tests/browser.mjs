@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
 
@@ -30,7 +32,8 @@ function fixture() {
   return buf
 }
 
-const server = await preview({ preview: { host: '127.0.0.1', port: 4181, strictPort: true } })
+const { STUDIO_URL, EXPECTED_ENTRY } = process.env
+const server = STUDIO_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 4181, strictPort: true } })
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -39,7 +42,26 @@ try {
   page.on('pageerror', error => { errors.push(error.message); console.error(error) })
   page.on('console', m => { if (m.type() === 'error') console.log(m.text()) })
   page.on('response', r => { if (r.status() >= 400) console.log('HTTP', r.status(), r.url()) })
-  await page.goto('http://127.0.0.1:4181/')
+  const target = STUDIO_URL || 'http://127.0.0.1:4181/'
+  console.log('Testing', target)
+  // Wait for the CDN to serve this exact entry point, not a cached previous build.
+  if (EXPECTED_ENTRY) {
+    const probe = new URL(target)
+    probe.searchParams.set('build', EXPECTED_ENTRY.slice(0, 12))
+    for (let tries = 0; ; tries++) {
+      const r = await page.request.get(probe.href, { timeout: 15000 })
+      const hash = createHash('sha256').update(await r.body()).digest('hex')
+      if (r.ok() && hash === EXPECTED_ENTRY) break
+      if (tries >= 23) throw new Error('The tested build is not yet served at ' + target)
+      await delay(5000)
+    }
+  }
+  const response = await page.goto(target, { timeout: 45000 })
+  assert.equal(response?.status(), 200)
+  if (EXPECTED_ENTRY) {
+    assert.equal(createHash('sha256').update(await response.body()).digest('hex'), EXPECTED_ENTRY)
+    console.log('Public HTML matches the tested build.')
+  }
   const button = name => page.getByRole('button', { name, exact: true })
   await button('Play').waitFor()
   for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [844, 390], [1024, 768], [1280, 800]]) {
@@ -60,6 +82,23 @@ try {
   assert.ok(Number(await slider.inputValue()) > .18)
   await button('Restart').click()
   assert.equal(Number(await slider.inputValue()), 0)
+  const speed = page.getByRole('slider', { name: 'Practice speed' })
+  await speed.press('Home')
+  assert.equal(Number(await speed.inputValue()), .25)
+  await speed.press('End')
+  assert.equal(Number(await speed.inputValue()), 1.25)
+  await button('Reset speed').click()
+  assert.equal(Number(await speed.inputValue()), 1)
+  await slider.press('ArrowRight')
+  assert.equal(Number(await slider.inputValue()), 1)
+  await button('Restart').click()
+  for (const name of ['Repeat song', 'Auto-play']) {
+    const control = button(name)
+    const before = await control.getAttribute('aria-pressed')
+    await control.click()
+    assert.notEqual(await control.getAttribute('aria-pressed'), before)
+    await control.click()
+  }
   await button('Wait mode').click()
   await button('Play').click()
   await page.getByText('Play A2 + A3 + E4').waitFor({ timeout: 4000 })
@@ -159,5 +198,5 @@ try {
   console.log('Layout, controls, microphone chord detection and cleanup passed.')
 } finally {
   await browser.close()
-  server.httpServer.close()
+  server?.httpServer.close()
 }

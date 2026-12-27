@@ -1,11 +1,16 @@
-name: Studio checks
-on: [push, pull_request]
+name: Studio checks and Pages
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    outputs:
+      entry: ${{ steps.entry.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -18,3 +23,54 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+      - name: Identify the tested build
+        id: entry
+        run: echo "sha256=$(sha256sum dist/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Package the tested site
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Lumina Keys
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  live:
+    needs: [verify, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      STUDIO_URL: ${{ needs.deploy.outputs.page_url }}
+      EXPECTED_ENTRY: ${{ needs.verify.outputs.entry }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Test the public Pages site
+        run: |
+          test -n "$STUDIO_URL" && test -n "$EXPECTED_ENTRY" || exit 1
+          npm run test:browser
