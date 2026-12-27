@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 const assets = (await readdir('dist', { recursive: true, withFileTypes: true }))
   .filter(entry => entry.isFile())
   .map(entry => (entry.parentPath + '/' + entry.name).replaceAll('\\', '/').split('dist/').pop())
-  .filter(path => !path.startsWith('c5-') && path !== 'sw.js')
+  .filter(path => !path.startsWith('c5-') && !path.startsWith('stems-') && path !== 'sw.js')
 const code = await readFile('scripts/sw.js', 'utf8')
 const hash = createHash('sha256').update(code)
 for (const asset of assets.sort()) hash.update(await readFile('dist/' + asset))
