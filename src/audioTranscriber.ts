@@ -186,7 +186,7 @@ export class AudioTranscriber {
     const pcm = monoForPitch(channels.getChannelData(0), channels.numberOfChannels > 1 ? channels.getChannelData(1) : undefined)
     const song = songFromNotes(file.name.replace(/\.[^.]+$/, ''), backing ? 'Vocals removed' : 'Instrumental score',
       [],channels.duration,.6,'Audio',file,pcm)
-    song.analysisVersion=engine
+    song.analysisVersion=engine(!!backing)
     song.backing = backing
     song.bassReviewed = !!backing
     let reference:Int16Array<ArrayBuffer>|undefined

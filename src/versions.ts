@@ -1,12 +1,15 @@
 import { endOf, type Note, type Song } from './music.ts'
 import { chordsOf } from './harmony.ts'
 
-export const engine=13
+// Direct audio has no independent residual to cross-check. Only that
+// pipeline changed in revision 14. Mixed v13 saves remain current.
+export const engine=(separated:boolean)=>separated ? 13 : 14
 export type Section=[number,number]
 export function versionLabel(song:Song) {
   if(song.section) return 'Section updated · '+song.section.map(n=>n.toFixed(1)).join('–')+' s'
   if(song.kind==='Edit') return 'Manual edit'
-  return song.analysisVersion===engine ? 'Current analysis · v'+engine : 'Older analysis · refresh available'
+  const current=engine(!!song.backing)
+  return song.analysisVersion===current ? 'Current analysis · v'+current : 'Older analysis · refresh available'
 }
 
 export function revision(previous:Song,fresh:Song,section?:Section,offset=0):Song {

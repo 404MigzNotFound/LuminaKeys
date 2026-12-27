@@ -177,14 +177,15 @@ export function settleDecay(notes:Note[],pcm:Float32Array,pulses:Pulse[],referen
 // Test the complex phase of a sustained inner voice across a detector
 // dropout, even when the bass or lead strikes simultaneously. The test
 // fails closed on gaps, amplitude resets and independently moving tones.
-function coherent(x:Float32Array,pitch:number,left:number,right:number) {
+function coherent(x:Float32Array,pitch:number,left:number,right:number,mode:'normal'|'moving'|'octave'='normal') {
   const w=2*Math.PI*440*2**((pitch-69)/12)/rate
   const dx=Math.cos(w),dy=Math.sin(w)
-  const width=Math.floor(rate*(pitch<50?.145:.115))
+  const fast=mode==='moving', octave=mode==='octave'
+  const width=Math.floor(rate*(fast?.032:pitch<50?.145:.115))
   const a=Math.round(left*rate)-width, b=Math.round(right*rate)
   if(a<0 || b+width>x.length) return false
   let prior=0,px=0,py=0,first=0
-  const steps=Math.ceil((b-a)/(width/3))
+  const steps=Math.ceil((b-a)/(width/(fast?5:3)))
   for(let j=0;j<=steps;j++) {
     const offset=a+Math.round((b-a)*j/steps)
     let c=Math.cos(w*offset),s=Math.sin(w*offset),re=0,im=0,sum=0
@@ -196,8 +197,11 @@ function coherent(x:Float32Array,pitch:number,left:number,right:number) {
     }
     const power=re*re+im*im
     if(!j) first=power
-    if(power<.002*width*sum+1e-9 || power<first*.12 || power>first*1.65 ||
-       (j && (power<prior*.55 || power>prior*1.55 || re*px+im*py<.955*Math.sqrt(prior*power)))) return false
+    const dot=re*px+im*py
+    if(power<(fast?.026:octave?.008:.002)*width*sum+1e-9 ||
+       power<first*(octave?.29:.12) || power>first*1.65) return false
+    if(j && (power<prior*(octave?.4:.55) || power>prior*(octave?2.24:1.55) ||
+       dot<(fast?.82:.955)*Math.sqrt(prior*power))) return false
     px=re;py=im;prior=power
   }
   return true
@@ -228,6 +232,51 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
     const stable=body.share>threshold && after.share>threshold*.65
     const prev=prior.get(p)
     const confidence=n.confidence??.5
+    // In direct recordings a brief detector dropout on a moving
+    // fundamental can cut the note in two. Follow its phase in smaller
+    // overlapping windows. A separate attack, dip or rest vetoes the join.
+    // The vocal separator can interpolate across a real closure, so keep
+    // this check out of the separated path.
+    if(reference===pcm && prev && p>=57 && p<=84 && !near && !independent &&
+       at-endOf(prev)<.095 && at-prev.startTimeSeconds<.36 && prev.durationSeconds>.065 &&
+       n.durationSeconds>.085 && coherent(pcm,p,Math.min(at,endOf(prev)),at,'moving')) {
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · continuous pitch across dropout'
+      continue
+    }
+    // A model can predict a bass entrance early. Require an unsupported
+    // fundamental across the entire candidate and a much stronger later
+    // strike on the same key. A quiet, pitched pickup stays in the score.
+    if(reference===pcm && p<48 && !near && confidence<.54 && n.durationSeconds<.37 &&
+       body.share<.004 && !independent) {
+      const next=ranked.slice(i+1,i+20).find(m=>m.pitchMidi===p && m.startTimeSeconds<at+.42 && (m.confidence??0)>.62)
+      if(next && band(pcm,p,next.startTimeSeconds,.13).share>.035) {
+        const w=Math.min(.115,n.durationSeconds)
+        const count=Math.ceil(n.durationSeconds/w*2)
+        let supported=false
+        for(let k=0;k<=count;k++){
+          const start=at+(n.durationSeconds-w)*k/count
+          if(band(pcm,p,start,w).share>.004 || band(pcm,p+12,start,w).share>.012) {
+            supported=true
+            break
+          }
+        }
+        if(!supported) continue
+      }
+    }
+    // The second harmonic of a struck bass key can change the envelope
+    // of a held upper key. Require phase continuity through the bass dip,
+    // plus evidence that the upper key kept ringing independently.
+    if(reference===pcm && prev && p>=45 && p<=64 && prev.durationSeconds>.24 &&
+       at-endOf(prev)<.17 && !independent && confidence<.72 &&
+       ranked.slice(Math.max(0,i-8),i+9).some(k=>k.pitchMidi===p-12 && Math.abs(k.startTimeSeconds-at)<.035) &&
+       band(pcm,p-12,at,.09).power>band(pcm,p-12,at-.09,.09).power*2 &&
+       band(pcm,p+12,at,.105).power<band(pcm,p+12,at-.115,.105).power*2.65 &&
+       coherent(pcm,p,Math.min(at,endOf(prev)),at,'octave')) {
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · sustained over bass octave'
+      continue
+    }
     if(prev && p>=42 && p<=82 && prev.durationSeconds>.19 && confidence<.66 &&
        at-endOf(prev)<.54 && at-prev.startTimeSeconds>.16 && !independent &&
        coherent(pcm,p,Math.min(at,endOf(prev)),at)) {

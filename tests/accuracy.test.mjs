@@ -144,3 +144,40 @@ test('a concurrent low stroke cannot restart an already ringing inner key',()=>{
   x.fill(0,17500,20800)
   assert.equal(verify([],keys,x,pulses).result.length,2)
 })
+
+test('follow a moving fundamental through a dropout but keep an articulated repeat',()=>{
+  const keys=[note(72,.2,.10),note(72,.36,.33)]
+  const pcm=Float32Array.from({length:22050},(_,i)=>{
+    const t=i/22050
+    return .23*Math.sin(2*Math.PI*523.25*t+.78*Math.sin(2*Math.PI*5*t))
+  })
+  const notes=verify([],keys,pcm,[]).result
+  assert.equal(notes.length,1)
+  assert.equal(notes[0].startTimeSeconds,.2)
+  assert.ok(notes[0].durationSeconds>.48)
+  pcm.fill(0,6900,7950)
+  assert.equal(verify([],keys,pcm,[]).result.length,2)
+})
+
+test('a phantom bass pickup cannot displace a supported entrance or a quiet real pickup',()=>{
+  const keys=[{...note(40,.28,.19),confidence:.4},{...note(40,.5,.4),confidence:.88}]
+  const signal=quiet=>Float32Array.from({length:22050},(_,i)=>{
+    const t=i/22050
+    return .1*Math.sin(2*Math.PI*330*t)+(t>.5?.3:t>.28&&t<.47?quiet:0)*Math.sin(2*Math.PI*82.407*t)
+  })
+  assert.deepEqual(verify([],keys,signal(0),[]).result.map(n=>n.startTimeSeconds),[.5])
+  assert.equal(verify([],keys,signal(.025),[]).result.length,2)
+})
+
+test('a bass octave can reinforce a held key without playing it again',()=>{
+  const keys=[note(57,.1,.75),note(45,.96,.55),{...note(57,.96,.53),confidence:.69}]
+  const pcm=Float32Array.from({length:44100},(_,i)=>{
+    const t=i/22050
+    return (.14+(t>=.96?.032:0))*Math.sin(440*Math.PI*t)+.008*Math.sin(880*Math.PI*t)
+      +(t>=.96?.24*Math.sin(220*Math.PI*t):0)
+  })
+  const pulses=[{time:.96,strength:6}]
+  assert.deepEqual(verify([],keys,pcm,pulses).result.map(n=>n.pitchMidi),[57,45])
+  pcm.fill(0,19200,21000)
+  assert.equal(verify([],keys,pcm,pulses).result.length,3)
+})
