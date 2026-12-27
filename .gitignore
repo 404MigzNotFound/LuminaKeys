@@ -8,3 +8,7 @@ npm-debug.log*
 playwright-report/
 test-results/
 .DS_Store
+public/c5-*/
+public/model.json
+public/*.bin
+public/group*-shard*

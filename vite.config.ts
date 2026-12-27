@@ -5,7 +5,7 @@ import tailwind from '@tailwindcss/vite'
 // Preserve the graph's relative weight paths in dev and in static subdirectory builds.
 export default defineConfig({
   base: './',
-  publicDir: 'node_modules/@spotify/basic-pitch/model',
+  publicDir: 'public',
   plugins: [react(), tailwind()],
   worker: { format: 'es' },
   build: { target: 'es2022' },

@@ -1,0 +1,14 @@
+Lumina Keys • Acoustic piano credits
+
+Salamander Grand Piano v3 (Yamaha C5) by Alexander Holm.
+https://archive.org/details/SalamanderGrandPianoV3
+FLAC edition and SFZ remapping by kinwie
+https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404
+
+Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+
+Lumina Keys selects four velocity layers and a subset of key, resonance and
+pedal recordings, trims silence and tails, fades, peak-matches and converts
+them to stereo MP3. These recordings remain available under CC BY 3.0.
+No endorsement by the creators or Yamaha is implied.
