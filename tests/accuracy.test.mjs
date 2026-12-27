@@ -125,3 +125,22 @@ test('balanced piano keeps upper details outside the voice and removes short bri
   assert.deepEqual(naturalPiano(notes,parts,.6,'Balanced').map(n=>n.startTimeSeconds),[0,2])
   assert.equal(naturalPiano(notes,parts,.6,'Detailed').length,3)
 })
+
+import { vocalAttack } from '../src/lead.ts'
+test('vocal frames locate an actual vowel onset and leave continuous notes alone',()=>{
+  const rate=22050/4
+  const x=Float32Array.from({length:5500},(_,i)=>i<.23*rate?0:.25*Math.sin(2*Math.PI*270*i/rate))
+  assert.ok(Math.abs(vocalAttack(x,.201,.47)-.23)<.007)
+  assert.equal(vocalAttack(x,.35,.66),.35)
+})
+test('a concurrent low stroke cannot restart an already ringing inner key',()=>{
+  const keys=[note(57,0,.7),{...note(57,1,.65),confidence:.52}]
+  const x=Float32Array.from({length:44100},(_,i)=>{
+    const t=i/22050
+    return .16*Math.sin(t*440*Math.PI)+(t<1?0:.24*Math.sin(t*146*Math.PI))
+  })
+  const pulses=[{time:1,strength:7}]
+  assert.equal(verify([],keys,x,pulses).result.length,1)
+  x.fill(0,17500,20800)
+  assert.equal(verify([],keys,x,pulses).result.length,2)
+})

@@ -174,6 +174,35 @@ export function settleDecay(notes:Note[],pcm:Float32Array,pulses:Pulse[],referen
   return out.filter(n=>n.durationSeconds>0).sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
 }
 
+// Test the complex phase of a sustained inner voice across a detector
+// dropout, even when the bass or lead strikes simultaneously. The test
+// fails closed on gaps, amplitude resets and independently moving tones.
+function coherent(x:Float32Array,pitch:number,left:number,right:number) {
+  const w=2*Math.PI*440*2**((pitch-69)/12)/rate
+  const dx=Math.cos(w),dy=Math.sin(w)
+  const width=Math.floor(rate*(pitch<50?.145:.115))
+  const a=Math.round(left*rate)-width, b=Math.round(right*rate)
+  if(a<0 || b+width>x.length) return false
+  let prior=0,px=0,py=0,first=0
+  const steps=Math.ceil((b-a)/(width/3))
+  for(let j=0;j<=steps;j++) {
+    const offset=a+Math.round((b-a)*j/steps)
+    let c=Math.cos(w*offset),s=Math.sin(w*offset),re=0,im=0,sum=0
+    for(let i=0;i<width;i++){
+      const v=x[offset+i]*(.5-.5*Math.cos(2*Math.PI*i/width))
+      re+=v*c; im+=v*s; sum+=v*v
+      const next=c*dx-s*dy
+      s=s*dx+c*dy;c=next
+    }
+    const power=re*re+im*im
+    if(!j) first=power
+    if(power<.002*width*sum+1e-9 || power<first*.12 || power>first*1.65 ||
+       (j && (power<prior*.55 || power>prior*1.55 || re*px+im*py<.955*Math.sqrt(prior*power)))) return false
+    px=re;py=im;prior=power
+  }
+  return true
+}
+
 // Verify candidates against two timescales and the independent mix. Retain
 // every pre-filter observation for the editor, even when the player omits it.
 export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[],reference:Signal=pcm) {
@@ -199,6 +228,13 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
     const stable=body.share>threshold && after.share>threshold*.65
     const prev=prior.get(p)
     const confidence=n.confidence??.5
+    if(prev && p>=42 && p<=82 && prev.durationSeconds>.19 && confidence<.66 &&
+       at-endOf(prev)<.54 && at-prev.startTimeSeconds>.16 && !independent &&
+       coherent(pcm,p,Math.min(at,endOf(prev)),at)) {
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · phase through backing attack'
+      continue
+    }
     if(prev && at-endOf(prev)<.065 && !independent && !near && at-prev.startTimeSeconds>.09 &&
        n.durationSeconds<.21 && confidence<.64 && before.share>.04 && body.share>.04 &&
        body.power<before.power*1.18 && energy(pcm,at-.02,.04)>energy(pcm,at-.08,.06)*.55) {

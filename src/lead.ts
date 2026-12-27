@@ -303,6 +303,30 @@ function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number
   return [...line,...found].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
 }
 
+// A frame can see a vowel before its attack. Find the last real closure
+// before the stable body. Never move a connected slide onto a fixed grid.
+export function vocalAttack(x:Float32Array,at:number,until:number) {
+  if(until-at<.1) return at
+  const block=Math.round(.006*rate)
+  const start=Math.round(at*rate)
+  const power=(i:number)=>{
+    let sum=0
+    for(let k=Math.max(0,i);k<Math.min(i+block,x.length);k++) sum+=x[k]*x[k]
+    return sum
+  }
+  let best=0,target=at
+  for(let i=start-2*block;i<=start+7*block;i+=Math.round(block/2)) {
+    if(i<block) continue
+    const before=power(i-block)
+    const after=Math.min(power(i+block),power(i+2*block))
+    if(after>1e-6 && before<.12*after && power(i)>.025*after && after-before*5>best) {
+      best=after-before*5
+      target=i/rate
+    }
+  }
+  return target
+}
+
 export function extractLead(x:Float32Array) {
   const frames=track(x)
   const levels=frames.filter(f=>f.pitch).map(f=>f.rms).sort((a,b)=>a-b)
@@ -411,7 +435,17 @@ export function extractLead(x:Float32Array) {
   line.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   resolveRegister(line,x,frames)
   for(const n of line) if(Math.abs((n.center??n.pitchMidi)-n.pitchMidi)>1.4) n.center=n.pitchMidi
-  return settleSlides(harmonicGaps(line,x,floor,strong))
+  const phrases=settleSlides(harmonicGaps(line,x,floor,strong))
+  for(const [i,n] of phrases.entries()) {
+    const prior=phrases[i-1]
+    const end=endOf(n)
+    const at=vocalAttack(x,n.startTimeSeconds,end)
+    if(Math.abs(at-n.startTimeSeconds)<.003 || (prior && at<endOf(prior))) continue
+    n.startTimeSeconds=at
+    n.durationSeconds=end-at
+    n.reason='Corrected · measured vocal attack'
+  }
+  return phrases
 }
 
 // A shared pitch needs only one hammer. Preserve real accompaniment attacks
