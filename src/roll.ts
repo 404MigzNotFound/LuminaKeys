@@ -258,14 +258,16 @@ export class Roll {
     c.stroke()
     c.fillStyle = '#ffffff35'
     c.fillRect(x + 2, top + r, 1.25, h - 2 * r)
-    if (raw!==m && this.labels && w>=12 && h>(finger ? 51 : 34)) {
+    const octaveMark = raw!==m && this.labels && w>=12 && h>(finger ? 51 : 34)
+    if (octaveMark) {
       c.fillStyle=col[4]
       c.font='700 10px "Geist Variable", sans-serif'
       c.textAlign='center'
       c.textBaseline='middle'
       c.fillText((raw>m?'↑':'↓')+Math.abs(raw-m)/12, x+w/2, top+(finger ? 23 : 9), w-2)
     }
-    if (side!==undefined && w>23 && h>42) {
+    // Keep the hand initial clear of the octave and fingering annotations.
+    if (side!==undefined && w>(octaveMark && !finger ? 34 : finger ? 28 : 23) && h>42) {
       c.fillStyle=col[4]
       c.font='700 9px "Geist Variable", sans-serif'
       c.textAlign='left'

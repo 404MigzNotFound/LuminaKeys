@@ -36,7 +36,8 @@ export function beatOf(notes: Note[]) {
     for (let i=times.length-1; i>=0; i--) {
       const delta = at-times[i]
       if (delta > 3) break
-      gaps[Math.round(delta*200)]++
+      // Direct neighbors disambiguate a fast regular pulse from half-time.
+      gaps[Math.round(delta*200)] += i===times.length-1 ? 1.22 : 1
     }
     times.push(at)
   }

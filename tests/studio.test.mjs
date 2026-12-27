@@ -322,6 +322,7 @@ test('a sustained bass survives chord transients without four false hammer strik
   const rate=22050, pitch=30, hz=440*2**((pitch-69)/12)
   const pcm=Float32Array.from({length:rate},(_,i)=>{
     const t=i/rate
+    if (t>=.64 && t<.71) return 0
     return .4*Math.sin(2*Math.PI*hz*t)*Math.exp(-t)+
       (t>=.24 ? .3*Math.cos(2*Math.PI*523.25*t):0)
   })
@@ -416,4 +417,39 @@ test('switching piano in and out of a running backing never restarts the stem',c
   t.setMix('Instruments')
   assert.deepEqual([starts,seeks],[1,1])
   t.dispose()
+})
+
+test('fast decaying strikes at the bottom of the piano stay separate',()=>{
+  const rate=22050
+  for(const pitch of [21,24,28,33,41,47]){
+    const hz=440*2**((pitch-69)/12)
+    const notes=score(Array.from({length:5},(_,i)=>[pitch,(i+1)*.1,.1])).notes
+    const pcm=Float32Array.from({length:rate},(_,i)=>{
+      const phase=2*Math.PI*hz*i/rate
+      return Math.exp(-15*(i%2205)/rate)*(.23*Math.sin(phase)+.1*Math.sin(phase*2+.4))
+        +.3*Math.cos(2*Math.PI*326*i/rate)
+    })
+    assert.deepEqual(stabilizeBass(notes,pcm),notes)
+  }
+})
+
+test('light jitter does not turn a fast regular pulse into half-time',()=>{
+  for(let bpm=62;bpm<=174;bpm++){
+    const notes=Array.from({length:60},(_,i)=>({startTimeSeconds:60*i/bpm+.006*Math.sin(i)}))
+    assert.ok(Math.abs(Math.round(60/beatOf(notes))-bpm)<=1,'pulse at '+bpm+' BPM')
+  }
+})
+
+test('only a continuous bass tone can bridge a missed frame sequence',()=>{
+  const rate=22050
+  const notes=score([[45,0,.371],[45,.534,.14],[45,.801,.14]]).notes
+  const pcm=Float32Array.from({length:rate},(_,i)=>{
+    const t=i/rate
+    return .2*Math.sin(2*Math.PI*110*t)*Math.exp(-1.2*t)+.1*Math.sin(2*Math.PI*392*t)
+  })
+  const held=stabilizeBass(notes,pcm)
+  assert.equal(held.length,1)
+  assert.ok(Math.abs(endOf(held[0])-.941)<1e-6)
+  pcm.fill(0,Math.round(.39*rate),Math.round(.52*rate))
+  assert.equal(stabilizeBass(notes,pcm).length,2)
 })

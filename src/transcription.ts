@@ -165,10 +165,11 @@ function removePartialTails(notes: Note[], pcm: Float32Array) {
 // A low string can cross the model threshold many times during one sustain.
 // Compare its complex amplitude on both sides of the split. The phase reference
 // is the proposed attack, so a sustained tone should agree across both windows.
-function bassAttack(pcm: Float32Array, midi: number, time: number) {
+function bassAttack(pcm: Float32Array, midi: number, time: number, gap:number) {
   const hz = 440 * 2 ** ((midi-69)/12)
   const center = Math.round(time*sampleRate)
-  const size = Math.round(clamp(3/hz,.047,.087)*sampleRate)
+  // Longer windows smear consecutive hammer strikes in the lowest octave.
+  const size = Math.round(clamp(3/hz,.047,.066)*sampleRate)
   if (center < size || center+size > pcm.length) return true
   function measure(multiple:number, offset:number) {
     const step = 2*Math.PI*hz*multiple/sampleRate
@@ -187,6 +188,23 @@ function bassAttack(pcm: Float32Array, midi: number, time: number) {
     return { re, im, power, energy:re*re+im*im }
   }
   const before = measure(1,-size), after = measure(1,0)
+  if (gap > .035) {
+    // Bridge a detector dropout only if the same partial is audible and
+    // phase-coherent across the entire gap. A quiet rest must stay a rest.
+    const missing = Math.round(gap*sampleRate)
+    if (center < missing+size) return true
+    const initial = measure(1,-missing-size)
+    let previous = initial
+    const steps = Math.ceil((missing+size)/(size/2))
+    for (let k=1; k<=steps; k++) {
+      const current = k===steps ? after : measure(1,-Math.round((missing+size)*(1-k/steps)))
+      if (current.energy < .012*size*current.power + 1e-8 ||
+          current.energy < .12*initial.energy ||
+          current.re*previous.re+current.im*previous.im <
+            .75*Math.sqrt(current.energy*previous.energy)) return true
+      previous = current
+    }
+  }
   const clear = after.energy > .004*size*after.power + 1e-9
   if (clear && after.energy > 2.3*before.energy) return true
   const reset = before.re*after.re+before.im*after.im <
@@ -209,9 +227,10 @@ export function stabilizeBass(notes: Note[], pcm: Float32Array) {
     const last = latest.get(pitch)
     // Compare with the last fragment, not the start of a long merged note.
     // Keep rests, deliberate rhythmic repeats and all independent chord tones.
-    if (last && at-endOf(last.note) <= .035 &&
-        (at-last.onset < .205 || n.durationSeconds < .14) &&
-        !bassAttack(pcm,pitch,at)) {
+    const gap = last ? at-endOf(last.note) : Infinity
+    if (last && gap <= .18 &&
+        (at-last.onset < .205 || n.durationSeconds < .14 || (gap > .035 && n.durationSeconds < .2)) &&
+        !bassAttack(pcm,pitch,at,gap)) {
       const held = last.note
       held.durationSeconds = Math.max(endOf(held),endOf(n))-held.startTimeSeconds
       held.amplitude = Math.max(held.amplitude,n.amplitude)
