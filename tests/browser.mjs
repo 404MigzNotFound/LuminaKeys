@@ -362,6 +362,7 @@ try {
   await button('Saved').click()
   await button('Revised').click()
   await button('Save as new version').click()
+  await page.getByText('Natural Piano · Balanced',{exact:true}).waitFor()
   await button('Practice').click()
   await button('Restore previous version').click()
   assert.equal((await exportNotes()).length,8)

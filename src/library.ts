@@ -20,12 +20,33 @@ async function songsDB(action: 'read' | 'save' | 'remove', song?: Song) {
   return new Promise<Song[]>((resolve,reject) => {
     const tx = db.transaction('songs', action === 'read' ? 'readonly' : 'readwrite')
     const store = tx.objectStore('songs')
-    const read = store.getAll()
-    if(action!=='read' && song) read.onsuccess=()=>{
-      if(action==='remove') store.delete(idOf(song))
-      for(const row of sharedRows(read.result,song,action==='remove')) store.put(row)
+    let rows:Song[]=[]
+    if(action==='read') {
+      const read=store.getAll()
+      read.onsuccess=()=>{rows=hydrate(read.result)}
+    } else if(song) {
+      const remove=action==='remove'
+      if(remove) store.delete(idOf(song))
+      if(!remove && !song.sourceId) store.put(song)
+      else if(song.source) {
+        // For existing libraries without an index, scan one row at a time.
+        // Keep at most one potential successor and stop at the file owner.
+        const key=song.sourceId??song.id
+        const scan=store.openCursor()
+        let peer:Song|undefined
+        scan.onsuccess=()=>{
+          const cursor=scan.result
+          if(cursor) {
+            const candidate:Song=cursor.value
+            if((candidate.sourceId??candidate.id)===key && candidate.id!==song.id &&
+              (!peer || candidate.source)) peer=candidate
+            if(!peer?.source) {cursor.continue();return}
+          }
+          for(const row of sharedRows(peer?[peer]:[],song,remove)) store.put(row)
+        }
+      } else if(!remove) store.put(song)
     }
-    tx.oncomplete = () => resolve(action==='read' ? hydrate(read.result) : [])
+    tx.oncomplete = () => resolve(rows)
     tx.onabort = () => reject(tx.error)
   })
 }

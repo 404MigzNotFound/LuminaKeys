@@ -624,7 +624,8 @@ function App() {
             <Art song={song}/>
             <div className="min-w-0">
               <div className="flex items-center gap-2"><h2 className="truncate">{song.title}</h2><ChevronDown size={17} /></div>
-              <div className="song-meta flex items-center"><span className="truncate">{song.backing ? t.mix + ' · Vocals removed' : song.artist}</span><span className="tag">{song.kind}</span></div>
+              <div className="song-meta flex items-center"><span className="truncate">{options.natural && difficulty==='Original' && options.part==='All' && !options.raw && t.mix==='Piano' ?
+                'Natural Piano · '+(options.density??'Balanced') : song.backing ? t.mix + ' · Vocals removed' : song.artist}</span><span className="tag">{song.kind}</span></div>
             </div>
           </button>
           <Timeline transport={t} song={song} seek={s => { t.seek(s); update() }} />
@@ -762,7 +763,7 @@ function App() {
       </>}
       {panel === 'Choose a song' && <LibraryPanel song={song} lib={lib} art={s=><Art song={s}/>} select={s=>select(s)}
         playlist={runList} busy={!!task} upload={()=>openUpload()}/>}
-      {panel === 'Practice' && <Practice piano={instrument} reanalyze={(mixed,section)=>void upload(song.source,mixed,song,section)}
+      {panel === 'Practice' && <Practice key={draft?'compare':'practice'} piano={instrument} reanalyze={(mixed,section)=>void upload(song.source,mixed,song,section)}
         draft={draft} discard={()=>setDraft(undefined)} saveVersion={()=>{if(draft)select(lib.save(draft))}}
         prior={lib.custom.find(s=>s.id===song.previousId)} song={song} t={t} hands={hands} difficulty={difficulty}
         includeLead={includeLead} options={options} apply={(level,side,lead,settings)=>apply(level,side,false,lead,settings)}
