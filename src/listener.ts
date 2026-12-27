@@ -39,7 +39,7 @@ export class Listener {
   private active = new Map<number, Note>()
   private serial = 0
 
-  async start(onKeys: (held: Map<number, number>) => void, onLost: () => void) {
+  async start(onKeys: (held: Map<number, number>) => void, onLost: () => void, record = true) {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access needs HTTPS or localhost.')
     const serial = ++this.serial
     const ctx = this.context = new AudioContext({ latencyHint: 'interactive' })
@@ -78,7 +78,7 @@ export class Listener {
         lastSeen.set(p, now)
         if (previous.has(p) && !this.active.has(p)) {
           const note = { pitchMidi: p, amplitude, startTimeSeconds: Math.max(0, now - .04), durationSeconds: .08 }
-          this.notes.push(note)
+          if (record) this.notes.push(note)
           this.active.set(p, note)
         }
       }

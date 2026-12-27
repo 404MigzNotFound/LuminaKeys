@@ -1,16 +1,72 @@
 import { chordEnd, clamp, demos, endOf, lowerBound, pianoPitch } from './music.ts'
+import { Coach, type Take } from './practice.ts'
 import type { Note, Song } from './music.ts'
 
 export interface Instrument {
   attack(pitch: number, velocity: number, manual: boolean): void
   release(pitch: number, manual: boolean): void
   volume(value: number): void
+  pedal?(source: string, down: boolean): void
+  silence?(manual: boolean): void
+  prefetch?(pitch: number, velocity: number): void
+  level?(): number
 }
 
 // One transport owns both sound and animation. A continuous audio clock avoids
 // accumulating animation-frame jitter, including after speed changes and seeks.
 export class Transport {
   song = demos[0]
+  coach = new Coach()
+  coaching = false
+  autoSpeed = false
+  fingers = false
+  ear = false
+  visualRevision = 0
+  colors = ['#bb66ff','#32dfff']
+  effects = true
+  loopRegion?: [number, number]
+  private pedals = new Set<string>()
+  trails = new Set<number>()
+  private preload = 0
+  private previousTick = 0
+  private finished = false
+  onTake = (_song: Song, _result: Take) => {}
+  onEnd = () => {}
+  get sustain() { return this.pedals.size > 0 }
+  level() { return this.voice?.level?.() ?? 0 }
+
+  pedal(source: string, down: boolean) {
+    if (down) this.pedals.add(source)
+    else this.pedals.delete(source)
+    this.voice?.pedal?.(source,down)
+    if (!this.sustain) this.trails.clear()
+    this.visualRevision++
+  }
+  setEar(value: boolean) {
+    this.ear = value
+    if (this.track) this.track.muted = value
+    this.clearHands('ear:')
+  }
+  setSection(range?: [number,number]) {
+    this.loopRegion = range
+    if (range) this.loop = true
+    this.seek(range?.[0] ?? this.time)
+  }
+  setCoach(on: boolean) {
+    this.coaching = on
+    this.coach.reset(this.cursor)
+    this.finished = false
+    this.previousTick = 0
+  }
+  private finish(whole: boolean) {
+    if (!this.coaching || this.finished) return
+    this.finished = true
+    if (!this.coach.correct && !this.coach.errors) return
+    const result = this.coach.result(whole)
+    this.onTake(this.song, result)
+    if (this.autoSpeed && result.accuracy >= 90 && result.correct >= 3)
+      this.setSpeed(Math.round((this.speed + .05) * 100) / 100)
+  }
   time = 0
   playing = false
   speed = 1
@@ -51,9 +107,11 @@ export class Transport {
     this.clearHands()
     this.detach()
     this.song = song
+    this.loopRegion = undefined
     if (song.source) {
       const audio = new Audio(URL.createObjectURL(song.source))
       audio.preservesPitch = true
+      audio.muted = this.ear
       audio.volume = this.trackVolume
       audio.preload = 'auto'
       this.track = audio
@@ -88,7 +146,8 @@ export class Transport {
 
   play(now = performance.now()) {
     if (this.playing || this.listening) return
-    if (this.time >= this.song.duration) this.seek(0)
+    if (this.time >= this.song.duration) this.seek(this.loopRegion?.[0] ?? 0)
+    this.previousTick = now
     this.playing = true
     this.resumeClock(now)
     this.restoreSustains()
@@ -105,8 +164,11 @@ export class Transport {
     this.silence()
     this.pending.clear()
     this.recent.clear()
-    this.time = clamp(time, 0, this.song.duration)
+    const segment = this.loop && this.loopRegion
+    this.time = segment ? clamp(time, segment[0], segment[1] - .001) : clamp(time, 0, this.song.duration)
     this.cursor = lowerBound(this.song.notes, this.time)
+    this.preload = this.cursor
+    this.setCoach(this.coaching)
     this.resumeClock(now)
     this.restoreSustains()
     if (this.playing) this.tick(now)
@@ -127,6 +189,7 @@ export class Transport {
 
   setWait(on: boolean) {
     this.wait = on
+    if (on && !this.coaching) this.setCoach(true)
     if (!on && this.pending.size) {
       this.pending.clear()
       this.resumeClock(performance.now())
@@ -145,6 +208,8 @@ export class Transport {
   private silence() {
     for (const pitch of this.sounding.keys()) this.voice?.release(pitch, false)
     this.sounding.clear()
+    this.voice?.silence?.(false)
+    this.trails.clear()
   }
 
   private restoreSustains() {
@@ -156,10 +221,15 @@ export class Transport {
   }
 
   press(id: string, pitch: number, velocity = .75, now = performance.now()) {
-    if (this.held.get(id) === pitch) return
+    if (this.held.get(id) === pianoPitch(pitch)) return
     this.release(id)
     const p = pianoPitch(pitch)
-    if (![...this.held.values()].includes(p)) this.voice?.attack(p, velocity, true)
+    if (!id.startsWith('ear:') && ![...this.held.values()].includes(p)) this.voice?.attack(p, velocity, true)
+    this.trails.delete(p)
+    if (this.playing && this.coaching) {
+      if (this.pending.size && !this.pending.has(p)) this.coach.strike([],p,this.time,this.speed,now,true)
+      else this.coach.strike(this.song.notes,p,this.time,this.speed,now,this.pending.has(p))
+    }
     this.held.set(id, p)
     if (!this.wait || !this.playing) return
     if (!this.pending.size) {
@@ -168,6 +238,7 @@ export class Transport {
     }
     if (this.pending.delete(p) && !this.pending.size) {
       this.cursor = this.waitingUntil
+      this.previousTick = now
       this.resumeClock(now)
     }
   }
@@ -176,28 +247,42 @@ export class Transport {
     const p = this.held.get(id)
     if (p === undefined) return
     this.held.delete(id)
-    if (![...this.held.values()].includes(p)) this.voice?.release(p, true)
+    if (![...this.held.values()].includes(p)) {
+      if (this.sustain) this.trails.add(p)
+      this.voice?.release(p, true)
+    }
   }
 
   clearHands(prefix = '') {
     for (const id of this.held.keys()) if (id.startsWith(prefix)) this.release(id)
+    for (const id of this.pedals) if (id.startsWith(prefix)) this.pedal(id,false)
+    if (!prefix) this.voice?.silence?.(true)
     this.recent.clear()
   }
 
   tick(now: number) {
     if (!this.playing || this.pending.size) return
     const { notes, duration } = this.song
+    const stop = this.loop && this.loopRegion ? this.loopRegion[1] : duration
+    if (this.coaching && this.previousTick) this.coach.seconds += Math.max(0, now - this.previousTick) / 1000
+    this.previousTick = now
+    while (this.preload < notes.length && notes[this.preload].startTimeSeconds < this.time + 1.4) {
+      const n = notes[this.preload++]
+      this.voice?.prefetch?.(pianoPitch(n.pitchMidi),n.amplitude)
+    }
     // The HTML media clock supplies pitch-preserving playback at practice speeds.
     const target = this.track ? (this.track.ended ? duration : this.track.currentTime)
       : this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
-    this.time = Math.min(target, duration)
-    while (this.cursor < notes.length && notes[this.cursor].startTimeSeconds <= this.time) {
+    this.time = Math.min(target, stop)
+    const limit = this.time >= stop ? stop - 1e-7 : this.time
+    while (this.cursor < notes.length && notes[this.cursor].startTimeSeconds <= limit) {
       const n = notes[this.cursor]
       if (this.wait) {
         this.waitingUntil = chordEnd(notes, this.cursor)
+        while (this.waitingUntil > this.cursor + 1 && notes[this.waitingUntil-1].startTimeSeconds >= stop) --this.waitingUntil
         for (let j = this.cursor; j < this.waitingUntil; j++) {
           const p = pianoPitch(notes[j].pitchMidi)
-          if (now - (this.recent.get(p) ?? -Infinity) > 110) this.pending.add(p)
+          if (now - (this.recent.get(p) ?? -Infinity) > Math.max(110,60 / this.speed)) this.pending.add(p)
         }
         this.recent.clear()
         if (this.pending.size) {
@@ -215,12 +300,15 @@ export class Transport {
     for (const [p, end] of this.sounding) {
       if (end <= this.time) {
         this.voice?.release(p, false)
+        if (this.sustain) this.trails.add(p)
         this.sounding.delete(p)
       }
     }
-    if (this.time >= duration) {
-      if (this.loop && duration > 0) this.seek(0, now)
-      else this.pause()
+    if (this.coaching) this.coach.advance(notes,this.time,this.speed,now,this.time >= stop)
+    if (this.time >= stop) {
+      this.finish(!this.loopRegion || !this.loop)
+      if (this.loop && stop > 0) this.seek(this.loopRegion?.[0] ?? 0, now)
+      else { this.pause(); this.onEnd() }
     }
   }
 

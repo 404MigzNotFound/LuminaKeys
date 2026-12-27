@@ -1,5 +1,6 @@
 import * as tf from '@tensorflow/tfjs'
 import { BasicPitch, noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch'
+import { clean, beatOf } from './arrange.ts'
 import type { Note } from './music.ts'
 
 // The worker is dedicated to one file. Terminating it also cancels any in-flight
@@ -58,7 +59,8 @@ async function analyze(pcm: Float32Array) {
       notes.push(note)
     }
   }
-  postMessage({ notes })
+  const result = clean(notes)
+  postMessage({ notes: result, beat: beatOf(result) })
 }
 
 self.addEventListener('unhandledrejection', () => {

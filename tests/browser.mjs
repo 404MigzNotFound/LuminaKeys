@@ -116,7 +116,7 @@ try {
   await page.getByRole('slider', { name: 'Original track' }).press('ArrowRight')
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: /Choose a song/ }).click()
-  await page.getByRole('button', { name: /Ode to Joy/ }).click()
+  await page.locator('.song-choice').filter({hasText:'Ode to Joy'}).click()
   await page.getByRole('heading', { name: 'Ode to Joy' }).waitFor()
   console.log('Mixer and selection passed.')
   await page.evaluate(() => {

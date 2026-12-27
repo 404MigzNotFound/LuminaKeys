@@ -13,10 +13,11 @@ export function useInputs(t: Transport, octave: RefObject<number>, shift: (step:
       if (e.code === 'Space') {
         if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
         e.preventDefault()
-        if (!e.repeat) toggle()
+        if (!e.repeat) { unlock(); t.pedal('space', true) }
         return
       }
       if (e.repeat) return
+      if (e.key.toLowerCase() === 'p') { e.preventDefault(); toggle(); return }
       if (e.key === '[' || e.key === ']') return shift(e.key === '[' ? -1 : 1)
       const p = keyboardPitch(e.key, octave.current)
       if (p === undefined) return
@@ -24,7 +25,10 @@ export function useInputs(t: Transport, octave: RefObject<number>, shift: (step:
       unlock()
       t.press('kbd:' + e.code, p)
     }
-    const up = (e: KeyboardEvent) => t.release('kbd:' + e.code)
+    const up = (e: KeyboardEvent) => {
+      if (e.code === 'Space') t.pedal('space', false)
+      t.release('kbd:' + e.code)
+    }
     const blur = () => t.clearHands()
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
@@ -58,6 +62,7 @@ export function useInputs(t: Transport, octave: RefObject<number>, shift: (step:
           const prefix = 'midi:' + input.id + ':' + (status & 15) + ':'
           if (command === 144 && v > 0) t.press(prefix + n, pianoPitch(n), v / 127)
           else if (command === 128 || command === 144) t.release(prefix + n)
+          else if (command === 176 && n === 64) t.pedal(prefix, v >= 64)
           else if (command === 176 && (n === 120 || n === 123)) t.clearHands(prefix)
         }
       }

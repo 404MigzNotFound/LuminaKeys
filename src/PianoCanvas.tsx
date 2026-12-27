@@ -29,10 +29,10 @@ export function PianoCanvas({ transport: t, labels, unlock, onUpdate }: Props) {
     document.fonts.ready.then(() => { if (roll.current === view) resize() })
     const redraw = (now: number) => {
       t.tick(now)
-      const signature = [t.song.title, t.time, t.playing, t.listening, ...t.held.values(), '/', ...t.pending].join(',')
-      if (dirty || previousSong !== t.song || t.listening || t.held.size || (t.playing && !t.pending.size) || signature !== last) {
+      const signature = [t.song.title, t.time, t.playing, t.listening, t.visualRevision, t.sustain, ...t.held.values(), '/', ...t.pending].join(',')
+      if (dirty || previousSong !== t.song || t.listening || t.held.size || t.sustain || (t.playing && !t.pending.size) || signature !== last || view.animating(now)) {
         view.draw(t, now)
-        if (dirty || now - lastUI > 45 || (!t.playing && !t.listening) || t.pending.size) {
+        if (dirty || now - lastUI > 60 || (last !== signature && (!t.playing || t.pending.size))) {
           onUpdate()
           lastUI = now
         }
@@ -62,7 +62,11 @@ export function PianoCanvas({ transport: t, labels, unlock, onUpdate }: Props) {
     const p = roll.current?.hit(event.clientX - rect.left, event.clientY - rect.top)
     const id = 'pointer:' + event.pointerId
     if (p === undefined) t.release(id)
-    else t.press(id, p)
+    else {
+      const strength = event.pointerType === 'pen' && event.pressure ? event.pressure :
+        Math.max(.3, .92 - (rect.bottom - event.clientY) / Math.min(270, rect.height * .48))
+      t.press(id, p, strength)
+    }
   }
   const up = (e: PointerEvent<HTMLCanvasElement>) => t.release('pointer:' + e.pointerId)
   return <canvas className="absolute inset-0 h-full w-full touch-none" ref={canvas}

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AudioLines, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileMusic,
+import { AudioLines, BookOpen, LibraryBig, Trophy, Sparkles, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileMusic,
   Gauge, Hand, Keyboard, LoaderCircle, Maximize, Mic, Minimize, Music2, Pause, Piano as Keys,
-  Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Type, Upload, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
+  Play, Repeat2, RotateCcw, SlidersHorizontal, Square, Type, Upload, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
 import '@fontsource-variable/geist'
 import './styles.css'
 import logo from './mark.svg'
@@ -16,11 +16,22 @@ import type { Song } from './music.ts'
 import { Piano } from './piano.ts'
 import { PianoCanvas } from './PianoCanvas.tsx'
 import { Transport } from './transport.ts'
+import { arrange, beatOf, type Difficulty, type Hands } from './arrange.ts'
+import { useLibrary } from './library.ts'
+import { Effects, Editor, LibraryPanel, Practice, Progress, Sound } from './StudioPanels.tsx'
+import { pianoPitch } from './music.ts'
+import './studio.css'
 
-type Panel = 'Choose a song' | 'Keyboard controls' | 'Audio mixer' | 'How to play' | 'Upload audio'
+type Panel = 'Practice' | 'Progress' | 'Edit notes' | 'Visuals' | 'Choose a song' | 'Keyboard controls' | 'Audio mixer' | 'How to play' | 'Upload audio'
 const studio = new Transport()
 const converter = new AudioTranscriber()
 const listener = new Listener()
+const coachMic = new Listener()
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+    console.warn('Offline cache unavailable in this browser.')
+  })
+}
 let instrument: Piano | undefined
 
 function Slider({ name, value, min = 0, max = 1, step = .01, change }: {
@@ -40,6 +51,10 @@ function Art({ song }: { song: Song }) {
 
 function Timeline({ song, time, seek }: { song: Song, time: number, seek: (s: number) => void }) {
   const progress = time / song.duration * 100
+  const bars = useMemo(() => Array.from({ length: 160 }, (_, i) => {
+    const height = 1 + 18 * Math.max(song.peaks[i*2], song.peaks[i*2+1])
+    return 'M' + (i*5+2.5) + ' ' + (22-height) + 'v' + height*2
+  }).join(''), [song])
   return <div className="timeline flex items-center">
     <time>{clock(time)}</time>
     <div className="wave relative min-w-0 flex-1" style={{ '--level': progress + '%' } as CSSProperties}>
@@ -92,7 +107,13 @@ function App() {
   const t = studio
   const [panel, setPanel] = useState<Panel | null>(null)
   const [song, setSong] = useState(t.song)
-  const [library, setLibrary] = useState<Song[]>(demos)
+  const lib = useLibrary()
+  const [hands, setHands] = useState<Hands>('Both')
+  const [difficulty, setDifficulty] = useState<Difficulty>('Original')
+  const [earPending, askEar] = useState(false)
+  const [result, setResult] = useState('')
+  const queue = useRef<Song[]>([])
+  const earRequest = useRef(0)
   const [octave, setOctave] = useState(4)
   const currentOctave = useRef(4)
   const [labels, setLabels] = useState(true)
@@ -136,6 +157,11 @@ function App() {
 
   useEffect(() => {
     t.onError = setError
+    // Prime the first acoustic notes without starting speaker playback.
+    try {
+      instrument ??= new Piano()
+      t.connect(instrument)
+    } catch { setError('Web Audio is unavailable in this browser.') }
     const warm = window.setTimeout(() => {
       try { converter.warm() } catch { /* Upload will retry in the foreground. */ }
     }, 800)
@@ -144,6 +170,7 @@ function App() {
       t.pause()
       t.clearHands()
       if (t.listening) stopMic()
+      stopEar()
       update()
     }
     const fullscreen = () => setExpanded(!!document.fullscreenElement)
@@ -161,22 +188,103 @@ function App() {
       window.removeEventListener('keydown', escape)
       converter.cancel()
       listener.stop()
+      coachMic.stop()
       t.dispose()
       instrument?.dispose()
       instrument = undefined
     }
   }, [t, update])
 
-  function select(next: Song) {
-    t.load(next)
+  function show(next: Panel) {
+    if (next !== 'Visuals' && next !== 'Audio mixer') t.pause()
+    setPanel(next)
+  }
+
+  function select(next: Song, fromList = false) {
+    if (!fromList) queue.current = []
+    stopEar()
+    t.loop = false
+    t.load(arrange(next, 'Original', 'Both'))
+    t.setWait(next.kind === 'Lesson')
+    t.setCoach(next.kind === 'Lesson')
+    setHands('Both')
+    setDifficulty('Original')
     setSong(next)
+    setResult('')
     setError('')
     setPanel(null)
     setPan(40)
-    if (next.kind !== 'Demo')
-      setLibrary(all => [next, ...all.filter(s => s !== next && s.kind !== 'Demo').slice(0, 4), ...demos])
+    lib.played(next)
     update()
   }
+  function runList(songs: Song[]) {
+    if (!songs.length) return
+    queue.current = songs.slice(1)
+    select(songs[0],true)
+    unlock()
+    t.play()
+  }
+
+  useEffect(() => {
+    t.onTake = (score, take) => {
+      if (!take.correct) return
+      lib.record(score,take,difficulty + ' · ' + hands,difficulty==='Original' && hands==='Both')
+      setResult(take.accuracy + '% accuracy · ' + take.correct + ' hits')
+    }
+    t.onEnd = () => { if (queue.current.length) runList(queue.current) }
+  })
+
+  function apply(level:Difficulty, side:Hands) {
+    const range = t.loopRegion, active = t.loop
+    const arrangement = arrange(song,level,side)
+    if (!arrangement.notes.length) return
+    t.load(arrangement)
+    t.loopRegion = range
+    t.loop = active
+    t.seek(range && active ? range[0] : 0)
+    t.setCoach(true)
+    setDifficulty(level)
+    setHands(side)
+    setPanel(null)
+    setResult('')
+  }
+
+  function stopEar() {
+    ++earRequest.current
+    coachMic.stop()
+    t.setEar(false)
+    askEar(false)
+    update()
+  }
+  async function listen(on: boolean) {
+    if (!on || earPending) { stopEar(); return }
+    t.pause()
+    setPanel(null)
+    setError('')
+    askEar(true)
+    const serial = ++earRequest.current
+    let previous = new Set<number>()
+    try {
+      const ready = await coachMic.start(held => {
+        if (serial !== earRequest.current || !t.ear) return
+        for (const p of previous) if (!held.has(p)) t.release('ear:' + p)
+        for (const p of held.keys()) if (!previous.has(p)) t.press('ear:' + p, p)
+        previous = new Set(held.keys())
+      }, stopEar, false)
+      if (!ready || serial !== earRequest.current) return
+      t.setEar(true)
+      t.setWait(true)
+      askEar(false)
+      if (document.hidden) stopEar()
+      update()
+    } catch {
+      if (serial === earRequest.current) {
+        stopEar()
+        setError('Microphone unavailable. Check your site permission and input device.')
+      }
+    }
+  }
+
   function cancelUpload() {
     ++uploadId.current
     converter.cancel()
@@ -185,15 +293,17 @@ function App() {
   async function upload(file?: File) {
     if (!file) return
     if (live) stopMic()
+    if (t.ear || earPending) stopEar()
     if (task) cancelUpload()
     const job = ++uploadId.current
     setPanel(null)
     setError('')
     try {
-      const next = await converter.transcribe(file, message => {
+      const next = /\.midi?$/i.test(file.name) ? await (await import('./midi.ts')).readMidi(file) :
+        await converter.transcribe(file, message => {
         if (job === uploadId.current) setTask(message)
       })
-      if (job === uploadId.current) select(next)
+      if (job === uploadId.current) select(lib.save(next))
     } catch (err) {
       if (job === uploadId.current)
         setError(err instanceof Error ? err.message : 'Cannot transcribe this recording.')
@@ -207,7 +317,7 @@ function App() {
     t.listening = false
     t.live.clear()
     setMic('off')
-    if (song) select(song)
+    if (song) select(lib.save({ ...song, beat: beatOf(song.notes) }))
     else if (t.liveStart) setError('No clear notes detected. Try playing closer to the mic.')
     t.liveStart = 0
     update()
@@ -246,6 +356,7 @@ function App() {
       catch { /* The in-page focus layout remains available on iOS and in embeds. */ }
     }
   }
+  const feedback = t.coach.grade && performance.now()-t.coach.changedAt < 1000 ? t.coach.grade : ''
   const waiting = t.playing && t.pending.size > 0
   const activeNames = [...t.live.keys()].sort((a, b) => a - b).map(nameOf).join('  ·  ')
   const zoomPan = (step: number) => setPan(x => clamp(x + step, 0, 100))
@@ -253,7 +364,7 @@ function App() {
     <button type="button" className="mode" title={title} aria-pressed={active}
       disabled={live && text !== 'Labels'} onClick={() => { action(); update() }}>{icon}{text}</button>
 
-  return <main className={'studio' + (expanded ? ' expanded' : '')}
+  return <main style={{ '--left':t.colors[0], '--right':t.colors[1] } as CSSProperties} className={'studio' + (expanded ? ' expanded' : '')}
     onDragEnter={e => {
       if (e.dataTransfer.types.includes('Files')) {
         e.preventDefault()
@@ -269,20 +380,25 @@ function App() {
       setDragging(false)
       void upload(e.dataTransfer.files[0])
     }}>
-    <input hidden ref={input} type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" aria-label="Audio file"
+    <input hidden ref={input} type="file" accept=".mp3,.wav,.mid,.midi,audio/mpeg,audio/wav,audio/midi" aria-label="Audio file"
       onChange={e => { void upload(e.target.files?.[0]); e.target.value = '' }} />
 
     <header className="topbar">
       <div className="shell flex h-full items-center justify-between gap-3">
         <h1 className="flex shrink-0 items-center"><img src={logo} alt=""/>Lumina Keys</h1>
+        <nav className="studio-nav" aria-label="Studio">
+          <button disabled={live} aria-label="Library" title="Library" onClick={()=>show('Choose a song')}><LibraryBig/><span>Library</span></button>
+          <button disabled={live} aria-label="Practice" title="Practice" onClick={()=>show('Practice')}><BookOpen/><span>Practice</span></button>
+          <button disabled={live} aria-label="Progress" title="Progress" onClick={()=>show('Progress')}><Trophy/><span>Progress</span></button>
+        </nav>
         <div className="header-tools flex items-center">
           <button className="primary" disabled={live || !!task} onClick={() => setPanel('Upload audio')}>
             <Upload /><span>Upload<span className="long"> audio</span></span>
           </button>
-          <button className={'mic-button' + (live ? ' recording' : '')} disabled={!!task}
-            onClick={() => live ? stopMic() : void startMic()}>
+          <button className={'mic-button' + (live || t.ear || earPending ? ' recording' : '')} disabled={!!task}
+            onClick={() => t.ear || earPending ? stopEar() : live ? stopMic() : void startMic()}>
             {live ? <Square size={15} fill="currentColor" /> : <Mic />}
-            {live ? mic === 'on' ? 'Stop' : 'Cancel' : <span><span className="long">Live </span>mic</span>}
+            {t.ear ? 'Stop mic' : earPending ? 'Cancel' : live ? mic === 'on' ? 'Stop' : 'Cancel' : <span><span className="long">Live </span>mic</span>}
           </button>
           <span className="divider" />
           <button className="icon-button" title="Keyboard controls & MIDI" aria-label="Keyboard controls"
@@ -303,7 +419,7 @@ function App() {
           <div className="live-pitches">{activeNames || <AudioLines />}</div>
           <time>{t.liveStart ? clock((performance.now() - t.liveStart) / 1000) : '0:00'}</time>
         </> : <>
-          <button className="song flex min-w-0 items-center text-left" onClick={() => setPanel('Choose a song')}
+          <button className="song flex min-w-0 items-center text-left" onClick={() => show('Choose a song')}
             aria-label={'Choose a song, current song ' + song.title}>
             <Art song={song}/>
             <div className="min-w-0">
@@ -320,7 +436,7 @@ function App() {
             <Slider name="Piano volume" value={t.pianoVolume} change={v => setVolume(v)} />
             <span className="divider" />
             <button className="icon-button" title="Audio mixer" aria-label="Audio mixer"
-              onClick={() => setPanel('Audio mixer')}><SlidersHorizontal /></button>
+              onClick={() => setPanel('Audio mixer')}><SlidersHorizontal /><span className="preset-name">{instrument?.preset ?? 'Grand Piano'}</span></button>
           </div>
         </>}
       </section>
@@ -334,6 +450,7 @@ function App() {
             <span><i/>Left hand</span><span><i/>Right hand</span>
           </div>
           <div className="flex gap-2">
+            <button className="stage-button" title="Visuals" aria-label="Visuals" onClick={()=>show('Visuals')}><Sparkles/></button>
             {zoom && <>
               <button className="stage-button" disabled={pan === 0} aria-label="Show lower keys" onClick={() => zoomPan(-25)}><ChevronLeft /></button>
               <button className="stage-button" disabled={pan === 100} aria-label="Show higher keys" onClick={() => zoomPan(25)}><ChevronRight /></button>
@@ -349,10 +466,19 @@ function App() {
           </div>
         </div>
         {waiting && <div className="waiting" role="status"><Hand size={17} />Play {[...t.pending].map(nameOf).join(' + ')}</div>}
-        {(error || task) && <div className="toast" role={error ? 'alert' : 'status'}>
+        {!live && (t.coaching || t.sustain || t.ear || t.loopRegion) &&
+          <button className="score-strip" onClick={()=>show('Practice')} aria-label="Practice settings">
+            {t.ear && <span>Mic on</span>}{t.sustain && <span>Pedal</span>}
+            {t.loopRegion && t.loop && <span>{clock(t.loopRegion[0])}–{clock(t.loopRegion[1])}</span>}
+            {t.coaching && <><span>{hands} · {difficulty}</span>
+              <strong>{feedback || (t.coach.correct + t.coach.errors ? t.coach.accuracy + '%' : 'Ready')}</strong></>}
+          </button>}
+        {result && !t.playing && t.time >= t.song.duration && !live &&
+          <button className="waiting take-result" onClick={()=>show('Progress')}>{result} · Progress</button>}
+        {(error || task || lib.warning) && <div className="toast" role={error ? 'alert' : 'status'}>
           {task && <LoaderCircle className="animate-spin" size={17} />}
-          {error || task}
-          <button aria-label={task ? 'Cancel transcription' : 'Dismiss'} onClick={() => { cancelUpload(); setError('') }}><X size={17} /></button>
+          {error || task || lib.warning}
+          <button aria-label={task ? 'Cancel transcription' : 'Dismiss'} onClick={() => { if (task) cancelUpload(); setError(''); lib.warn('') }}><X size={17} /></button>
         </div>}
       </section>
 
@@ -367,35 +493,36 @@ function App() {
           <button className="play" title={t.playing ? 'Pause' : 'Play'} aria-label={t.playing ? 'Pause' : 'Play'}
             disabled={live} onClick={toggle}>{t.playing ? <Pause fill="currentColor"/> : <Play fill="currentColor" />}</button>
           <button className="icon-button" title="Repeat song" aria-label="Repeat song" disabled={live}
-            aria-pressed={t.loop} onClick={() => { t.loop = !t.loop; update() }}><Repeat2 /></button>
+            aria-pressed={t.loop} onClick={() => { t.loop = !t.loop; if (t.loop && t.loopRegion) t.seek(t.loopRegion[0]); update() }}><Repeat2 /></button>
         </div>
         <div className="modes flex items-center justify-end">
-          {switchButton('Wait mode', <Hand />, t.wait, () => t.setWait(!t.wait), 'Wait for you to play each note or chord')}
+          {switchButton('Wait mode', <Hand />, t.wait, () => { if (t.ear) stopEar(); t.setWait(!t.wait) }, 'Wait for you to play each note or chord')}
           {switchButton('Auto-play', <Keys />, t.auto, () => t.setAuto(!t.auto), 'Play the piano part automatically')}
           {switchButton('Labels', <Type />, labels, () => setLabels(!labels), 'Show note names on the bars and piano')}
         </div>
       </section>
     </div>
 
-    {dragging && <div className="drop-overlay"><Upload size={32}/>Drop an MP3 or WAV to transcribe</div>}
+    {dragging && <div className="drop-overlay"><Upload size={32}/>Drop an MP3, WAV or MIDI file</div>}
     {panel && <Dialog title={panel} close={() => setPanel(null)}>
       {panel === 'Upload audio' && <>
         <button className="dropzone" onClick={() => input.current?.click()}>
-          <Upload size={28}/><strong>Drop an MP3 or WAV here</strong>
+          <Upload size={28}/><strong>Drop an MP3, WAV or MIDI file here</strong>
           <span>or choose a file from your device</span>
         </button>
-        <p>Basic Pitch finds the notes in your browser. Clear recordings of one instrument work best.</p>
+        <p>Basic Pitch finds the notes in your browser. Clear recordings of one instrument work best. Imported lessons and original audio are saved on this device.</p>
       </>}
-      {panel === 'Choose a song' && <>
-        {library.map((s, i) => <button key={i} className="song-choice" onClick={() => select(s)}>
-          <Art song={s}/><div className="min-w-0 flex-1 text-left"><strong className="block truncate">{s.title}</strong>
-            <p className="truncate">{s.artist} · {clock(s.duration)}</p></div>
-          {s === song && <Check size={19} color="#c3a6ff" />}
-        </button>)}
-        <button className="secondary mt-4 w-full" disabled={!!task} onClick={() => setPanel('Upload audio')}><Plus/>Upload audio</button>
-      </>}
+      {panel === 'Choose a song' && <LibraryPanel song={song} lib={lib} art={s=><Art song={s}/>} select={s=>select(s)}
+        playlist={runList} busy={!!task} upload={()=>setPanel('Upload audio')}/>}
+      {panel === 'Practice' && <Practice song={song} t={t} hands={hands} difficulty={difficulty} apply={apply}
+        update={update} listen={v=>void listen(v)} select={s=>select(s)} edit={()=>setPanel('Edit notes')}
+        download={()=>void import('./midi.ts').then(m=>m.exportMidi(t.song))}/>}
+      {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}
+      {panel === 'Edit notes' && <Editor song={song} time={t.time} save={s=>select(lib.save(s))}
+        audition={m=>{unlock();t.press('preview',pianoPitch(m));window.setTimeout(()=>t.release('preview'),500)}}/>}
+      {panel === 'Visuals' && <Effects t={t} update={update}/>}
       {panel === 'Audio mixer' && <div className="mixer">
-        {['Piano synth', 'Original track'].map((label, i) => {
+        {['Piano', 'Original track'].map((label, i) => {
           const value = i ? t.trackVolume : t.pianoVolume
           return <div key={label}>
             <div className="flex justify-between"><span>{label}</span><span>{Math.round(value * 100)}%</span></div>
@@ -403,6 +530,7 @@ function App() {
           </div>
         })}
         {!song.source && <p>The original track plays when you load an audio file.</p>}
+        {instrument && <Sound piano={instrument} update={update}/>}
       </div>}
       {panel === 'Keyboard controls' && <>
         <div className="flex items-center justify-between">
@@ -414,13 +542,13 @@ function App() {
           const p = (octave + i) * 12 + j
           return p <= 96 && <div key={key}><kbd>{key}</kbd><small>{nameOf(p)}</small></div>
         })}</div>)}
-        <p>Use [ and ] to shift octaves. Press Space to play or pause. In Wait mode you can enter chord notes one at a time.</p>
+        <p>Use [ and ] to shift octaves. Press P to play or pause. Hold Space for sustain. In Wait mode you can enter chord notes one at a time.</p>
         <button className="secondary mt-5 w-full" onClick={() => void midi.midi()}><Keys/>{midi.connected ? 'Disconnect MIDI' : 'Connect MIDI keyboard'}</button>
         <p role="status">{midi.message || (midi.connected && (midi.devices.join(', ') || 'Waiting for a MIDI device…'))}</p>
       </>}
       {panel === 'How to play' && <div className="guide">
         <h3>Choose your music</h3><p>Select the song title for demos or upload an MP3 or WAV. Live mic captures detected notes until you press Stop.</p>
-        <h3>Follow the falling notes</h3><p>Play as each bar meets the piano and hold for its length. Purple is the left hand. Cyan begins at middle C. Tap the keys or use a keyboard.</p>
+        <h3>Follow the falling notes</h3><p>Play as each bar meets the piano and hold for its length. The legend shows each hand’s color. Use Practice to isolate one hand. Tap the keys or use a keyboard.</p>
         <h3>Practice at your pace</h3><p>Turn on Wait mode to stop for every chord. You play the piano part while this is on. Auto-play takes over when Wait mode is off. Use the mixer to lower the original recording.</p>
         <button className="secondary mt-5 w-full" onClick={() => setPanel('Keyboard controls')}><Keyboard />Keyboard controls</button>
       </div>}

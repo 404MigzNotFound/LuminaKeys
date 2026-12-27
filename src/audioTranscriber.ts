@@ -53,7 +53,7 @@ export class AudioTranscriber {
         worker.onmessage = ({ data }) => {
           if (data.error) reject(new Error(data.error))
           if (typeof data.progress === 'number') status('Transcribing · ' + Math.round(data.progress * 100) + '%')
-          if (data.notes) resolve(data.notes)
+          if (data.notes) { song.beat = data.beat; resolve(data.notes) }
         }
         worker.postMessage({ pcm }, [pcm.buffer])
       })

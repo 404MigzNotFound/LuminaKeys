@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useState } from 'react'
+import { demos, idOf } from './music.ts'
+import type { Song } from './music.ts'
+import { lessons } from './arrange.ts'
+import type { Take } from './practice.ts'
+
+let database: Promise<IDBDatabase> | undefined
+function openStore() {
+  return database ??= new Promise<IDBDatabase>((resolve,reject) => {
+    const request = indexedDB.open('lumina-keys-v1', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('songs', { keyPath: 'id' })
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+async function songsDB(action: 'read' | 'save' | 'remove', song?: Song) {
+  const db = await openStore()
+  return new Promise<Song[]>((resolve,reject) => {
+    const tx = db.transaction('songs', action === 'read' ? 'readonly' : 'readwrite')
+    const store = tx.objectStore('songs')
+    const read = action === 'read' ? store.getAll() : null
+    if (action === 'remove') store.delete(idOf(song!))
+    if (action === 'save') store.put(song!)
+    tx.oncomplete = () => resolve(read?.result ?? [])
+    tx.onabort = () => reject(tx.error)
+  })
+}
+
+export interface Session extends Take {
+  title: string
+  song: string
+  date: number
+  day: string
+  xp: number
+  mode: string
+}
+interface Profile {
+  lists: { name: string, songs: string[] }[]
+  recent: string[]
+  favorites: string[]
+  xp: number
+  streak: number
+  last: string
+  correct: number
+  seconds: number
+  history: Session[]
+  best: Record<string, number>
+  daily: number
+  count: number
+}
+
+function day(d: Date) {
+  return [d.getFullYear(),d.getMonth()+1,d.getDate()].join('-')
+}
+export const today = () => day(new Date())
+function yesterday() {
+  const date = new Date()
+  date.setDate(date.getDate()-1)
+  return day(date)
+}
+
+const profileKey = 'lumina-keys:profile:1'
+function initial(): Profile {
+  const empty: Profile = { lists: [], recent: [], favorites: [], xp: 0, streak: 0, last: '',
+    correct: 0, seconds: 0, history: [], best: {}, daily: 0, count: 0 }
+  try { return { ...empty, ...JSON.parse(localStorage.getItem(profileKey) || '{}') } }
+  catch { return empty }
+}
+
+export const challenge = 25
+export const badges = (p: Profile) => [
+  ['First take',p.correct > 0], ['Centurion',p.correct >= 100],
+  ['Three days',p.streak >= 3], ['Flawless',Object.values(p.best).includes(100)],
+  ['Lesson graduate',lessons.every(s => p.best[idOf(s)] >= 80)],
+] as const
+
+export function useLibrary() {
+  const [custom, setCustom] = useState<Song[]>([])
+  const [profile, setProfile] = useState(initial)
+  const [warning, warn] = useState('')
+  useEffect(() => {
+    let alive = true
+    void songsDB('read').then(songs => {
+      if (alive) setCustom(current => [...current,...songs.filter(s => !current.some(c => c.id === s.id))])
+    }).catch(() => warn('Song storage is unavailable. New songs will stay in this tab.'))
+    return () => { alive = false }
+  }, [])
+  useEffect(() => {
+    try { localStorage.setItem(profileKey,JSON.stringify(profile)) }
+    catch { warn('This browser could not save your practice history.') }
+  }, [profile])
+
+  function save(song: Song) {
+    const item = { ...song, id: crypto.randomUUID() }
+    setCustom(items => [item,...items])
+    void songsDB('save',item).catch(() => warn('Storage is full or blocked. This song is available until you reload.'))
+    return item
+  }
+  function remove(song: Song) {
+    const id = idOf(song)
+    void songsDB('remove',song).then(() => {
+      setCustom(items => items.filter(s => idOf(s) !== id))
+      setProfile(p => ({ ...p, recent:p.recent.filter(x => x !== id), favorites:p.favorites.filter(x => x !== id),
+        lists:p.lists.map(l => ({ ...l, songs:l.songs.filter(x => x !== id) })) }))
+    }).catch(() => warn('Could not remove the saved song.'))
+  }
+  const played = useCallback((s: Song) => setProfile(p => ({
+    ...p, recent:[idOf(s), ...p.recent.filter(x => x !== idOf(s))].slice(0,20)
+  })), [])
+
+  const record = useCallback((s: Song, take: Take, mode: string, full: boolean) => {
+    const now = Date.now(), current = today(), id = idOf(s), prior = yesterday()
+    setProfile(p => {
+      const same = p.last === current
+      const before = same ? p.daily : 0
+      const daily = before + take.correct
+      const xp = 2 * take.correct + take.perfect + (daily >= challenge && before < challenge ? 50 : 0)
+      const session: Session = { ...take, title:s.title, song:id, date:now, day:current, xp, mode }
+      const best = { ...p.best }
+      if (take.completed && full) best[id] = Math.max(best[id] || 0,take.accuracy)
+      return { ...p, daily, count:p.count+1, correct:p.correct+take.correct, seconds:p.seconds+take.seconds,
+        streak: take.correct ? (same ? p.streak : p.last === prior ? p.streak+1 : 1) : p.streak,
+        last:take.correct ? current : p.last, best, xp:p.xp+xp, history:[session,...p.history].slice(0,100) }
+    })
+  }, [])
+  const all = [...demos,...custom,...lessons]
+  function resolve(ids: string[]) {
+    const index = new Map(all.map(s => [idOf(s),s]))
+    return ids.flatMap(id => index.get(id) ?? [])
+  }
+  const activeStreak = [today(),yesterday()].includes(profile.last) ? profile.streak : 0
+  return { all, custom, save, remove, profile, setProfile, record, resolve, played, activeStreak, warning, warn }
+}
+export type Library = ReturnType<typeof useLibrary>
+
+// The service worker caches used samples on demand. An explicit download also
+// saves the less common velocities and pedal effects for offline sessions.
+export async function saveOffline(progress: (value: number) => void) {
+  if (!('serviceWorker' in navigator) || !import.meta.env.PROD) throw new Error('Offline mode needs the published site.')
+  const registration = await navigator.serviceWorker.ready
+  const folder = new URL('c5-v1/',registration.scope)
+  const cache = await caches.open('lumina:' + registration.scope + ':c5-v1')
+  const index = new URL('bank.json',folder)
+  const bank = await fetch(index)
+  if (!bank.ok) throw new Error('Could not load the piano bank.')
+  await cache.put(index, bank.clone())
+  const { files } = await bank.json() as { files:string[] }
+  let next = 0, done = 0
+  async function download() {
+    while (next < files.length) {
+      const url = new URL(files[next++],folder)
+      if (!await cache.match(url)) {
+        const r = await fetch(url)
+        if (!r.ok) throw new Error('One or more samples could not be saved.')
+        await cache.put(url,r)
+      }
+      progress(Math.round(++done / files.length * 100))
+    }
+  }
+  await Promise.all(Array.from({length:4},download))
+}

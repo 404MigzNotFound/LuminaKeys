@@ -1,4 +1,7 @@
+export type Hand = 'Left' | 'Right'
 export interface Note {
+  hand?: Hand
+  finger?: number
   pitchMidi: number
   startTimeSeconds: number
   durationSeconds: number
@@ -6,9 +9,10 @@ export interface Note {
 }
 
 export interface Song {
+  id?: string
   title: string
   artist: string
-  kind: 'Demo' | 'Audio' | 'Live'
+  kind: 'Demo' | 'Audio' | 'Live' | 'MIDI' | 'Edit' | 'Lesson'
   notes: Note[]
   duration: number
   beat: number
@@ -129,4 +133,6 @@ function melody(twinkle: boolean) {
   return songFromNotes(twinkle ? 'Twinkle, Twinkle, Little Star' : 'Ode to Joy',
     twinkle ? 'Traditional' : 'Ludwig van Beethoven', notes, (tune.length + 1) * beat, beat)
 }
-export const demos = [moonlight(), melody(false), melody(true)]
+export const demos: Song[] = [moonlight(), melody(false), melody(true)]
+demos.forEach((song,i) => { song.id = 'demo-' + i })
+export const idOf = (s: Song) => s.id ?? s.kind + '-' + s.title

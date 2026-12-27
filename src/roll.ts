@@ -6,7 +6,14 @@ type Ctx = CanvasRenderingContext2D
 interface Key { midi: number, x: number, w: number, black: boolean }
 const purple = ['#e1acff', '#ca7bff', '#a34afb', '#bd68ff', '#310c54']
 const cyan = ['#a5faff', '#5bebff', '#15bde9', '#32e6ff', '#003845']
-const palette = (m: number) => m < MIDDLE ? purple : cyan
+function colors(hex: string) {
+  if (hex === '#bb66ff') return purple
+  if (hex === '#32dfff') return cyan
+  const channels = [1,3,5].map(i => parseInt(hex.slice(i,i+2),16))
+  const tint = (target: number, amount: number) => '#' + channels.map(v =>
+    Math.round(v + (target - v) * amount).toString(16).padStart(2,'0')).join('')
+  return [tint(255,.65), tint(255,.3), tint(0,.17), hex, channels[0]*.3 + channels[1]*.59 + channels[2]*.11 > 118 ? '#10121d' : '#ffffff']
+}
 
 export function geometry(width: number) {
   const unit = width / 36
@@ -53,6 +60,14 @@ export class Roll {
   private maxLength = 0
   private impacts = new Map<number, number>()
   private active = new Set<number>()
+  private light = 0
+  private beams = new Map<number, number>()
+  private burstUntil = 0
+  private colorKey = ''
+  private shades = [purple, cyan]
+  private byNote = new Map<number, number>()
+  private palette(m: number) { return this.shades[this.byNote.get(m) ?? (m < MIDDLE ? 0 : 1)] }
+  animating(now: number) { return now < this.burstUntil }
   private motion = !matchMedia('(prefers-reduced-motion: reduce)').matches
 
   constructor(canvas: HTMLCanvasElement) {
@@ -66,7 +81,7 @@ export class Roll {
     this.labels = labels
     this.keyHeight = Math.min(h * .38, clamp(w * .112, 94, 166), Math.max(82, h * .26))
     this.line = h - this.keyHeight
-    const r = this.ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(4600000 / (w * h)))
+    const r = this.ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt((((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 8) <= 4 ? 2000000 : 4600000) / (w * h)))
     this.canvas.width = this.backdrop.width = Math.round(w * r)
     this.canvas.height = this.backdrop.height = Math.round(h * r)
     const c = this.backdrop.getContext('2d')!
@@ -118,10 +133,11 @@ export class Roll {
   }
 
   private key(c: Ctx, k: Key, lit: boolean) {
-    const { midi, black } = k, col = palette(midi)
+    const { midi, black } = k, col = this.palette(midi)
     const y = this.line, x = k.x + .65, w = k.w - 1.3
     const h = this.keyHeight * (black ? .625 : 1)
-    const lip = black ? 6 : 4
+    // A pressed key pivots downward. Narrow the front lip and darken the bed.
+    const lip = lit ? (black ? 2.5 : 1.5) : (black ? 7 : 5)
     const radius = Math.min(w / 3, black ? 4 : 5)
     const g = c.createLinearGradient(0, y, 0, y + h)
     if (lit) {
@@ -154,6 +170,15 @@ export class Roll {
       c.lineWidth = 1
       c.stroke()
     }
+    if (lit) {
+      const side = c.createLinearGradient(x, 0, x + w, 0)
+      side.addColorStop(0, '#16102b70')
+      side.addColorStop(.13, '#ffffff16')
+      side.addColorStop(.85, '#ffffff00')
+      side.addColorStop(1, '#12092c73')
+      c.fillStyle = side
+      c.fill()
+    }
     if (!this.labels) return
     const octave = midi % 12 === 0
     const text = nameOf(midi)
@@ -170,8 +195,8 @@ export class Roll {
     c.restore()
   }
 
-  private bar(c: Ctx, m: number, top: number, bottom: number) {
-    const k = this.keys[m - LOW], col = palette(m)
+  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number) {
+    const k = this.keys[m - LOW], col = side === undefined ? this.palette(m) : this.shades[side]
     const w = k.w * (k.black ? .96 : .81), x = k.x + (k.w - w) / 2
     const h = Math.max(4, bottom - top - 3)
     top = bottom - h
@@ -187,6 +212,13 @@ export class Roll {
     c.stroke()
     c.fillStyle = '#ffffff35'
     c.fillRect(x + 2, top + r, 1.25, h - 2 * r)
+    if (finger && w >= 12 && h > (this.labels ? 36 : 15)) {
+      c.fillStyle = col[4]
+      c.font = '650 11px "Geist Variable", sans-serif'
+      c.textAlign = 'center'
+      c.textBaseline = 'middle'
+      c.fillText(String(finger), x + w / 2, Math.max(top + 10, 9))
+    }
     if (this.labels && h > 12) {
       c.fillStyle = col[4]
       c.font = '700 ' + clamp(w * .42, 7, 13) + 'px "Geist Variable", sans-serif'
@@ -207,10 +239,17 @@ export class Roll {
     const { ctx: c, line, w, h, ratio } = this
     if (w <= 0 || h <= 0) return
     const { song, time, listening } = t
+    if (this.colorKey !== t.colors.join()) {
+      this.colorKey = t.colors.join()
+      this.shades = t.colors.map(colors)
+    }
+    this.byNote.clear()
     if (song !== this.song) {
       this.song = song
       this.maxLength = song.notes.reduce((max, n) => Math.max(max, n.durationSeconds), 0)
       this.impacts.clear()
+      this.beams.clear()
+      this.active.clear()
     }
     c.drawImage(this.backdrop, 0, 0, this.backdrop.width / ratio, this.backdrop.height / ratio)
     const ahead = clamp(song.beat * 5.25, 3, 5.4), scale = line / ahead
@@ -218,6 +257,17 @@ export class Roll {
     c.beginPath()
     c.rect(0, 0, w, line)
     c.clip()
+    const fx = t.effects && this.motion
+    if (fx) {
+      this.light = Math.max(t.level(), this.light * .86)
+      if (this.light > .015) {
+        c.globalAlpha = Math.min(.85, this.light * 1.15)
+        for (const side of [0,1]) {
+          glow(c, w * (.21 + side * .47), line, w * .45, line * .86, this.shades[side][3] + '44')
+        }
+        c.globalAlpha = 1
+      }
+    }
     const position = listening ? (now - t.liveStart) / 1000 : time
     for (let i = Math.floor(position / song.beat); i <= (position + ahead) / song.beat; i++) {
       const y = Math.round(line - (i * song.beat - position) * scale)
@@ -242,10 +292,41 @@ export class Roll {
         const p = pianoPitch(n.pitchMidi)
         const waiting = !!t.pending.size && Math.abs(start - time) <= .061
         const bottom = waiting ? line - 5 : line - (start - time) * scale
+        const side = (n.hand ?? (n.pitchMidi < MIDDLE ? 'Left':'Right')) === 'Left' ? 0 : 1
         if (start <= time && !waiting) active.add(p)
-        this.bar(c, p, bottom - n.durationSeconds * scale, bottom)
+        if (start <= time || waiting) this.byNote.set(p,side)
+        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined)
       }
       for (const p of t.pending) active.add(p)
+    }
+    if (fx) {
+      for (const p of active) {
+        if (this.active.has(p)) continue
+        this.impacts.set(p, now)
+        this.burstUntil = Math.max(this.burstUntil, now + 610)
+      }
+      for (const p of t.trails) this.beams.set(p, now)
+      for (const [p, stamp] of this.beams) {
+        const fade = 1 - (now - stamp) / 500
+        if (fade <= 0) { this.beams.delete(p); continue }
+        this.burstUntil = Math.max(this.burstUntil, stamp + 520)
+        const k = this.keys[p - LOW]
+        c.globalAlpha = fade
+        glow(c, k.x+k.w/2,line,k.w*.8,line*.55,this.palette(p)[3]+'a0')
+      }
+      for (const [m, stamp] of this.impacts) {
+        const age = Math.max(0, (now-stamp)/560)
+        if (age >= 1) { this.impacts.delete(m); continue }
+        const k = this.keys[m-LOW]
+        for (let i=0;i<16;i++) {
+          const x = k.x + k.w * (.5 + 2 * age * Math.sin(i * 12.083))
+          const y = line - (54 + i*7) * age + 45 * age ** 2
+          c.globalAlpha = (1-age) ** 1.3
+          c.fillStyle = i % 4 ? this.palette(m)[0] : '#ffffff'
+          c.fillRect(x,y,1.8,3)
+        }
+      }
+      c.globalAlpha = 1
     }
     const fade = c.createLinearGradient(0, 0, 0, Math.min(94, line * .32))
     fade.addColorStop(0, '#0d0e16ec')
@@ -259,20 +340,20 @@ export class Roll {
     for (const k of this.keys) if (k.black && (active.has(k.midi) ||
       active.has(k.midi - 1) || active.has(k.midi + 1))) this.key(c, k, active.has(k.midi))
     const rim = c.createLinearGradient(0, 0, w, 0)
-    rim.addColorStop(0, '#995aee')
-    rim.addColorStop(.36, '#cd84ff')
-    rim.addColorStop(.43, '#64eafe')
-    rim.addColorStop(1, '#208ab2')
+    rim.addColorStop(0, this.shades[0][2])
+    rim.addColorStop(.36, this.shades[0][1])
+    rim.addColorStop(.43, this.shades[1][1])
+    rim.addColorStop(1, this.shades[1][2])
     c.fillStyle = rim
     c.fillRect(0, line - 2, w, 2)
     for (const m of active) {
-      const k = this.keys[m - LOW], x = k.x + k.w / 2, col = palette(m)
-      if (!this.active.has(m)) this.impacts.set(m, now)
+      const k = this.keys[m - LOW], x = k.x + k.w / 2, col = this.palette(m)
+      if (!t.effects) continue
       glow(c, x, line, k.w * 2.6, 82, col[3] + '42')
       glow(c, x, line - 1, k.w * 1.6, 16, col[3] + 'cb')
       glow(c, x, line - 1, k.w * .96, 5, '#ffffffed')
-      if (!this.motion) continue
-      const elapsed = Math.max(0, now - (this.impacts.get(m) ?? now)) * .001
+      if (!fx) continue
+      const elapsed = now * .001
       for (let j = 1; j <= 15; j++) {
         const age = (j * .618 + elapsed * (.64 + j % 3 * .2)) % 1
         const dx = Math.sin(j * 7.13) * k.w * (.3 + age * .65)
