@@ -1,4 +1,5 @@
 import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
+import { trimLeadIn } from './trim.ts'
 import { limitedMemory } from './device.ts'
 import { clamp } from './music.ts'
 import type { Instrument } from './transport.ts'
@@ -156,8 +157,15 @@ export class Piano implements Instrument {
   private async decode(key: string) {
     const response = await fetch('./c5-v1/' + key + '.mp3', { signal: this.controller.signal })
     if (!response.ok) throw new Error('Sample missing')
-    const pcm = await getContext().decodeAudioData(await response.arrayBuffer())
+    const decoded = await getContext().decodeAudioData(await response.arrayBuffer())
     if (this.closed) return
+    const skip = trimLeadIn(decoded)
+    let pcm = decoded
+    if (skip) {
+      pcm = getContext().createBuffer(decoded.numberOfChannels,decoded.length-skip,decoded.sampleRate)
+      for(let ch=0;ch<pcm.numberOfChannels;ch++)
+        pcm.getChannelData(ch).set(decoded.getChannelData(ch).subarray(skip))
+    }
     const [a,b] = key.split('-')
     const layer = Number(a) ? Number(b) : 0
     const root = layer ? Number(a) : Number(b) || 60

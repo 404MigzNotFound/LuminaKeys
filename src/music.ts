@@ -2,6 +2,7 @@ export type Hand = 'Left' | 'Right'
 export interface Note {
   channel?: number
   confidence?: number
+  lead?: boolean
   hand?: Hand
   finger?: number
   pitchMidi: number
@@ -33,6 +34,8 @@ export interface Song {
   // Only a model-generated instrumental stem can enter the backing player.
   backing?: Blob
   bassReviewed?: boolean
+  vocalLine?: Note[]
+  accompaniment?: Note[]
 }
 
 export const audioScore = (s: Song) => s.kind === 'Audio' || s.originKind === 'Audio' || !!s.source

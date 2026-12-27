@@ -1,5 +1,6 @@
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
+import { isolateVoice, addLead } from './lead.ts'
 import { beatOf } from './arrange.ts'
 import { monoForPitch, sampleRate, stabilizeBass } from './transcription.ts'
 import type { Note, Song } from './music.ts'
@@ -7,6 +8,7 @@ import type { Note, Song } from './music.ts'
 export class AudioTranscriber {
   private worker?: Worker
   private separator?: Worker
+  private leadWorker?: Worker
   private reject?: (error: Error) => void
   private request = 0
 
@@ -22,6 +24,8 @@ export class AudioTranscriber {
 
   cancel(error: Error = new DOMException('Cancelled', 'AbortError')) {
     ++this.request
+    this.leadWorker?.terminate()
+    this.leadWorker = undefined
     this.separator?.terminate()
     this.separator = undefined
     this.worker?.terminate()
@@ -43,17 +47,44 @@ export class AudioTranscriber {
     return context.startRendering()
   }
 
+  // Track the voice independently. No voice samples leave this worker path
+  // or enter the instrumental player. Only timed pitches reach the sampler.
+  private async vocalLine(source:File, bed:AudioBuffer, request:number) {
+    const original=await this.decode(source,sampleRate)
+    if (request!==this.request) throw new DOMException('Cancelled','AbortError')
+    const x=isolateVoice(original,bed)
+    const worker=this.leadWorker=new Worker(new URL('./lead.worker.ts',import.meta.url),{type:'module'})
+    try {
+      return await new Promise<Note[]>((resolve,reject)=>{
+        this.reject=reject
+        worker.onmessage=({data})=>resolve(data)
+        worker.onerror=worker.onmessageerror=()=>reject(new Error('Could not analyze the vocal melody.'))
+        worker.postMessage(x,[x.buffer])
+      })
+    } finally {
+      worker.terminate()
+      if(worker===this.leadWorker) {
+        this.leadWorker=undefined
+        this.reject=undefined
+      }
+    }
+  }
+
   // Legacy scores already have a local stereo stem. Review it once per tab
   // without rerunning either model or overwriting the stored score or edits.
   private reviewed = new WeakMap<Song,Song>()
   async reviewSaved(song:Song) {
-    if (song.kind !== 'Audio' || !song.backing || song.bassReviewed) return song
+    if (song.kind !== 'Audio' || !song.backing || (song.bassReviewed && song.vocalLine!==undefined)) return song
     const cached = this.reviewed.get(song)
     if (cached) return cached
+    const request=++this.request
     const buffer = await this.decode(song.backing,sampleRate)
+    if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const pcm = monoForPitch(buffer.getChannelData(0),buffer.numberOfChannels>1 ? buffer.getChannelData(1) : undefined)
-    const notes = stabilizeBass(song.notes,pcm)
-    const updated = {...song,notes,beat:beatOf(notes),bassReviewed:true}
+    const accompaniment = song.bassReviewed ? song.notes : stabilizeBass(song.notes,pcm)
+    const vocalLine = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : []
+    const notes = addLead(accompaniment,vocalLine)
+    const updated = {...song,notes,beat:beatOf(accompaniment),bassReviewed:true,vocalLine,accompaniment}
     this.reviewed.set(song,updated)
     return updated
   }
@@ -111,6 +142,11 @@ export class AudioTranscriber {
       [],channels.duration,.6,'Audio',file,pcm)
     song.backing = backing
     song.bassReviewed = !!backing
+    if (backing) {
+      status('Finding the sung melody')
+      song.vocalLine=await this.vocalLine(file,channels,request)
+      check()
+    }
     status('Loading Basic Pitch')
     this.warm()
     const worker = this.worker!
@@ -124,8 +160,14 @@ export class AudioTranscriber {
         }
         worker.postMessage({ pcm, mixed:removeVocals }, [pcm.buffer])
       })
-      if (!notes.length) throw new Error('No instrumental notes detected. Try a clearer mix, or turn off vocal removal for an instrumental recording.')
-      song.notes = notes.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds)
+      notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+      song.notes = notes
+      if (song.vocalLine) {
+        song.accompaniment = notes
+        song.notes = addLead(notes,song.vocalLine)
+        if (!notes.length) song.beat=beatOf(song.notes)
+      }
+      if (!song.notes.length) throw new Error('No clear notes detected. Try a clearer mix, or turn off vocal removal for an instrumental recording.')
       return song
     } finally {
       if (worker === this.worker) {

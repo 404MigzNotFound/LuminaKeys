@@ -17,7 +17,7 @@ import type { Song } from './music.ts'
 import { Piano } from './piano.ts'
 import { PianoCanvas } from './PianoCanvas.tsx'
 import { Transport } from './transport.ts'
-import { arrange, beatOf, lessons, type Difficulty, type Hands } from './arrange.ts'
+import { arrange, beatOf, lessons, withLead, type Difficulty, type Hands } from './arrange.ts'
 import { useLibrary } from './library.ts'
 import { Effects, Editor, LibraryPanel, Practice, Progress, Sound } from './StudioPanels.tsx'
 import './studio.css'
@@ -128,6 +128,7 @@ function App() {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [song, setSong] = useState(t.song)
   const lib = useLibrary()
+  const [includeLead, setIncludeLead] = useState(true)
   const [hands, setHands] = useState<Hands>('Both')
   const [difficulty, setDifficulty] = useState<Difficulty>('Original')
   const [earPending, askEar] = useState(false)
@@ -278,11 +279,11 @@ function App() {
     count(0)
     if (!fromList) queue.current = []
     stopEar()
-    if (next.kind === 'Audio' && next.backing && !next.bassReviewed) {
+    if (next.kind === 'Audio' && next.backing && (!next.bassReviewed || next.vocalLine===undefined)) {
       t.pause()
       setPanel(null)
       setError('')
-      setTask('Checking bass attacks')
+      setTask('Checking bass and melody')
       const job = ++uploadId.current
       void converter.reviewSaved(next).then(
         reviewed => {
@@ -310,6 +311,7 @@ function App() {
     t.load(arrange(next, 'Original', 'Both'))
     t.setWait(next.kind === 'Lesson')
     t.setCoach(next.kind === 'Lesson')
+    setIncludeLead(true)
     setHands('Both')
     setDifficulty('Original')
     setSong(next)
@@ -380,10 +382,10 @@ function App() {
     t.onEnd = () => { if (queue.current.length) runList(queue.current) }
   })
 
-  function apply(level:Difficulty, side:Hands, inPlace=false) {
+  function apply(level:Difficulty, side:Hands, inPlace=false, lead=includeLead) {
     const position = t.time, resume = inPlace && t.playing, coaching = t.coaching
     const range = t.loopRegion, active = t.loop
-    const arrangement = arrange(song,level,side)
+    const arrangement = arrange(withLead(song,lead),level,side)
     if (!arrangement.notes.length) return
     t.load(arrangement)
     t.loopRegion = range
@@ -397,6 +399,7 @@ function App() {
       setPan(lessonRange(arrangement)[1])
     } else if (difficulty==='Beginner' && lesson<0) setZoom(false)
     setDifficulty(level)
+    setIncludeLead(lead)
     setHands(side)
     setPanel(null)
     setResult('')
@@ -745,15 +748,16 @@ function App() {
           onClick={()=>setRemoveVocals(v=>!v)}>
           <span>Remove vocals<small>Turn off for a solo piano recording or an instrumental track.</small></span><i/>
         </button>
-        <p>MP3 and WAV files open with bass, chords and lead together. Vocal removal runs on this device and can take a few minutes. MIDI files keep their original notes.</p>
+        <p>MP3 and WAV files open with bass, chords and lead together. The sung tune becomes piano notes. The voice stays out of playback. Analysis runs on this device. MIDI files keep their original notes.</p>
       </>}
       {panel === 'Choose a song' && <LibraryPanel song={song} lib={lib} art={s=><Art song={s}/>} select={s=>select(s)}
         playlist={runList} busy={!!task} upload={()=>openUpload()}/>}
-      {panel === 'Practice' && <Practice piano={instrument} reanalyze={()=>void upload(song.source,true)} song={song} t={t} hands={hands} difficulty={difficulty} apply={apply}
+      {panel === 'Practice' && <Practice piano={instrument} reanalyze={()=>void upload(song.source,true)} song={song} t={t} hands={hands} difficulty={difficulty}
+        includeLead={includeLead} apply={(level,side,lead)=>apply(level,side,false,lead)}
         update={update} listen={v=>void listen(v)} select={s=>select(s)} edit={()=>setPanel('Edit notes')}
         download={()=>void import('./midi.ts').then(m=>m.exportMidi(t.song))}/>}
       {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}
-      {panel === 'Edit notes' && <Editor song={song} time={t.time} save={s=>select(lib.save(s))}
+      {panel === 'Edit notes' && <Editor song={withLead(song,includeLead)} time={t.time} save={s=>select(lib.save(s))}
         audition={m=>{unlock();t.press('preview',m);window.setTimeout(()=>t.release('preview'),500)}}/>}
       {panel === 'Visuals' && <Effects t={t} update={update}/>}
       {panel === 'Audio mixer' && <div className="mixer">

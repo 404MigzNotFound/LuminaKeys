@@ -157,8 +157,13 @@ function splitHands(song: Song) {
     for (const cut of splits) {
       const left=cut ? (pitches[0]+pitches[cut-1])/2 : undefined
       const right=cut<=last ? (pitches[cut]+pitches[last])/2 : undefined
-      const excess=(lo:number,hi:number)=>hi<=lo?0:
-        Math.max(0,pitches[hi]-pitches[lo]-9)**2*.7 + Math.max(0,hi-lo-4)*30
+      const excess=(lo:number,hi:number)=>{
+        if (hi<=lo) return 0
+        const span=pitches[hi]-pitches[lo]
+        // A bass octave is a natural one-hand voicing under a higher tune.
+        if (lo===0 && hi===1 && span===12 && pitches[hi]<55 && group.some(n=>n.lead)) return .4
+        return Math.max(0,span-9)**2*.7 + Math.max(0,hi-lo-4)*30
+      }
       let cost = excess(0,cut-1)+excess(cut,last)
       for (let k=0;k<=last;k++) {
         const hand=k<cut?'Left':'Right'
@@ -223,6 +228,30 @@ function fingers(part:Note[], hand:Hand) {
   }
 }
 
+export function withLead(song:Song,enabled:boolean) {
+  if (enabled || !song.accompaniment?.length) return song
+  return {...song,notes:song.accompaniment,vocalLine:undefined}
+}
+
+// The solo voice already has its own attack times, including quick syllables.
+// Only borrow the instrumental line in intros, breaks and outros.
+function practiceLine(notes:Note[],beat:number,hands:Hands,line?:Note[]) {
+  const voice=line?.length && hands!=='Left' ? line.map(n=>({...n})) : notes.filter(n=>n.lead)
+  if(!voice.length) return melody(notes,beat,hands)
+  const fill=melody(notes.filter(n=>!n.lead),beat,hands)
+  const notesForBreaks:Note[]=[]
+  let i=0
+  for(const n of fill) {
+    while(i<voice.length && voice[i].startTimeSeconds<=n.startTimeSeconds) i++
+    const left=i===0 ? -Infinity : endOf(voice[i-1])
+    const right=i===voice.length ? Infinity : voice[i].startTimeSeconds
+    if(right-left<1.5 || n.startTimeSeconds<left+.12 || n.startTimeSeconds>right-.14) continue
+    n.durationSeconds=Math.min(n.durationSeconds,right-n.startTimeSeconds-.012)
+    notesForBreaks.push(n)
+  }
+  return [...voice,...notesForBreaks].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+}
+
 export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
   let selected: Note[]=[]
   const audio=audioScore(song)
@@ -242,7 +271,7 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
         for (const n of candidates) {
           if (n.hand!==hand || (n.confidence ?? 1)<.27) continue
           const jump=prev && at-endOf(prev)<.65 ? Math.abs(n.pitchMidi-prev.pitchMidi) : 0
-          const rank=(hand==='Left'?-1:1)*n.pitchMidi*.1+n.amplitude*.35+
+          const rank=(n.lead ? 20 : 0)+(hand==='Left'?-1:1)*n.pitchMidi*.1+n.amplitude*.35+
             (n.confidence ?? 1)*.55-Math.max(0,jump-7)*.14
           if (rank>best) { best=rank; pick=n }
         }
@@ -256,13 +285,18 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
     if (audio) {
       const explicit = new Map<string,Hand>()
       for (const n of song.notes) if (n.hand) explicit.set(n.pitchMidi+'@'+n.startTimeSeconds,n.hand)
-      selected=melody(selected,song.beat,hands)
+      selected=practiceLine(selected,song.beat,hands,song.vocalLine)
       for (const n of selected) n.hand=explicit.get(n.pitchMidi+'@'+n.startTimeSeconds) ?? n.hand
     }
     for (let i=1;i<selected.length;i++) {
       const n=selected[i-1]
       n.durationSeconds=Math.min(n.durationSeconds,selected[i].startTimeSeconds-n.startTimeSeconds-.012)
     }
+  }
+  if (audio && difficulty!=='Beginner' && selected.some(n=>n.lead)) {
+    // Leave headroom for the tune, especially over repeated low octaves.
+    // The original detector velocities stay available in the backing score.
+    for (const n of selected) if (!n.lead) n.amplitude*=n.pitchMidi<48 ? .72 : .78
   }
   for (const hand of ['Right','Left'] as const) fingers(selected.filter(n=>n.hand===hand),hand)
   return {...song,notes:selected}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, ChevronRight, CloudDownload, Download, Heart, ListMusic, Play, Plus,
   Sparkles, Trash2, Trophy, Upload } from 'lucide-react'
-import { arrange, keyOf, lessons } from './arrange.ts'
+import { arrange, keyOf, lessons, withLead } from './arrange.ts'
 import type { Difficulty, Hands } from './arrange.ts'
 import { badges, challenge, saveOffline, today } from './library.ts'
 import type { Library } from './library.ts'
@@ -203,7 +203,8 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
   }
   return <div className="panel-unit">
     <h3 className="row-title">Compare by ear <small>{clock(from)} – {clock(Math.min(from+8,to))}</small></h3>
-    <p>Capture up to 8 seconds of the selected piano arrangement at normal speed. The comparison plays your original, including vocals, then the piano. It stays on this device.</p>
+    <p>Capture up to 8 seconds at normal speed. Hear your original with vocals first, then the selected piano arrangement. Both clips stay on this device.</p>
+    <p className="truncate" title={song.source?.name}>{song.source?.name} · {song.source?.size.toLocaleString()} bytes</p>
     <button className="secondary w-full" disabled={to-from<.25 || !song.notes.length}
       onClick={()=>{if (busy) {current.current?.abort();setBusy(false)} else void record()}}>
       {busy?'Cancel capture':'Capture piano'}</button>
@@ -215,16 +216,17 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
   </div>
 }
 
-export function Practice({ song, t, piano, difficulty, hands, apply, listen, update, select, edit, download, reanalyze }: {
+export function Practice({ song, t, piano, difficulty, hands, includeLead, apply, listen, update, select, edit, download, reanalyze }: {
   song:Song, t:Transport, piano?:Piano, difficulty:Difficulty, hands:Hands,
-  apply:(level:Difficulty, hands:Hands)=>void, listen:(on:boolean)=>void, update:()=>void,
+  includeLead:boolean, apply:(level:Difficulty, hands:Hands, lead:boolean)=>void, listen:(on:boolean)=>void, update:()=>void,
   select: SelectSong, edit:()=>void, download:()=>void, reanalyze:()=>void
 }) {
+  const [lead,setLead] = useState(includeLead)
   const [level, setLevel] = useState(difficulty)
   const [side, setSide] = useState(hands)
   const [a,setA] = useState(t.loopRegion?.[0] ?? Math.min(t.time,Math.max(0,song.duration-.5)))
   const [b,setB] = useState(t.loopRegion?.[1] ?? song.duration)
-  const preview = useMemo(()=>arrange(song,level,side),[song,level,side])
+  const preview = useMemo(()=>arrange(withLead(song,lead),level,side),[song,level,side,lead])
   const key = useMemo(()=>keyOf(song.notes),[song])
   return <>
     <h3 className="row-title"><span className="truncate">{song.title}</span>
@@ -232,7 +234,9 @@ export function Practice({ song, t, piano, difficulty, hands, apply, listen, upd
     <Segments options={['Original','Intermediate','Beginner'] as const} value={level} pick={setLevel}
       labels={audioScore(song) ? {Original:'Full score',Intermediate:'Bass + lead',Beginner:'Melody'} : undefined}/>
     <Segments options={['Both','Left','Right'] as const} value={side} pick={setSide}/>
-    <button className="primary w-full" disabled={!preview.notes.length} onClick={()=>apply(level,side)}>
+    {!!song.vocalLine?.length && !!song.accompaniment?.length && <Toggle name="Sung melody on piano" value={lead}
+      detail={song.vocalLine.length+' detected notes · Turn off to practice the instruments alone.'} change={setLead}/>}
+    <button className="primary w-full" disabled={!preview.notes.length} onClick={()=>apply(level,side,lead)}>
       {preview.notes.length ? 'Practice ' + preview.notes.length + ' notes' : 'No notes for this hand'}
     </button>
     {audioScore(song) ?
@@ -302,7 +306,7 @@ export function Editor({ song, time, save, audition }: {
     <div className="inline-form">
       <button className="secondary" disabled={!cursor} onClick={()=>setCursor(cursor-1)}>Prev</button>
       <select value={cursor} aria-label="Selected note" onChange={e=>setCursor(Number(e.target.value))}>
-        {notes.map((note,i)=><option key={i} value={i}>{i+1} · {nameOf(note.pitchMidi)} at {note.startTimeSeconds.toFixed(2)}s</option>)}
+        {notes.map((note,i)=><option key={i} value={i}>{i+1} · {nameOf(note.pitchMidi)} at {note.startTimeSeconds.toFixed(2)}s{note.lead?' · lead':''}</option>)}
       </select>
       <button className="secondary" disabled={cursor===notes.length-1} onClick={()=>setCursor(cursor+1)}>Next</button>
     </div>
