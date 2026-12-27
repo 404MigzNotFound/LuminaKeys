@@ -125,6 +125,32 @@ function restoreDoublings(line:Key[],bed:Note[]) {
   return out
 }
 
+// Resolve octave aliases after attaching slides and filling short consonant
+// gaps. Those edits can change both the effective gap and the next pitch.
+function settleOctaves(tones:Key[]) {
+  const result:Key[]=[]
+  for(let i=0;i<tones.length;i++){
+    const n=tones[i],prev=result.at(-1),next=tones[i+1]
+    const moving=(n.spread??0)>.44 || (n.strength??1)<.19 || n.weak
+    if(prev && Math.abs(prev.pitchMidi-n.pitchMidi)===12 && gap(prev,n)<.075 &&
+       (prev.durationSeconds<.24 || n.durationSeconds<.18) && (moving || prev.weak ||
+         (prev.strength??1)<.4 || (n.onsetDip??1)>.45 ||
+         (n.startTimeSeconds-prev.startTimeSeconds<.285 && (n.confidence??1)<.83 && (prev.confidence??1)<.87))) {
+      // Minimize voice-leading distance on both sides of a short octave
+      // flip. The following note alone can favor the wrong register.
+      const prior=result.at(-2)
+      const distance=(p:number)=>(next && gap(n,next)<.45 ? Math.abs(next.pitchMidi-p) : 0)+
+        (prior && gap(prior,prev)<.45 ? Math.abs(prior.pitchMidi-p) : 0)
+      const delta=distance(n.pitchMidi)-distance(prev.pitchMidi)
+      if(delta<0 || (delta===0 && prev.durationSeconds<n.durationSeconds)) prev.pitchMidi=n.pitchMidi
+      extend(prev,n)
+      continue
+    }
+    result.push(n)
+  }
+  return result
+}
+
 // Convert continuous vocal gestures into separate piano attacks. Keep
 // supported quick changes and detached notes, even on adjacent keys.
 export function pianoLine(bed:Note[],tracked:VocalTone[]) {
@@ -188,26 +214,12 @@ export function pianoLine(bed:Note[],tracked:VocalTone[]) {
       continue
     }
     if(n.durationSeconds<.115 && moving && (n.strength??1)<.15 && (n.onsetDip??1)>.34 && !entered && !linked) continue
-    if(prev && Math.abs(before)===12 && gap(prev,n)<.075 &&
-       (prev.durationSeconds<.24 || n.durationSeconds<.18) && (moving || prev.weak ||
-         (prev.strength??1)<.4 || (n.onsetDip??1)>.45 ||
-         (gap(prev,n)<.035 && (n.confidence??1)<.82 && (prev.confidence??1)<.86))) {
-      // Minimize voice-leading distance on both sides of a short octave
-      // flip. The following note alone can favor the wrong register.
-      const prior=result.at(-2)
-      const distance=(p:number)=>(next && gap(n,next)<.45 ? Math.abs(next.pitchMidi-p) : 0)+
-        (prior && gap(prior,prev)<.45 ? Math.abs(prior.pitchMidi-p) : 0)
-      const delta=distance(n.pitchMidi)-distance(prev.pitchMidi)
-      if(delta<0 || (delta===0 && prev.durationSeconds<n.durationSeconds)) prev.pitchMidi=n.pitchMidi
-      extend(prev,n)
-      continue
-    }
     // Avoid a staccato gap for an intermittent consonant inside a phrase.
     if(prev && gap(prev,n)>0 && gap(prev,n)<.105 && (n.onsetDip??1)>.18)
       prev.durationSeconds=Math.max(prev.durationSeconds,n.startTimeSeconds-prev.startTimeSeconds-.018)
     result.push(n)
   }
-  return restoreDoublings(result,bed).map(n=>{
+  return restoreDoublings(settleOctaves(result),bed).map(n=>{
     const {pitchMidi,startTimeSeconds,durationSeconds,confidence}=n
     const amplitude=clamp(n.amplitude-.065-(durationSeconds<.14 ? .05 : 0),.5,.825)
     return {pitchMidi,startTimeSeconds,durationSeconds,confidence,amplitude,lead:true,hand:'Right' as const}

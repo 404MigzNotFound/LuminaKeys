@@ -93,6 +93,11 @@ test('a brief octave flip follows both neighbors but clean octave jumps remain',
   const line=[sung(64,0,.26),{...sung(71,.27,.174),confidence:.79},
     {...sung(59,.46,.12),confidence:.75,onsetDip:.1},sung(60,.72,.29)]
   assert.deepEqual(pitches(pianoLine([],line)),[64,59,60])
+  // The detector can lose the end of the first vowel during a consonant.
+  // After filling that gap, the two brief fragments must still form one key.
+  line[1].durationSeconds=.10
+  line[2].onsetDip=.24
+  assert.deepEqual(pitches(pianoLine([],line)),[64,59,60])
   const jumps=[sung(60,0,.198),{...sung(72,.225,.152),confidence:.97,onsetDip:.1},sung(74,.41,.24)]
   assert.deepEqual(pitches(pianoLine([],jumps)),[60,72,74])
 })

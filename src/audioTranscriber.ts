@@ -5,7 +5,7 @@ import { beatOf } from './arrange.ts'
 import { monoForPitch, sampleRate, stabilizeBass, stabilizeChords, stereoEvidence } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
-const leadVersion = 8
+const leadVersion = 9
 export const needsReview = (song:Song) => song.kind==='Audio' && !!song.backing &&
   (!song.bassReviewed || song.leadVersion!==leadVersion)
 
