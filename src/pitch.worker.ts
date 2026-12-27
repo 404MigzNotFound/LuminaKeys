@@ -1,3 +1,4 @@
+import { chordsOf } from './harmony.ts'
 import * as tf from '@tensorflow/tfjs'
 import { BasicPitch, outputToNotesPoly } from '@spotify/basic-pitch'
 import { beatOf } from './arrange.ts'
@@ -61,7 +62,8 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array) {
   }
   const detected=notes.map(({pitchMidi,startTimeSeconds,durationSeconds,amplitude})=>({pitchMidi,startTimeSeconds,durationSeconds,amplitude}))
   const result = refine(notes,pcm,mixed,side)
-  postMessage({ notes: result, detected, beat: beatOf(result) })
+  const beat=beatOf(result)
+  postMessage({ notes: result, detected, beat, chords:chordsOf(result,beat) })
 }
 
 self.addEventListener('unhandledrejection', () => {

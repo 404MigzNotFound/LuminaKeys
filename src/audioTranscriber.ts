@@ -1,3 +1,4 @@
+import { chordsOf } from './harmony.ts'
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
 import { residual, scoreParts } from './lead.ts'
@@ -85,7 +86,7 @@ export class AudioTranscriber {
     const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true,tracked?.side)
     const parts = scoreParts(accompaniment,tracked?.line ?? song.vocalLine ?? song.notes.filter(n=>n.lead))
     const updated = {...song,...parts,instruments:accompaniment,tracked:tracked?.line ?? song.tracked,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
-      bassReviewed:true,leadVersion}
+      bassReviewed:true,leadVersion,chords:chordsOf(accompaniment,song.beat)}
     this.reviewed.set(song,updated)
     return updated
   }
@@ -164,7 +165,7 @@ export class AudioTranscriber {
           if (request!==this.request) return
           if (data.error) reject(new Error(data.error))
           if (typeof data.progress === 'number') status('Transcribing · ' + Math.round(data.progress * 100) + '%')
-          if (data.notes) { song.beat = data.beat; song.detected=data.detected; resolve(data.notes) }
+          if (data.notes) { song.beat = data.beat; song.detected=data.detected; song.chords=data.chords; resolve(data.notes) }
         }
         worker.postMessage({ model: new URL('model.json', document.baseURI).href })
         worker.postMessage({ pcm, mixed:removeVocals, side }, side ? [pcm.buffer,side.buffer] : [pcm.buffer])

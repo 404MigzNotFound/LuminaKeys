@@ -358,6 +358,7 @@ export function stereoEvidence(left:Float32Array, right:Float32Array) {
 // A real sub-bass can be almost a sine wave, so do not require harmonics.
 function pitchedBass(n:Note,pcm:Float32Array) {
   if(n.pitchMidi>=36 || n.lead || n.confidence===undefined) return true
+  if(n.confidence<.315 && tonalSupport(pcm,n)<.009) return false
   const hz=440*2**((n.pitchMidi-69)/12)
   const start=Math.floor(n.startTimeSeconds*sampleRate)
   const size=Math.round(.085*sampleRate), stride=Math.round(.035*sampleRate)
@@ -436,6 +437,33 @@ function restoreReleases(notes:Note[],pcm:Float32Array,joined:Set<Note>) {
   return result.reverse()
 }
 
+// A moving fundamental can rotate significantly between the two long
+// phase windows. Check shorter overlapping windows for a steady amplitude
+// and small incremental phase changes before joining a vibrato split.
+function continuousTone(pcm:Float32Array,pitch:number,at:number) {
+  const w=2*Math.PI*440*2**((pitch-69)/12)/sampleRate
+  const center=Math.round(at*sampleRate), width=384
+  if(center<2*width || center+2*width>pcm.length) return false
+  let low=Infinity, high=0, u=0,v=0
+  for(let k=-2;k<=2;k++) {
+    let a=0,b=0,power=0
+    for(let j=-width;j<width;j++) {
+      const offset=k*width/2+j
+      const x=pcm[center+offset]*(.5+.5*Math.cos(Math.PI*j/width))
+      a+=Math.cos(w*offset)*x
+      b+=Math.sin(w*offset)*x
+      power+=x*x
+    }
+    const energy=a*a+b*b
+    if(energy<.06*width*power+1e-8 || (k>-2 && a*u+b*v<.68*Math.sqrt(energy*(u*u+v*v)))) return false
+    u=a
+    v=b
+    low=Math.min(low,energy)
+    high=Math.max(high,energy)
+  }
+  return low>.61*high
+}
+
 export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?:Float32Array) {
   const result:Note[]=[]
   const last=new Map<number,{note:Note, at:number}>()
@@ -453,9 +481,10 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?
        tonalSupport(pcm,prev.note)<.025 && tonalSupport(pcm,n)>.16 &&
        tonalSupport(pcm,{...prev.note,pitchMidi:p+12})<.065) {
       prev.note.durationSeconds=0
-    } else if(prev && at-prev.at<.7 && gap<=.1 &&
-       (at-prev.at<.27 || gap>.025 || n.durationSeconds<.14) &&
+    } else if(prev && gap<=.32 &&
+       (at-prev.at<.27 || gap>.025 || n.durationSeconds<.14 || (n.confidence??1)<.69) &&
        (!newAttack(pcm,p,at,gap) ||
+         (p>=60 && gap<.018 && at-prev.at<.31 && continuousTone(pcm,p,at)) ||
          (side && prev.note.durationSeconds>=.14 && n.durationSeconds>=.14 &&
           tonalSupport(side,prev.note)>.055 && tonalSupport(side,n)>.055 &&
           !newAttack(side,p,at,gap)))) {
@@ -515,5 +544,5 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, 
     prior.set(note.pitchMidi,note)
   }
   const notes = removePartialTails(clean(accepted,attacks),pcm)
-  return mixed ? stabilizeChords(stabilizeBass(notes,pcm),pcm,false,side) : notes
+  return stabilizeChords(stabilizeBass(notes,pcm),pcm,false,side)
 }

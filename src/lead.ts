@@ -158,7 +158,7 @@ function follow(frames:Frame[],floor:number) {
 // choosing another octave. A real low note with a clear fundamental wins.
 function resolveRegister(notes:Note[],x:Float32Array,frames:Frame[]) {
   const middle=median(notes.map(n=>n.pitchMidi))
-  for(const n of notes) {
+  for(const [index,n] of notes.entries()) {
     const first=Math.max(0,Math.round(n.startTimeSeconds/step))
     const last=Math.min(frames.length,Math.round(endOf(n)/step))
     const raw=median(frames.slice(first,last).map(f=>f.pitch).filter(Boolean))
@@ -194,6 +194,25 @@ function resolveRegister(notes:Note[],x:Float32Array,frames:Frame[]) {
       const weight=energy(p)/(1+.12*d)
       if(weight>score){score=weight;choice=p}
     }
+    // Doubled voices can share a spurious long period (a low common
+    // subharmonic). Require an audible fundamental and an independent
+    // harmonic near the surrounding phrase before changing pitch class.
+    if(choice<middle-10 && measured<.018) {
+      const neighbors=[notes[index-1],notes[index+1]].filter(m=>m &&
+        Math.abs(m.startTimeSeconds-n.startTimeSeconds)<1 && Math.abs(m.pitchMidi-middle)<9)
+      if(neighbors.length) {
+        const target=neighbors.reduce((a,m)=>a+m.pitchMidi,0)/neighbors.length
+        let support=.085
+        for(let p=Math.max(39,middle-6);p<=Math.min(84,middle+6);p++) {
+          const fundamental=energy(p)
+          if(fundamental<.036 || Math.abs(target-p)>6) continue
+          const harmonic=Math.max(energy(p+12),energy(p+19.02))
+          if(harmonic<.026) continue
+          const rank=Math.sqrt(fundamental*harmonic)/(1+.15*Math.abs(target-p))
+          if(rank>support){ choice=p;support=rank }
+        }
+      }
+    }
     n.pitchMidi=choice
   }
 }
@@ -220,6 +239,68 @@ function settleSlides(notes:VocalTone[]) {
     result.push(n)
   }
   return result
+}
+
+// Multiple voices may share no reliable autocorrelation peak. Search only
+// bounded holes in established singing for consecutive short windows with
+// both an audible fundamental and a matching upper partial. Silence and
+// single resonances have no path through this second pass.
+function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number) {
+  if(line.length<12) return line
+  const middle=median(line.map(n=>n.pitchMidi))
+  const found:VocalTone[]=[]
+  const width=440, step=110
+  const window=new Float32Array(width)
+  for(let k=1;k<line.length;k++) {
+    const a=line[k-1],b=line[k],start=endOf(a),span=b.startTimeSeconds-start
+    if(span<.18 || span>1.35 || Math.min(Math.abs(a.pitchMidi-middle),Math.abs(b.pitchMidi-middle))>7) continue
+    let current=0,first=0,count=0,power=0
+    function emit() {
+      if(!current || count<4) return
+      const from=first/rate,until=Math.min(b.startTimeSeconds,(first+(count-1)*step+width)/rate)
+      if((current===a.pitchMidi && from-start<.07) || (current===b.pitchMidi && b.startTimeSeconds-until<.07)) return
+      const strength=power/count/strong
+      const at=Math.max(from,endOf(found.at(-1)??a))
+      if(until-at>=.115) found.push({pitchMidi:current,startTimeSeconds:at,durationSeconds:until-at,
+        strength,center:current,amplitude:clamp(.56+.23*Math.sqrt(strength),.61,.78),
+        confidence:.48,lead:true,hand:'Right'})
+    }
+    for(let pos=Math.ceil(start*rate);pos+width<b.startTimeSeconds*rate;pos+=step) {
+      let total=0
+      for(let i=0;i<width;i++){
+        window[i]=x[pos+i]*(.5-.5*Math.cos(2*Math.PI*i/width))
+        total+=window[i]**2
+      }
+      const rms=Math.sqrt(total/width/.375)
+      const energy=(p:number)=>{
+        const w=2*Math.PI*440*2**((p-69)/12)/rate
+        const coeff=2*Math.cos(w)
+        let u=0,v=0
+        for(const value of window) {
+          const old=u
+          u=value+coeff*u-v
+          v=old
+        }
+        return (u*u+v*v-coeff*u*v)*3/(width*total+1e-9)
+      }
+      let pitch=0,best=.075
+      if(rms>Math.max(floor*2,strong*.17)) {
+        for(let p=Math.max(42,middle-7);p<=Math.min(79,middle+7);p++) {
+          const base=energy(p)
+          if(base<.028) continue
+          const partial=Math.max(energy(p+12),energy(p+19.02))
+          if(partial<.034) continue
+          const score=Math.sqrt(base*partial)/(1+.04*Math.abs(p-middle))
+          if(score>best) {pitch=p;best=score}
+        }
+      }
+      if(pitch!==current){ emit();current=pitch;first=pos;count=0;power=0 }
+      count++
+      power+=rms
+    }
+    emit()
+  }
+  return [...line,...found].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
 }
 
 export function extractLead(x:Float32Array) {
@@ -330,7 +411,7 @@ export function extractLead(x:Float32Array) {
   line.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   resolveRegister(line,x,frames)
   for(const n of line) if(Math.abs((n.center??n.pitchMidi)-n.pitchMidi)>1.4) n.center=n.pitchMidi
-  return settleSlides(line)
+  return settleSlides(harmonicGaps(line,x,floor,strong))
 }
 
 // A shared pitch needs only one hammer. Preserve real accompaniment attacks

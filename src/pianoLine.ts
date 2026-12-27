@@ -191,6 +191,11 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
       result.push(n)
       continue
     }
+    // A short unstable upper partial can break through a doubled chorus.
+    // A wide leap alone is never enough to reject an articulated high note.
+    if(mode==='Natural' && prev && next && gap(prev,n)<.36 && gap(n,next)<.36 &&
+       before>=12 && after<=-12 && Math.abs(before+after)<=5 && n.durationSeconds<.24 &&
+       (n.spread??0)>.55 && (n.onsetDip??0)>.6 && (n.confidence??1)<.81) continue
     // A short, unsupported chromatic detour in a sustained vowel is
     // usually pitch drift. Never erase a separately articulated key.
     if(prev && next && entered && linked && n.foreign && n.durationSeconds<.21 &&

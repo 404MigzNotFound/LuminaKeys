@@ -41,3 +41,18 @@ test('interpretation can preserve an articulated turn or reduce a soft neighbor 
   assert.deepEqual(scoreParts([],line,'Simplified').vocalLine.map(n=>n.pitchMidi),[60,60])
   assert.deepEqual(line,before)
 })
+test('quiet gaps inside established singing do not become notes',()=>{
+  const x=synth(study('ballad',0,108,6),22050,'voice')
+  x.fill(0,22050*4,22050*5)
+  const line=extractLead(downsampleVoice(x))
+  assert.ok(line.length>16)
+  assert.ok(!line.some(n=>n.startTimeSeconds>4.04 && n.startTimeSeconds<4.95))
+})
+test('unstable upper breakthrough between close notes is distinct from an articulated leap',()=>{
+  const line=[63,77,64].map((pitchMidi,i)=>({pitchMidi,amplitude:.7,startTimeSeconds:i*.32,durationSeconds:.17,
+    center:pitchMidi,spread:i===1?.64:.1,onsetDip:.9,confidence:.79,lead:true}))
+  assert.deepEqual(scoreParts([],line).vocalLine.map(n=>n.pitchMidi),[63,64])
+  assert.equal(scoreParts([],line,'Faithful').vocalLine.length,3)
+  line[1].onsetDip=.06
+  assert.equal(scoreParts([],line).vocalLine.length,3)
+})
