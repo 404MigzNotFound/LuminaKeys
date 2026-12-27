@@ -1,14 +1,15 @@
+import { versionLabel, type Section } from './versions.ts'
 import { difficultSections } from './practice.ts'
 import { chordName } from './harmony.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, ChevronRight, CloudDownload, Download, Heart, ListMusic, Play, Plus,
   Sparkles, Trash2, Trophy, Upload } from 'lucide-react'
-import { arrangement, keyOf, lessons, type Arrangement } from './arrange.ts'
+import { defaults, arrangement, keyOf, lessons, type Arrangement } from './arrange.ts'
 import type { Difficulty, Hands } from './arrange.ts'
 import { badges, challenge, saveOffline, today } from './library.ts'
 import type { Library } from './library.ts'
-import { audioScore, clamp, clock, idOf, nameOf, songFromNotes } from './music.ts'
+import { clamp, clock, idOf, nameOf, songFromNotes } from './music.ts'
 import type { Note, Song } from './music.ts'
 import { presets } from './piano.ts'
 import type { Piano } from './piano.ts'
@@ -156,7 +157,19 @@ export function Progress({ lib, song, select }: { lib:Library, song:Song, select
       <progress max={challenge} value={count}/>
     </div>
     <div className="panel-unit">
-      <h3 className="row-title"><span className="truncate">{song.title}</span> <small>{best}% mastery</small></h3>
+      {draft && <div className="panel-unit">
+      <h3>Compare versions</h3>
+      <p>Saved · {original.notes.length} notes · {Math.round(60/original.beat)} BPM<br/>
+        Revised · {draft.notes.length} notes · {Math.round(60/draft.beat)} BPM</p>
+      <Segments options={['Saved','Revised'] as const} value={revised?'Revised':'Saved'} pick={value=>setRevised(value==='Revised')}/>
+      <p>Use Compare by ear below for the selected version. Your saved score stays unchanged.</p>
+      <div className="panel-actions">
+        <button className="secondary" onClick={discard}>Keep saved score</button>
+        <button className="primary" onClick={saveVersion}>Save as new version</button>
+      </div>
+    </div>}
+    {song.source && <small>{versionLabel(song)}</small>}
+    <h3 className="row-title"><span className="truncate">{song.title}</span> <small>{best}% mastery</small></h3>
       <p>With help {p.assisted[idOf(song)] ?? 0}% · In time {p.timed[idOf(song)] ?? 0}%</p>
       <progress max={100} value={best}/>
       <p>Best recent take {Math.max(0,...records.map(r=>r.accuracy))}% · New mastery scores require timed practice of the complete original arrangement with both hands.</p>
@@ -232,17 +245,21 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
   </div>
 }
 
-export function Practice({ song, t, piano, difficulty, hands, includeLead, options, apply, listen, update, select, edit, download, reanalyze }: {
+export function Practice({ song:original, draft, discard, prior, saveVersion, t, piano, difficulty, hands, includeLead, options, apply, listen, update, select, edit, download, reanalyze }: {
   song:Song, t:Transport, piano?:Piano, difficulty:Difficulty, hands:Hands,
   includeLead:boolean, options:Arrangement, apply:(level:Difficulty, hands:Hands, lead:boolean, settings:Arrangement)=>void, listen:(on:boolean)=>void, update:()=>void,
-  select: SelectSong, edit:()=>void, download:()=>void, reanalyze:()=>void
+  select: SelectSong, edit:()=>void, download:()=>void, reanalyze:(mixed:boolean,section?:Section)=>void
+  draft?:Song, prior?:Song, discard:()=>void, saveVersion:()=>void
 }) {
-  const [settings,setSettings]=useState(options)
+  const [revised,setRevised]=useState(true)
+  const [mixed,setMixed]=useState(!!original.backing)
+  const song=(revised && draft) || original
+  const [settings,setSettings]=useState(draft ? defaults : options)
   const [lead,setLead] = useState(includeLead)
-  const [level, setLevel] = useState(difficulty)
-  const [side, setSide] = useState(hands)
-  const [a,setA] = useState(t.loopRegion?.[0] ?? Math.min(t.time,Math.max(0,song.duration-.5)))
-  const [b,setB] = useState(t.loopRegion?.[1] ?? song.duration)
+  const [level, setLevel] = useState<Difficulty>(draft ? 'Original' : difficulty)
+  const [side, setSide] = useState<Hands>(draft ? 'Both' : hands)
+  const [a,setA] = useState(draft?.section?.[0] ?? t.loopRegion?.[0] ?? Math.min(t.time,Math.max(0,song.duration-.5)))
+  const [b,setB] = useState(draft?.section?.[1] ?? t.loopRegion?.[1] ?? song.duration)
   const preview = useMemo(()=>arrangement(song,level,side,lead,settings),[song,level,side,lead,settings])
   const key = useMemo(()=>keyOf(song.notes),[song])
   const sections=useMemo(()=>difficultSections(t.song.notes,t.song.duration,t.song.beat,t.song.grid),[t.song])
@@ -278,7 +295,7 @@ export function Practice({ song, t, piano, difficulty, hands, includeLead, optio
       <Segments options={['All','Melody','Bass','Chords'] as const} value={settings.part}
         pick={part=>setSettings({...settings,part})}/>
     </>}
-    <button className="primary w-full" disabled={!preview.notes.length} onClick={()=>apply(level,side,lead,settings)}>
+    <button className="primary w-full" disabled={!!draft || !preview.notes.length} onClick={()=>apply(level,side,lead,settings)}>
       {preview.notes.length ? 'Practice ' + preview.notes.length + ' notes' : 'No notes for this selection'}
     </button>
     <p>{settings.raw?'Detections include uncertain pitches and may overlap.':
@@ -321,12 +338,18 @@ export function Practice({ song, t, piano, difficulty, hands, includeLead, optio
     {t.loop && t.loopRegion && <p>Looping {t.loopRegion[0].toFixed(2)} to {t.loopRegion[1].toFixed(2)} seconds.</p>}
     {song.source && piano && !t.ear && <Compare song={preview} from={a} to={b} piano={piano}/>}
     <div className="panel-actions mt-5">
-      <button className="secondary" onClick={edit}><ListMusic/>Edit notes</button>
-      <button className="secondary" onClick={download}><Download/>Export MIDI</button>
+      <button className="secondary" disabled={!!draft} onClick={edit}><ListMusic/>Edit notes</button>
+      <button className="secondary" disabled={!!draft} onClick={download}><Download/>Export MIDI</button>
     </div>
     <p>Editing uses the full score. MIDI exports the active arrangement.</p>
-    {audioScore(song) && song.source && <button className="secondary w-full mt-4" onClick={reanalyze}>
-      <Sparkles/>Remove vocals and save a new full score</button>}
+    {!draft && song.source && <div className="panel-unit">
+      <Toggle name="Separate vocals" value={mixed} change={setMixed} detail="Use for mixed recordings. Leave off for solo piano."/>
+      <button className="secondary w-full" onClick={()=>reanalyze(mixed)}><Sparkles/>Reanalyze from Original</button>
+      {b-a>=.5 && (a>0 || b<song.duration) && <button className="secondary w-full mt-4"
+        onClick={()=>reanalyze(mixed,[a,b])}>Reanalyze selected section</button>}
+      <p>Decode and analyze the original again on this device. Section updates preserve the existing backing and surrounding edits.</p>
+      {prior && <button className="secondary" onClick={()=>select(prior)}>Restore previous version</button>}
+    </div>}
     <button className="secondary w-full mt-4" onClick={()=>select(lessons[0])}><Sparkles/>Start beginner lessons</button>
   </>
 }

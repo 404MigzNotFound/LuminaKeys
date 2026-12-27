@@ -41,7 +41,7 @@ function fft(re:Float32Array, im:Float32Array, inverse=false) {
   }
 }
 
-function wav(samples:number) {
+export function wav(samples:number) {
   const file = new ArrayBuffer(44+samples*4)
   const view = new DataView(file)
   const tag = (i:number,s:string) => {

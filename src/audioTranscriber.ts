@@ -1,3 +1,4 @@
+import { engine, revision, type Section } from './versions.ts'
 import { review, type Review } from './review.ts'
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
@@ -145,6 +146,27 @@ export class AudioTranscriber {
     }
   }
 
+  async reanalyze(song:Song,status:(message:string)=>void,mixed:boolean,section?:Section) {
+    if(!song.source) throw new Error('The original recording is unavailable.')
+    if(!section) return revision(song,await this.transcribe(song.source,status,mixed))
+    this.cancel()
+    const request=this.request
+    status('Decoding section with context')
+    const {rate,wav}=await import('./stems.ts')
+    const original=await this.decode(song.source,rate)
+    if(request!==this.request) throw new DOMException('Cancelled','AbortError')
+    const start=Math.max(0,Math.floor((section[0]-4)*rate))
+    const stop=Math.min(original.length,Math.ceil((section[1]+4)*rate))
+    if(stop<=start) throw new Error('Choose a section within the recording.')
+    const clip=wav(stop-start), view=new DataView(clip)
+    for(let c=0;c<2;c++) {
+      const x=original.getChannelData(Math.min(c,original.numberOfChannels-1))
+      for(let i=start;i<stop;i++) view.setInt16(44+4*(i-start)+2*c,Math.round(Math.max(-1,Math.min(1,x[i]))*32767),true)
+    }
+    const file=new File([clip],'section.wav',{type:'audio/wav'})
+    return revision(song,await this.transcribe(file,status,mixed),section,start/rate)
+  }
+
   async transcribe(file: File, status: (message: string) => void, removeVocals=true): Promise<Song> {
     if (!/\.(mp3|wav)$/i.test(file.name)) throw new Error('Choose an MP3 or WAV file.')
     if (!file.size) throw new Error('The file is empty.')
@@ -161,6 +183,7 @@ export class AudioTranscriber {
     const pcm = monoForPitch(channels.getChannelData(0), channels.numberOfChannels > 1 ? channels.getChannelData(1) : undefined)
     const song = songFromNotes(file.name.replace(/\.[^.]+$/, ''), backing ? 'Vocals removed' : 'Instrumental score',
       [],channels.duration,.6,'Audio',file,pcm)
+    song.analysisVersion=engine
     song.backing = backing
     song.bassReviewed = !!backing
     let side:Float32Array<ArrayBuffer>|undefined

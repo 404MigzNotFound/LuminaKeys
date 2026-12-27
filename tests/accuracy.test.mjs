@@ -34,3 +34,23 @@ test('scheduling uses render time while position follows audible time',()=>{
     }
   } finally { s.cancel() }
 })
+
+import { revision, sharedRows, hydrate } from '../src/versions.ts'
+const note=(pitchMidi,startTimeSeconds,durationSeconds=.3,amplitude=.7)=>({pitchMidi,startTimeSeconds,durationSeconds,amplitude})
+test('saved revisions share one source and survive removal of any owner',()=>{
+  const a={id:'1',source:{name:'original'},title:'Piano',notes:[note(55,0)]}
+  const b={...revision(a,{notes:[note(60,1)]}),id:'2'}
+  const rows=[a,...sharedRows([a],b,false)]
+  assert.equal(rows[1].source,undefined)
+  assert.equal(hydrate(rows)[1].source,a.source)
+  assert.equal(sharedRows(rows,a,true)[0].source,a.source)
+  assert.equal(a.notes[0].pitchMidi,55)
+  assert.equal(b.notes[0].pitchMidi,60)
+})
+test('section refresh preserves cross-boundary holds, edits and absolute times',()=>{
+  const prev={title:'Etude',notes:[note(50,1,2),note(51,2),note(72,4)],beat:.6,duration:6}
+  const next=revision(prev,{notes:[note(50,1),note(72,1.4,4),note(60,3)]},[2,4],1)
+  assert.deepEqual(next.notes.map(n=>[n.pitchMidi,n.startTimeSeconds]),[[50,1],[72,2.4],[72,4]])
+  assert.equal(next.notes[1].durationSeconds,1.6)
+  assert.equal(prev.notes[1].pitchMidi,51)
+})

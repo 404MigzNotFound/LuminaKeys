@@ -36,6 +36,11 @@ export interface Song {
   beat: number
   peaks: number[]
   source?: File
+  sourceId?:string
+  previousId?:string
+  revision?:number
+  analysisVersion?:number
+  section?:[number,number]
   // Only a model-generated instrumental stem can enter the backing player.
   backing?: Blob
   bassReviewed?: boolean

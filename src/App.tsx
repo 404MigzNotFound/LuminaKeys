@@ -127,6 +127,7 @@ function App() {
   const t = studio
   const [panel, setPanel] = useState<Panel | null>(null)
   const [song, setSong] = useState(t.song)
+  const [draft,setDraft]=useState<Song>()
   const lib = useLibrary()
   const [includeLead, setIncludeLead] = useState(true)
   const [options,setOptions]=useState(defaults)
@@ -275,6 +276,7 @@ function App() {
   }
 
   function select(next: Song, fromList = false) {
+    setDraft(undefined)
     if (task) cancelUpload()
     hideIntro()
     count(0)
@@ -461,7 +463,7 @@ function App() {
     converter.cancel()
     setTask('')
   }
-  async function upload(file?: File, separate = panel === 'Upload audio' ? removeVocals : true) {
+  async function upload(file?: File, separate = panel === 'Upload audio' ? removeVocals : true, prior?:Song,section?:[number,number]) {
     if (!file) return
     hideIntro()
     count(0)
@@ -475,11 +477,17 @@ function App() {
     setPanel(null)
     setError('')
     try {
-      const next = /\.midi?$/i.test(file.name) ? await (await import('./midi.ts')).readMidi(file) :
+      const next = prior ? await converter.reanalyze(prior,message=>{
+        if(job===uploadId.current) setTask(message)
+      },separate,section) : /\.midi?$/i.test(file.name) ? await (await import('./midi.ts')).readMidi(file) :
         await converter.transcribe(file, message => {
           if (job === uploadId.current) setTask(message)
         }, separate)
-      if (job === uploadId.current) select(lib.save(next))
+      if(job!==uploadId.current) return
+      if(prior) {
+        setDraft(next)
+        setPanel('Practice')
+      } else select(lib.save(next))
     } catch (err) {
       if (job === uploadId.current)
         setError(err instanceof Error ? err.message : 'Cannot transcribe this recording.')
@@ -753,12 +761,14 @@ function App() {
       </>}
       {panel === 'Choose a song' && <LibraryPanel song={song} lib={lib} art={s=><Art song={s}/>} select={s=>select(s)}
         playlist={runList} busy={!!task} upload={()=>openUpload()}/>}
-      {panel === 'Practice' && <Practice piano={instrument} reanalyze={()=>void upload(song.source,true)} song={song} t={t} hands={hands} difficulty={difficulty}
+      {panel === 'Practice' && <Practice piano={instrument} reanalyze={(mixed,section)=>void upload(song.source,mixed,song,section)}
+        draft={draft} discard={()=>setDraft(undefined)} saveVersion={()=>{if(draft)select(lib.save(draft))}}
+        prior={lib.custom.find(s=>s.id===song.previousId)} song={song} t={t} hands={hands} difficulty={difficulty}
         includeLead={includeLead} options={options} apply={(level,side,lead,settings)=>apply(level,side,false,lead,settings)}
         update={update} listen={v=>void listen(v)} select={s=>select(s)} edit={()=>setPanel('Edit notes')}
         download={()=>void import('./midi.ts').then(m=>m.exportMidi(t.song))}/>}
       {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}
-      {panel === 'Edit notes' && <Editor song={interpreted(song,includeLead,options)} time={t.time} save={s=>select(lib.save(s))}
+      {panel === 'Edit notes' && <Editor song={interpreted(song,includeLead,options)} time={t.time} save={s=>select(lib.save({...s,sourceId:song.sourceId??song.id,previousId:song.id}))}
         audition={m=>{unlock();t.press('preview',m);window.setTimeout(()=>t.release('preview'),500)}}/>}
       {panel === 'Visuals' && <Effects t={t} update={update}/>}
       {panel === 'Audio mixer' && <div className="mixer">

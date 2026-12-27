@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { demos, idOf } from './music.ts'
 import type { Song } from './music.ts'
+import { hydrate, sharedRows } from './versions.ts'
 import { lessons } from './arrange.ts'
 import type { Take } from './practice.ts'
 
@@ -19,10 +20,12 @@ async function songsDB(action: 'read' | 'save' | 'remove', song?: Song) {
   return new Promise<Song[]>((resolve,reject) => {
     const tx = db.transaction('songs', action === 'read' ? 'readonly' : 'readwrite')
     const store = tx.objectStore('songs')
-    const read = action === 'read' ? store.getAll() : null
-    if (action === 'remove') store.delete(idOf(song!))
-    if (action === 'save') store.put(song!)
-    tx.oncomplete = () => resolve(read?.result ?? [])
+    const read = store.getAll()
+    if(action!=='read' && song) read.onsuccess=()=>{
+      if(action==='remove') store.delete(idOf(song))
+      for(const row of sharedRows(read.result,song,action==='remove')) store.put(row)
+    }
+    tx.oncomplete = () => resolve(action==='read' ? hydrate(read.result) : [])
     tx.onabort = () => reject(tx.error)
   })
 }
