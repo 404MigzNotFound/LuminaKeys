@@ -7,6 +7,10 @@ type Event = { time:number, id:number, note:Note, up:boolean } | { time:number, 
 // A separate cursor owns future audio. Neither painting nor grading dispatches
 // these notes. A new run cancels even voices already queued in Web Audio.
 export class Scheduler {
+  constructor(warm?:(seconds:number)=>void) {
+    this.warm=warm
+  }
+  private readonly warm?:(seconds:number)=>void
   private events: Event[] = []
   private cursor = 0
   private timer?: ReturnType<typeof setInterval>
@@ -104,6 +108,9 @@ export class Scheduler {
       this.lead = clamp(Math.max(gap*2,this.lead-gap*.1),range.min,range.max)
       this.lastPoll = now
     }
+    // A display frame may be skipped or suspended while audio continues.
+    // Keep sample prefetch ahead of dispatch, including after a seek.
+    this.warm?.(Math.min(this.stop,this.offset+Math.max(0,now-this.anchor)*this.speed))
     const horizon = now + this.lead
     while (this.cursor < this.events.length) {
       const e = this.events[this.cursor]

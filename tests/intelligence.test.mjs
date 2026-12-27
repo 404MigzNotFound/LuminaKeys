@@ -197,3 +197,36 @@ test('offline upgrades activate only after a complete shell and retain the previ
   listeners.fetch({request:new Request(scope+'assets/old.js'),respondWith:p=>response=p})
   assert.equal(await response,'old code')
 })
+
+test('sample loading follows the audio clock during a stalled canvas and stops on pause',ctx=>{
+  ctx.mock.timers.enable({apis:['setInterval']})
+  const t=new Transport(),warm=[]
+  let now=7
+  t.load({notes:[key(40,.1,.4),key(62,1.18,.2),key(67,1.76,.2),key(75,2.1,.45)],duration:3,beat:.5})
+  t.connect({volume(){},clock:()=>now,attack(){},release(){},
+    preloadSeconds:()=>1,prefetch:p=>warm.push(p)})
+  try{
+    t.setSpeed(1.25)
+    t.play()
+    assert.deepEqual(warm,[40,62])
+    now+=.5
+    ctx.mock.timers.tick(20)
+    assert.deepEqual(warm,[40,62,67])
+    t.pause()
+    now+=.7
+    ctx.mock.timers.tick(400)
+    assert.deepEqual(warm,[40,62,67])
+  }finally{t.dispose()}
+})
+
+test('a short loop never evicts its opening by queuing the following passage',()=>{
+  const t=new Transport(),warm=[]
+  t.load({notes:[key(39,.1,.3),key(60,.55,.2),key(65,.6,.25)],duration:2,beat:.5})
+  t.connect({volume(){},clock:()=>7,attack(){},release(){},resetPhrase:()=>warm.length=0,
+    preloadSeconds:()=>1.8,prefetch:p=>warm.push(p)})
+  try{
+    t.setSection([0,.55])
+    t.play()
+    assert.deepEqual(warm,[39])
+  }finally{t.dispose()}
+})

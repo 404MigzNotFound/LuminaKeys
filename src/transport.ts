@@ -28,7 +28,7 @@ export class Transport {
   coach = new Coach()
   targets = targetsFor(this.song.notes)
   fullRange = false
-  private scheduler = new Scheduler()
+  private scheduler = new Scheduler(at=>this.warmPhrase(at))
   private gate = new Map<number,number>()
   private passes = 0
   private gateCursor = 0
@@ -49,9 +49,11 @@ export class Transport {
       this.scheduler.start(this.voice,this.song,this.time,this.speed,
         this.loop && this.loopRegion ? this.loopRegion[1] : this.song.duration,this.useBacking ? this.backing : undefined)
   }
-  private warmPhrase() {
+  private warmPhrase(at=this.time) {
     const notes = this.song.notes
-    const until = this.time + (this.voice?.preloadSeconds?.(this.playing) ?? 1.8)
+    const seconds=this.voice?.preloadSeconds?.(this.playing) ?? 1.8
+    const stop=this.loop && this.loopRegion ? this.loopRegion[1] : this.song.duration
+    const until=Math.min(stop,at+seconds*(this.playing?this.speed:1))
     while (this.preload < notes.length && notes[this.preload].startTimeSeconds < until) {
       const n = notes[this.preload++]
       this.voice?.prefetch?.(this.pitch(n),n.amplitude)

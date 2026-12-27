@@ -84,8 +84,14 @@ export class Piano implements Instrument {
   private controller = new AbortController()
   private readonly small = limitedMemory()
   private readonly budget = (this.small ? 38 : 112) * 1048576
-  readonly scheduleAhead = this.small ? { min:.36, max:.7 } : { min:.15, max:.42 }
-  preloadSeconds(playing:boolean) { return this.small ? (playing ? 1.05 : .4) : 1.8 }
+  readonly scheduleAhead = this.small ? { min:.36, max:.7 } : { min:.30, max:.72 }
+  private reserve=0
+  preloadSeconds(playing:boolean) {
+    if(!playing) return this.small ? .4 : 1.8
+    // Expand only when sample delivery falls behind. Earlier queued notes
+    // retain eviction priority under the same decoded-byte budget.
+    return this.small ? 1.3+Math.min(.8,this.reserve) : 2.2+this.reserve
+  }
   private fallback = new PolySynth(Synth, {
     oscillator: { type: 'custom', partials: [1, .42, .18, .08, .035] },
     envelope: { attack: .003, decay: 2, sustain: .025, release: .28, decayCurve: 'exponential' },
@@ -446,6 +452,9 @@ export class Piano implements Instrument {
       }
     }
     let entry = (!manual ? this.excerpt.get(key) : undefined) ?? this.want(key,'strike')
+    if(!manual && !this.excerpt.size) {
+      this.reserve=clamp(this.reserve+(entry ? -.012 : .36),0,2)
+    }
     if (!entry) {
       this.fallbacks++
       let best = Infinity
