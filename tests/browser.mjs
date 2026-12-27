@@ -317,6 +317,10 @@ try {
   await page.locator('h2:has-text("Vocal mix"), [role="alert"]').first().waitFor({timeout:180000})
   assert.deepEqual(await page.getByRole('alert').allTextContents(),[])
   assert.equal(await button('Full score').getAttribute('aria-pressed'),'true')
+  await button('Practice').click()
+  assert.equal(await page.getByRole('switch',{name:/Sung melody on piano/}).count(),0,
+    'spoken words must not create a sung melody')
+  await button('Close').click()
   const backingNotes = await exportNotes()
   console.log('Accompaniment score',JSON.stringify(describe(backingNotes)))
   await button('Instrumental playback').click()

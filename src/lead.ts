@@ -132,6 +132,75 @@ function follow(frames:Frame[],floor:number) {
   return path
 }
 
+// Several simultaneous voices can have a common period an octave or two
+// below any audible fundamental. Check the actual energy of outliers before
+// choosing another octave. A real low note with a clear fundamental wins.
+function resolveRegister(notes:Note[],x:Float32Array,frames:Frame[]) {
+  const middle=median(notes.map(n=>n.pitchMidi))
+  for(const n of notes) {
+    const first=Math.max(0,Math.round(n.startTimeSeconds/step))
+    const last=Math.min(frames.length,Math.round(endOf(n)/step))
+    const raw=median(frames.slice(first,last).map(f=>f.pitch).filter(Boolean))
+    const candidate=Math.round(raw || n.pitchMidi)
+    const distance=Math.abs(candidate-middle)
+    if(distance<9 && Math.abs(n.pitchMidi-middle)<9) continue
+    const samples=Math.min(Math.round(.108*rate),Math.floor(n.durationSeconds*rate))
+    const from=Math.max(0,Math.round((n.startTimeSeconds+n.durationSeconds*.5)*rate-samples/2))
+    const energy=(pitch:number)=>{
+      let best=0
+      for(const bend of [-.35,0,.35]) {
+        const hz=440*2**((pitch+bend-69)/12)
+        let a=0,b=0,power=0
+        const factor=2*Math.cos(2*Math.PI*hz/rate)
+        for(let i=0;i<samples;i++) {
+          const sample=x[from+i]*(.5-.5*Math.cos(2*Math.PI*i/samples))
+          const v=sample+factor*a-b
+          power+=sample*sample
+          b=a
+          a=v
+        }
+        best=Math.max(best,(a*a+b*b-factor*a*b)*3/(samples*power+1e-12))
+      }
+      return best
+    }
+    const measured=energy(n.pitchMidi)
+    if(measured>.085 && distance<12) continue
+    let score=Math.max(.04,measured*1.8), choice=n.pitchMidi
+    for(const octaves of [1,2]) {
+      const p=candidate+12*octaves*Math.sign(middle-candidate)
+      const d=Math.abs(p-middle)
+      if(d>8 || d>=distance-3 || p<39 || p>84) continue
+      const weight=energy(p)/(1+.12*d)
+      if(weight>score){score=weight;choice=p}
+    }
+    n.pitchMidi=choice
+  }
+}
+
+// A continuous glide can briefly pass through a key without a new syllable.
+// Require close timing on both sides, a semitone step and a short excursion.
+// Deliberate repeats with an energy valley and detached notes stay separate.
+function settleSlides(notes:Note[]) {
+  const result:Note[]=[]
+  for(let i=0;i<notes.length;i++) {
+    const n=notes[i],left=result.at(-1),right=notes[i+1]
+    if(left && right && n.durationSeconds<.115 &&
+       n.startTimeSeconds-endOf(left)<.022 && right.startTimeSeconds-endOf(n)<.022) {
+      const a=n.pitchMidi-left.pitchMidi,b=right.pitchMidi-n.pitchMidi
+      if(Math.abs(a)===1 && (Math.sign(a)===Math.sign(b) || b===-a)){
+        left.durationSeconds=endOf(n)-left.startTimeSeconds
+        if(b===-a) {
+          left.durationSeconds=endOf(right)-left.startTimeSeconds
+          i++
+        }
+        continue
+      }
+    }
+    result.push(n)
+  }
+  return result
+}
+
 export function extractLead(x:Float32Array) {
   const frames=track(x)
   const levels=frames.filter(f=>f.pitch).map(f=>f.rms).sort((a,b)=>a-b)
@@ -177,7 +246,9 @@ export function extractLead(x:Float32Array) {
   const occupied=line.reduce((sum,n)=>sum+n.durationSeconds,0)
   // Sparse speech can be periodic without containing a sustained tune.
   if(line.length<3 || (!line.some(n=>n.durationSeconds>.23) && occupied<.4*x.length/rate)) return []
-  return line
+  if(line.length<8 && occupied<.35*x.length/rate && !line.some(n=>n.durationSeconds>.4)) return []
+  resolveRegister(line,x,frames)
+  return settleSlides(line)
 }
 
 // A shared pitch needs only one hammer. Preserve real accompaniment attacks

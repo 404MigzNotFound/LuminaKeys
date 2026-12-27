@@ -76,3 +76,28 @@ test('wide vibrato and a momentary octave jump do not create a cascade of keys',
   assert.deepEqual(notes.map(n=>n.pitchMidi),expected)
   assert.ok(notes.every((n,i)=>Math.abs(n.startTimeSeconds-i)<.05))
 })
+
+test('two simultaneous harmonics cannot invent a very low vocal fundamental',()=>{
+  const rate=22050/4
+  // Two singers a fourth apart can be mistaken for the absent subharmonic.
+  const pcm=Float32Array.from({length:Math.floor(4*rate)},(_,i)=>{
+    const t=i/rate,phase=2*Math.PI*t*87.307
+    if(t>=1.5 && t<1.9) return .35*Math.sin(phase*4)+.22*Math.sin(phase*3)
+    const midi=[61,63,65,63,61,63,65,63][Math.floor(2*t)]
+    return .3*Math.sin(2*Math.PI*440*2**((midi-69)/12)*t)
+  })
+  const lead=extractLead(pcm)
+  assert.ok(lead.length>=6)
+  assert.ok(lead.every(n=>n.pitchMidi>=60))
+  assert.ok(lead.some(n=>n.pitchMidi===65 && n.startTimeSeconds<1.89 && endOf(n)>1.65))
+})
+
+test('a real low note and quick chromatic notes with rests stay distinct',()=>{
+  const rate=22050/4, pitches=[62,64,65,66,48,65,63,62]
+  const pcm=Float32Array.from({length:Math.floor(2*rate)},(_,i)=>{
+    const t=i/rate,midi=pitches[Math.floor(4*t)]
+    if(t%.25>.18) return 0
+    return .23*Math.sin(2*Math.PI*440*2**((midi-69)/12)*t)
+  })
+  assert.deepEqual(extractLead(pcm).map(n=>n.pitchMidi),pitches)
+})
