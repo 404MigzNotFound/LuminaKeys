@@ -67,3 +67,21 @@ test('sampler safety curve has unity low-level response, a monotone knee and bou
     if(Math.abs(i-2048)<=1500) assert.equal(curve[i],i/2048-1)
   }
 })
+
+test('comparison capture keeps every rendered sample when a worklet clock repeats and catches up',async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const {runInNewContext}=await import('node:vm')
+  const worklet=await readFile(new URL('../src/capture.js',import.meta.url),'utf8')
+  let Capture,output
+  const context={sampleRate:48000,AudioWorkletProcessor:class {
+    port={postMessage:data=>{output=Array.from(data)}}
+  },registerProcessor:(name,processor)=>{Capture=processor}}
+  runInNewContext(worklet,context)
+  const monitor=new Capture({processorOptions:{start:64/48000,duration:512/48000}})
+  for(const [i,frame] of [0,128,128,384,512].entries()) {
+    context.currentFrame=frame
+    const data=Float32Array.from({length:128},(_,j)=>128*i+j)
+    assert.equal(monitor.process([[data,data]],[[data]]),i<4)
+  }
+  assert.deepEqual(output,Array.from({length:512},(_,i)=>64+i))
+})
