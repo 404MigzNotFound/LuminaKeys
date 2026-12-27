@@ -66,8 +66,9 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   }
   signal.throwIfAborted()
   const scheduler = new Scheduler()
+  const epoch=piano.clock()+.05
   const node = ctx.createAudioWorkletNode('lumina-capture',{
-    outputChannelCount:[1],processorOptions:{start:piano.clock()+.012,duration}
+    outputChannelCount:[1],processorOptions:{start:epoch,duration}
   })
   const detach = piano.monitor(node)
   let timer=0
@@ -80,7 +81,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
       node.port.onmessage=e=>resolve(e.data)
       node.onprocessorerror=()=>reject(new Error('Capture failed'))
       timer=window.setTimeout(()=>reject(new Error('Capture timed out')),duration*1000+4000)
-      scheduler.start(piano,song,from,1,from+duration)
+      scheduler.start(piano,song,from,1,from+duration,undefined,epoch)
     })
   } finally {
     clearTimeout(timer)

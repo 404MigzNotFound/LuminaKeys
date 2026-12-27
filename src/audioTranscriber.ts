@@ -1,3 +1,4 @@
+import { rhythmOf } from './rhythm.ts'
 import { chordsOf } from './harmony.ts'
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
@@ -85,7 +86,7 @@ export class AudioTranscriber {
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true,tracked?.side)
     const parts = scoreParts(accompaniment,tracked?.line ?? song.vocalLine ?? song.notes.filter(n=>n.lead))
-    const updated = {...song,...parts,instruments:accompaniment,tracked:tracked?.line ?? song.tracked,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
+    const updated = {...song,...parts,instruments:accompaniment,tracked:tracked?.line ?? song.tracked,...rhythmOf(parts.notes,song.duration),
       bassReviewed:true,leadVersion,chords:chordsOf(accompaniment,song.beat)}
     this.reviewed.set(song,updated)
     return updated
@@ -165,10 +166,14 @@ export class AudioTranscriber {
           if (request!==this.request) return
           if (data.error) reject(new Error(data.error))
           if (typeof data.progress === 'number') status('Transcribing · ' + Math.round(data.progress * 100) + '%')
-          if (data.notes) { song.beat = data.beat; song.detected=data.detected; song.chords=data.chords; resolve(data.notes) }
+          if (data.notes) {
+            const {beat,detected,chords,grid,rhythm}=data
+            Object.assign(song,{beat,detected,chords,grid,rhythm})
+            resolve(data.notes)
+          }
         }
         worker.postMessage({ model: new URL('model.json', document.baseURI).href })
-        worker.postMessage({ pcm, mixed:removeVocals, side }, side ? [pcm.buffer,side.buffer] : [pcm.buffer])
+        worker.postMessage({ pcm, mixed:removeVocals, side, guide:song.tracked }, side ? [pcm.buffer,side.buffer] : [pcm.buffer])
       })
       check()
       notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)

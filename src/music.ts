@@ -1,3 +1,4 @@
+import type { Rhythm } from './rhythm.ts'
 import type { Chord } from './harmony.ts'
 export type Interpretation = 'Natural' | 'Faithful' | 'Simplified'
 export type Hand = 'Left' | 'Right'
@@ -20,6 +21,7 @@ export interface Song {
   pedals?: PedalEvent[]
   grid?: BeatMark[]
   chords?: Chord[]
+  rhythm?: Rhythm
   meter?: {
     ppq: number
     tempos: { ticks:number, bpm:number }[]

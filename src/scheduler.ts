@@ -28,7 +28,7 @@ export class Scheduler {
     if (!this.audio?.clock || this.media) return undefined
     return this.offset + Math.max(0,this.audio.clock()-this.anchor)*this.speed
   }
-  start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement) {
+  start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement, epoch?:number) {
     this.cancel()
     if (!audio.clock) return
     this.audio = audio
@@ -45,13 +45,13 @@ export class Scheduler {
       for (const pedal of song.pedals ?? []) events.push({time:pedal.time,pedal})
       this.events = events.sort((a,b)=>a.time-b.time)
     }
-    this.restore(from)
+    this.restore(from,epoch)
     this.fill()
     this.timer = setInterval(this.fill,20)
   }
-  private restore(from:number) {
+  private restore(from:number,epoch?:number) {
     const audio = this.audio!
-    this.anchor = audio.clock!() + .012
+    this.anchor = epoch ?? audio.clock!() + .012
     this.cursor = 0
     const pedals = new Map<number,number>()
     const sustained = new Map<number,Note>()
