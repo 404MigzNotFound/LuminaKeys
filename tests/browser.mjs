@@ -326,6 +326,7 @@ try {
   await button('Capture piano').click()
   const clip=page.getByRole('link',{name:'Download comparison'})
   await clip.waitFor({timeout:25000})
+  assert.equal(await page.getByText(/Some keys used nearby Yamaha samples/).count(),0)
   const comparison=page.getByLabel('Original then piano')
   const cycle=page.getByRole('switch',{name:/Loop comparison/})
   await cycle.click()

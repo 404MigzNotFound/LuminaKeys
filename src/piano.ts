@@ -2,7 +2,7 @@ import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth,
 import { advanceAttack, compressorDelay, outputDelay } from './timing.ts'
 import { ceilingCurve, hammerStart, trimLeadIn } from './trim.ts'
 import { limitedMemory } from './device.ts'
-import { clamp } from './music.ts'
+import { clamp, endOf, type Note } from './music.ts'
 import type { Instrument } from './transport.ts'
 
 export const presets = ['Grand Piano', 'Soft Piano', 'Bright Piano', 'Cinematic Piano'] as const
@@ -58,6 +58,7 @@ export class Piano implements Instrument {
   private ringAt = -1
   private rings = new Set<number>()
   private requested = new Set<string>()
+  private excerpt=new Map<string,Entry>()
   fallbacks = 0
   missingSamples = 0
   get coverage() {
@@ -186,17 +187,27 @@ export class Piano implements Instrument {
     }
   }
 
-  private async decode(key: string) {
-    const response = await fetch('./c5-v1/' + key + '.mp3', { signal: this.controller.signal })
+  private async decode(key:string) {
+    const entry=await this.loadEntry(key,this.controller.signal)
+    if(!entry) return
+    const first=entry.layer>0 && !this.ready
+    this.cache.set(key,entry)
+    this.trim()
+    if(first || this.requested.has(key)) this.onStatus()
+  }
+
+  private async loadEntry(key:string,signal:AbortSignal,seconds=Infinity) {
+    const response = await fetch('./c5-v1/' + key + '.mp3', {signal})
     if (!response.ok) throw new Error('Sample missing')
     const decoded = await getContext().decodeAudioData(await response.arrayBuffer())
-    if (this.closed) return
+    if (this.closed || signal.aborted) return
     const skip = trimLeadIn(decoded)
     let pcm = decoded
-    if (skip) {
-      pcm = getContext().createBuffer(decoded.numberOfChannels,decoded.length-skip,decoded.sampleRate)
+    const length=Math.min(decoded.length-skip,Math.ceil(seconds*decoded.sampleRate))
+    if (skip || length<decoded.length) {
+      pcm = getContext().createBuffer(decoded.numberOfChannels,length,decoded.sampleRate)
       for(let ch=0;ch<pcm.numberOfChannels;ch++)
-        pcm.getChannelData(ch).set(decoded.getChannelData(ch).subarray(skip))
+        pcm.getChannelData(ch).set(decoded.getChannelData(ch).subarray(skip,skip+length))
     }
     const [a,b] = key.split('-')
     const layer = Number(a) ? Number(b) : 0
@@ -204,12 +215,9 @@ export class Piano implements Instrument {
     const pan = new Panner({ pan:clamp((root - 63) / 112, -.27, .27), channelCount:2 }).connect(this.room)
     const sample = new Sampler({ urls: { [root]: pcm }, attack: .001, release: root < 55 ? .52 : .33,
         curve: 'exponential' }).connect(pan)
-    const first = layer > 0 && !this.ready
     const hammer=layer ? Math.max(0,hammerStart(decoded)-skip)/pcm.sampleRate : 0
-    this.cache.set(key, { pcm, hammer, root, layer, bytes: pcm.length * pcm.numberOfChannels * 4,
-      sample, pan, last: performance.now(), busyUntil: 0 })
-    this.trim()
-    if (first || this.requested.has(key)) this.onStatus()
+    return {pcm,hammer,root,layer,bytes:pcm.length*pcm.numberOfChannels*4,
+      sample,pan,last:performance.now(),busyUntil:0}
   }
 
   private trimTimer?:ReturnType<typeof setTimeout>
@@ -251,13 +259,45 @@ export class Piano implements Instrument {
     return clamp(curve + [0, -.2, .17, -.07][presets.indexOf(this.preset)], .08, 1)
   }
 
-  async prepareCapture(signal:AbortSignal) {
-    const deadline=performance.now()+1800
-    while(this.coverage<100 && this.requested.size && performance.now()<deadline){
-      signal.throwIfAborted()
-      await new Promise(resolve=>setTimeout(resolve,25))
+  // An eight-second comparison only consumes the PCM up to each key's
+  // release (including any in-progress sustain at the seek position).
+  // Reserve those frames independently of the scrolling live LRU.
+  async prepareCapture(signal:AbortSignal,notes:Note[],from:number,until:number) {
+    const required=new Map<string,number>()
+    for(const n of notes) {
+      if(n.startTimeSeconds>=until) break
+      if(endOf(n)<=from) continue
+      const m=clamp(n.pitchMidi,21,108),root=rootOf(m)
+      const v=this.response(n.amplitude,false)
+      const key=root+'-'+layerOf(v)
+      const length=(Math.min(until,endOf(n)+.88)-n.startTimeSeconds)*2**((m-root)/12)
+      required.set(key,Math.max(length,required.get(key)??0))
     }
-    signal.throwIfAborted()
+    const entries=new Map<string,Entry>()
+    const jobs=[...required]
+    let cursor=0,bytes=0
+    const load=async()=>{
+      while(cursor<jobs.length && !signal.aborted && !this.closed){
+        const [key,length]=jobs[cursor++]
+        const cost=length*getContext().sampleRate*8
+        if(bytes+cost>this.budget*.85) continue
+        bytes+=cost
+        const entry=await this.loadEntry(key,signal,length).catch(()=>undefined)
+        if(entry) entries.set(key,entry)
+      }
+    }
+    await Promise.all(Array.from({length:this.small?2:4},load))
+    const release=()=>{
+      if(this.excerpt===entries) this.excerpt=new Map()
+      // Let the 8 ms cancellation envelope complete before detaching pans.
+      setTimeout(()=>{for(const e of entries.values())this.free(e);entries.clear()},60)
+    }
+    if(signal.aborted || this.closed) {
+      release()
+      throw new DOMException('Cancelled','AbortError')
+    }
+    this.excerpt=entries
+    return release
   }
 
   resetPhrase() {
@@ -361,10 +401,11 @@ export class Piano implements Instrument {
       if (victim === undefined || (!manual && !lead && best>=4)) return
       this.finish(victim,false,when,true)
     }
-    let entry = this.want(root + '-' + layer,'strike')
+    const key=root+'-'+layer
+    let entry = (!manual ? this.excerpt.get(key) : undefined) ?? this.want(key,'strike')
     if (!entry) {
       this.fallbacks++
-      let best = 9+Math.abs(m-root)
+      let best = Infinity
       for (const e of this.cache.values()) {
         if (!e.layer) continue
         const d = Math.abs(e.root-m) + .65*Math.abs(dynamics.indexOf(e.layer)-dynamics.indexOf(layer))

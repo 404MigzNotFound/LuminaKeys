@@ -77,7 +77,6 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   }
   warm(from)
   const original = await originalBuffer(song.source)
-  await piano.prepareCapture(signal)
   const reference = new Float32Array(length)
   const start = Math.round(rate*from)
   const channel=(i:number)=>original.getChannelData(i).subarray(start,start+length)
@@ -88,48 +87,51 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   }
   signal.throwIfAborted()
   const scheduler = new Scheduler()
-  const fallbacks=piano.missingSamples
-  const epoch=piano.clock()+.05
-  const node = ctx.createAudioWorkletNode('lumina-capture',{
-    outputChannelCount:[1],processorOptions:{start:epoch,duration}
-  })
-  const detach = piano.monitor(node)
-  const preload=window.setInterval(()=>warm(from+piano.clock()-epoch),80)
-  let timer=0
-  let abort=()=>{}
-  let samples:Float32Array
+  const release=await piano.prepareCapture(signal,song.notes,from,from+duration)
   try {
-    samples=await new Promise<Float32Array>((resolve,reject)=>{
-      abort=()=>reject(new DOMException('Cancelled','AbortError'))
-      signal.addEventListener('abort',abort,{once:true})
-      node.port.onmessage=e=>resolve(e.data)
-      node.onprocessorerror=()=>reject(new Error('Capture failed'))
-      timer=window.setTimeout(()=>reject(new Error('Capture timed out')),duration*1000+4000)
-      scheduler.start(piano,song,from,1,from+duration,undefined,epoch)
+    const fallbacks=piano.missingSamples
+    const epoch=piano.clock()+.05
+    const node = ctx.createAudioWorkletNode('lumina-capture',{
+      outputChannelCount:[1],processorOptions:{start:epoch,duration}
     })
-  } finally {
-    clearTimeout(timer)
-    clearInterval(preload)
-    signal.removeEventListener('abort',abort)
-    scheduler.cancel()
-    detach()
-    node.port.close()
-  }
-  if(piano.missingSamples!==fallbacks) throw new Error('Sample fallback during capture')
-  const offline = new OfflineAudioContext(1,length,rate)
-  const buffer = offline.createBuffer(1,samples.length,ctx.sampleRate)
-  buffer.getChannelData(0).set(samples)
-  const src = offline.createBufferSource()
-  src.buffer=buffer
-  src.connect(offline.destination)
-  src.start()
-  const take = (await offline.startRendering()).getChannelData(0)
-  if (!take.some(x=>Math.abs(x)>.0001)) throw new Error('Silent section')
-  const wav = comparisonWav(reference,take)
-  return new Promise<string>((resolve,reject)=>{
-    const reader=new FileReader()
-    reader.onload=()=>resolve(String(reader.result))
-    reader.onerror=()=>reject(reader.error)
-    reader.readAsDataURL(wav)
-  })
+    const detach = piano.monitor(node)
+    const preload=window.setInterval(()=>warm(from+piano.clock()-epoch),80)
+    let timer=0
+    let abort=()=>{}
+    let samples:Float32Array
+    try {
+      samples=await new Promise<Float32Array>((resolve,reject)=>{
+        abort=()=>reject(new DOMException('Cancelled','AbortError'))
+        signal.addEventListener('abort',abort,{once:true})
+        node.port.onmessage=e=>resolve(e.data)
+        node.onprocessorerror=()=>reject(new Error('Capture failed'))
+        timer=window.setTimeout(()=>reject(new Error('Capture timed out')),duration*1000+4000)
+        scheduler.start(piano,song,from,1,from+duration,undefined,epoch)
+      })
+    } finally {
+      clearTimeout(timer)
+      clearInterval(preload)
+      signal.removeEventListener('abort',abort)
+      scheduler.cancel()
+      detach()
+      node.port.close()
+    }
+    if(piano.missingSamples!==fallbacks) throw new Error('Sample fallback during capture')
+    const offline = new OfflineAudioContext(1,length,rate)
+    const buffer = offline.createBuffer(1,samples.length,ctx.sampleRate)
+    buffer.getChannelData(0).set(samples)
+    const src = offline.createBufferSource()
+    src.buffer=buffer
+    src.connect(offline.destination)
+    src.start()
+    const take = (await offline.startRendering()).getChannelData(0)
+    if (!take.some(x=>Math.abs(x)>.0001)) throw new Error('Silent section')
+    const wav = comparisonWav(reference,take)
+    return new Promise<string>((resolve,reject)=>{
+      const reader=new FileReader()
+      reader.onload=()=>resolve(String(reader.result))
+      reader.onerror=()=>reject(reader.error)
+      reader.readAsDataURL(wav)
+    })
+  } finally {release()}
 }
