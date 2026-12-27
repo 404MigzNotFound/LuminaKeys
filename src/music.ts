@@ -32,6 +32,7 @@ export interface Song {
   source?: File
   // Only a model-generated instrumental stem can enter the backing player.
   backing?: Blob
+  bassReviewed?: boolean
 }
 
 export const audioScore = (s: Song) => s.kind === 'Audio' || s.originKind === 'Audio' || !!s.source

@@ -1,4 +1,4 @@
-import { chordEnd, lowerBound, pianoPitch } from './music.ts'
+import { endOf, lowerBound, pianoPitch } from './music.ts'
 import type { Note } from './music.ts'
 
 export type Grade = 'Correct' | 'Perfect' | 'Good' | 'Early' | 'Late' | 'Miss'
@@ -7,20 +7,31 @@ export type Take = {
   assisted?: boolean, timing?: number, expected?: number, medianMs?: number
 }
 
-// Playback retains the original events. A gate and the grader consume exactly
-// the same target indices, including collisions on a compact keyboard.
-export function targetsFor(notes: Note[], fullRange = false) {
-  const result: Note[] = []
-  for (let i = 0; i < notes.length;) {
-    const end = chordEnd(notes, i)
-    const seen = new Map<number, Note>()
-    for (; i < end; i++) {
-      const n = notes[i], p = fullRange ? n.pitchMidi : pianoPitch(n.pitchMidi)
-      const prior = seen.get(p)
-      if (prior && (prior.pitchMidi !== n.pitchMidi || prior.startTimeSeconds === n.startTimeSeconds)) continue
-      seen.set(p, n)
-      result.push({ ...n, pitchMidi: p })
+// Project the same notes for the roll, the Wait gates and the grader. Keep
+// the full score untouched for the sampler, editor and MIDI exporter.
+type Target = Note & { sourcePitch?:number }
+export function targetsFor(notes: Note[], fullRange = false): Target[] {
+  const result: Target[] = []
+  const last = new Map<number,Target>()
+  for (const n of notes) {
+    const p = fullRange ? n.pitchMidi : pianoPitch(n.pitchMidi)
+    const prior = last.get(p)
+    if (prior) {
+      const distance = n.startTimeSeconds-prior.startTimeSeconds
+      const foldedPair = (prior.sourcePitch ?? p) !== n.pitchMidi
+      if (!distance || (foldedPair && distance <= .06)) {
+        // Two registers share a physical key. Draw one bar through the
+        // longer release and require just one strike on compact controllers.
+        prior.durationSeconds = Math.max(endOf(n),endOf(prior))-prior.startTimeSeconds
+        continue
+      }
+      // A later strike in the same lane must have a visible leading edge.
+      if (endOf(prior)>n.startTimeSeconds) prior.durationSeconds = distance
     }
+    const target:Target = {...n,pitchMidi:p}
+    if (p !== n.pitchMidi) target.sourcePitch = n.pitchMidi
+    result.push(target)
+    last.set(p,target)
   }
   return result
 }

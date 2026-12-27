@@ -187,13 +187,14 @@ export class Transport {
       player.volume = this.instrumentVolume
       this.backing = player
     }
-    const wasSolo = this.mix === 'Instruments'
+    const previous = this.mix
     this.mix = mix
-    this.scheduler.cancel()
+    // Switching between Instruments and Both should leave the running stem
+    // alone. Seek it only when entering from piano, and schedule exactly once.
     if (mix === 'Instruments') this.silence()
-    else if (wasSolo) this.restoreSustains()
-    this.resumeClock(performance.now())
-    this.schedule()
+    if (mix === 'Piano' || previous === 'Piano') this.resumeClock(performance.now())
+    if (previous === 'Instruments') this.restoreSustains()
+    else if (mix !== 'Instruments') this.schedule()
   }
 
   connect(voice: Instrument) {

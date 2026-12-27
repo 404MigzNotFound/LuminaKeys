@@ -191,6 +191,7 @@ function App() {
   const update = useCallback(() => force(i => i + 1), [])
   const input = useRef<HTMLInputElement>(null)
   const previousVolume = useRef(.78)
+  const previousBacking = useRef(.7)
   const dragDepth = useRef(0)
   const session = useRef(0)
   const uploadId = useRef(0)
@@ -207,13 +208,13 @@ function App() {
   }, [t])
 
   const toggle = useCallback(() => {
-    if (t.listening || mic === 'asking') return
+    if (t.listening || mic === 'asking' || task) return
     if (countIn) {count(0);return}
     hideIntro()
     if (t.playing) t.pause()
     else { unlock(); t.play() }
     update()
-  }, [t,mic,unlock,update,countIn,hideIntro])
+  }, [t,mic,unlock,update,countIn,hideIntro,task])
   const shift = useCallback((step: number) => {
     currentOctave.current = clamp(currentOctave.current + step, 3, 7)
     setOctave(currentOctave.current)
@@ -248,6 +249,7 @@ function App() {
       document.removeEventListener('fullscreenchange', fullscreen)
       document.removeEventListener('visibilitychange', visibility)
       window.removeEventListener('keydown', escape)
+      ++uploadId.current
       converter.cancel()
       listener.stop()
       coachMic.stop()
@@ -271,10 +273,35 @@ function App() {
   }
 
   function select(next: Song, fromList = false) {
+    if (task) cancelUpload()
     hideIntro()
     count(0)
     if (!fromList) queue.current = []
     stopEar()
+    if (next.kind === 'Audio' && next.backing && !next.bassReviewed) {
+      t.pause()
+      setPanel(null)
+      setError('')
+      setTask('Checking bass attacks')
+      const job = ++uploadId.current
+      void converter.reviewSaved(next).then(
+        reviewed => {
+          if (job !== uploadId.current) return
+          setTask('')
+          activate(reviewed,fromList)
+        },
+        () => {
+          if (job !== uploadId.current) return
+          setTask('')
+          activate(next,fromList)
+          setError('Could not check the backing. Loaded the saved notes unchanged.')
+        }
+      )
+      return
+    }
+    activate(next,fromList)
+  }
+  function activate(next:Song, fromList:boolean) {
     if (savedAuto.current !== undefined) {
       t.setAuto(savedAuto.current)
       savedAuto.current = undefined
@@ -293,6 +320,7 @@ function App() {
     setPan(next.kind==='Lesson' && narrow ? lessonRange(next)[1]:7)
     if (next.kind==='Lesson') { t.fingers=true; t.visualRevision++ }
     lib.played(next)
+    if (fromList && !document.hidden) t.play()
     update()
   }
   function startLesson(index:number) {
@@ -339,9 +367,8 @@ function App() {
   function runList(songs: Song[]) {
     if (!songs.length) return
     queue.current = songs.slice(1)
-    select(songs[0],true)
     unlock()
-    t.play()
+    select(songs[0],true)
   }
 
   useEffect(() => {
@@ -485,6 +512,15 @@ function App() {
     }
   }
 
+  const soloBacking = t.mix === 'Instruments'
+  const outputVolume = soloBacking ? t.instrumentVolume : t.pianoVolume
+  const outputName = soloBacking ? 'instruments' : 'piano'
+  function setBackingVolume(value:number) {
+    if (value > 0) previousBacking.current = value
+    t.setInstrumentVolume(value)
+    update()
+  }
+  const setOutputVolume = soloBacking ? setBackingVolume : setVolume
   function setVolume(piano: number) {
     if (piano > 0) previousVolume.current = piano
     t.setVolume(piano)
@@ -512,7 +548,7 @@ function App() {
   }
   const switchButton = (text: string, icon: ReactNode, active: boolean, action: () => void, title: string) =>
     <button type="button" className="mode" title={title} aria-pressed={active}
-      disabled={(live && text !== 'Labels') || (text==='Auto-play' && t.wait)} onClick={() => { action(); update() }}>{icon}{text}</button>
+      disabled={(live && text !== 'Labels') || (text==='Auto-play' && (t.wait || soloBacking))} onClick={() => { action(); update() }}>{icon}{text}</button>
 
   return <main style={{ '--left':t.colors[0], '--right':t.colors[1] } as CSSProperties} className={'studio' + (expanded ? ' expanded' : '')}
     onDragEnter={e => {
@@ -581,11 +617,12 @@ function App() {
           </button>
           <Timeline transport={t} song={song} seek={s => { t.seek(s); update() }} />
           <div className="mix flex items-center justify-end">
-            <button className="icon-button mute" title="Mute or restore piano" aria-label={t.pianoVolume ? 'Mute piano' : 'Unmute piano'}
-              onClick={() => setVolume(t.pianoVolume ? 0 : previousVolume.current)}>
-              {t.pianoVolume ? <Volume2 /> : <VolumeX />}
+            <button className="icon-button mute" title={'Mute or restore '+outputName}
+              aria-label={(outputVolume ? 'Mute ' : 'Unmute ')+outputName}
+              onClick={() => setOutputVolume(outputVolume ? 0 : (soloBacking ? previousBacking : previousVolume).current)}>
+              {outputVolume ? <Volume2 /> : <VolumeX />}
             </button>
-            <Slider name="Piano volume" value={t.pianoVolume} change={v => setVolume(v)} />
+            <Slider name={soloBacking ? 'Instrumental volume' : 'Piano volume'} value={outputVolume} change={setOutputVolume} />
             <span className="divider" />
             <button className="icon-button" title="Audio mixer" aria-label="Audio mixer"
               onClick={() => setPanel('Audio mixer')}><SlidersHorizontal /><span className="preset-name">{instrument?.preset ?? 'Grand Piano'}</span></button>
@@ -686,7 +723,7 @@ function App() {
         </div>
         <div className="modes flex items-center justify-end">
           {switchButton('Wait mode', <Hand />, t.wait, () => { if (t.ear) stopEar(); t.setWait(!t.wait) }, 'Wait for you to play each note or chord')}
-          {switchButton('Auto-play', <Keys />, t.auto && !t.wait, () => { savedAuto.current=undefined; t.setAuto(!t.auto) }, t.wait ? 'Paused while Wait mode is on' : 'Play the piano part automatically')}
+          {switchButton('Auto-play', <Keys />, t.auto && !t.wait && !soloBacking, () => { savedAuto.current=undefined; t.setAuto(!t.auto) }, t.wait ? 'Paused while Wait mode is on' : soloBacking ? 'Select Piano or Both to enable auto-play' : 'Play the piano part automatically')}
           {switchButton('Labels', <Type />, labels, () => setLabels(!labels), 'Show note names on the bars and piano')}
         </div>
       </section>
@@ -732,7 +769,7 @@ function App() {
           </div>
           <div>
             <div className="flex justify-between"><span>Instrumental volume</span><span>{Math.round(t.instrumentVolume*100)}%</span></div>
-            <Slider name="Instrumental volume" value={t.instrumentVolume} change={v=>{t.setInstrumentVolume(v);update()}}/>
+            <Slider name="Instrumental volume" value={t.instrumentVolume} change={setBackingVolume}/>
           </div>
           <p>Instruments plays the separated backing, including the bass and drums. Some vocals may remain. Mic Wait mode silences the backing.</p>
         </> : song.source ? <p>Choose Practice → Remove vocals to create an instrumental backing for this song.</p> :

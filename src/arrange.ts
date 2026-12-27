@@ -25,23 +25,35 @@ export function clean(notes: Note[], attacks = new Set<Note>()) {
   return out
 }
 
-// Weighted inter-onset histogram, folded into a useful practice tempo range.
+// Count recurring one-, two- and three-beat intervals. A stray bass onset
+// should not change both of the adjacent beat intervals into a new tempo.
 export function beatOf(notes: Note[]) {
-  const bins = new Float32Array(181)
-  let last = -1, count = 0
+  const times:number[] = []
+  const gaps = new Float64Array(601) // five milliseconds per bin, up to 3 s
   for (const n of notes) {
-    const gap = n.startTimeSeconds - last
-    if (gap < .075) continue
-    if (last >= 0 && gap < 2.4) {
-      let bpm = 60 / gap
-      while (bpm > 174) bpm /= 2
-      while (bpm < 62) bpm *= 2
-      for (let j = -3; j <= 3; j++) bins[Math.round(bpm) + j] += n.amplitude * (4 - Math.abs(j))
-      count++
+    const at = n.startTimeSeconds
+    if (at-(times.at(-1) ?? -Infinity) <= .06) continue
+    for (let i=times.length-1; i>=0; i--) {
+      const delta = at-times[i]
+      if (delta > 3) break
+      gaps[Math.round(delta*200)]++
     }
-    last = n.startTimeSeconds
+    times.push(at)
   }
-  return count < 2 ? .6 : 60 / bins.indexOf(Math.max(...bins))
+  if (times.length < 3) return .6
+  let best = 0, tempo = 100
+  for (let bpm=62; bpm<=174; bpm++) {
+    let score = 0
+    for (let beats=1; beats<=3; beats++) {
+      const bin = beats*12000/bpm
+      for (let i=Math.ceil(bin-13); i<=bin+13; i++)
+        score += gaps[i]*(1-Math.abs(i-bin)/13)/beats
+    }
+    // Break nearly tied subdivisions in favor of a comfortable practice pulse.
+    score *= 1-.002*Math.abs(bpm-110)
+    if (score > best) { best = score; tempo = bpm }
+  }
+  return 60/tempo
 }
 
 const keys = ['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B']

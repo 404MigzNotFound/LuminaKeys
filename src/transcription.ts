@@ -162,6 +162,70 @@ function removePartialTails(notes: Note[], pcm: Float32Array) {
   })
 }
 
+// A low string can cross the model threshold many times during one sustain.
+// Compare its complex amplitude on both sides of the split. The phase reference
+// is the proposed attack, so a sustained tone should agree across both windows.
+function bassAttack(pcm: Float32Array, midi: number, time: number) {
+  const hz = 440 * 2 ** ((midi-69)/12)
+  const center = Math.round(time*sampleRate)
+  const size = Math.round(clamp(3/hz,.047,.087)*sampleRate)
+  if (center < size || center+size > pcm.length) return true
+  function measure(multiple:number, offset:number) {
+    const step = 2*Math.PI*hz*multiple/sampleRate
+    const dx = Math.cos(step), dy = Math.sin(step)
+    let x = Math.cos(step*offset), y = Math.sin(step*offset)
+    let re = 0, im = 0, power = 0
+    for (let i=0; i<size; i++) {
+      const sample = pcm[center+offset+i] * (.5-.5*Math.cos(2*Math.PI*i/size))
+      re += x*sample
+      im += y*sample
+      power += sample*sample
+      const next = x*dx-y*dy
+      y = y*dx+x*dy
+      x = next
+    }
+    return { re, im, power, energy:re*re+im*im }
+  }
+  const before = measure(1,-size), after = measure(1,0)
+  const clear = after.energy > .004*size*after.power + 1e-9
+  if (clear && after.energy > 2.3*before.energy) return true
+  const reset = before.re*after.re+before.im*after.im <
+    .35*Math.sqrt(before.energy*after.energy)
+  if (clear && reset && after.energy > .52*before.energy) return true
+  // A bass with a weak fundamental often has a much clearer second partial.
+  // Require both bands to rise when the fundamental itself is steady.
+  if (clear && after.energy < 1.2*before.energy) return false
+  const harmonic = measure(2,0)
+  return harmonic.energy > .006*size*harmonic.power + 1e-9 &&
+    harmonic.energy > 3*measure(2,-size).energy
+}
+
+export function stabilizeBass(notes: Note[], pcm: Float32Array) {
+  const result: Note[] = []
+  const latest = new Map<number,{note:Note, onset:number}>()
+  for (const n of notes) {
+    const pitch = n.pitchMidi, at = n.startTimeSeconds
+    if (pitch >= 48) { result.push(n); continue }
+    const last = latest.get(pitch)
+    // Compare with the last fragment, not the start of a long merged note.
+    // Keep rests, deliberate rhythmic repeats and all independent chord tones.
+    if (last && at-endOf(last.note) <= .035 &&
+        (at-last.onset < .205 || n.durationSeconds < .14) &&
+        !bassAttack(pcm,pitch,at)) {
+      const held = last.note
+      held.durationSeconds = Math.max(endOf(held),endOf(n))-held.startTimeSeconds
+      held.amplitude = Math.max(held.amplitude,n.amplitude)
+      if (n.confidence !== undefined) held.confidence = Math.max(held.confidence ?? 0,n.confidence)
+      last.onset = at
+      continue
+    }
+    const note = {...n}
+    latest.set(pitch,{note,onset:at})
+    result.push(note)
+  }
+  return result
+}
+
 export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) {
   const attacks = new Set<Note>()
   const prior = new Map<number, Note>()
@@ -197,5 +261,6 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) 
     accepted.push(note)
     prior.set(note.pitchMidi,note)
   }
-  return removePartialTails(clean(accepted,attacks),pcm)
+  const notes = removePartialTails(clean(accepted,attacks),pcm)
+  return mixed ? stabilizeBass(notes,pcm) : notes
 }

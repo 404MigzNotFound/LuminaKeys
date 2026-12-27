@@ -1,6 +1,5 @@
 import { HIGH, LOW, MIDDLE, clamp, endOf, isBlack, lowerBound, nameOf, pianoPitch } from './music.ts'
 import { limitedMemory } from './device.ts'
-import type { Song } from './music.ts'
 import type { Transport } from './transport.ts'
 
 type Ctx = CanvasRenderingContext2D
@@ -58,7 +57,7 @@ export class Roll {
   private line = 0
   private keyHeight = 0
   private labels = true
-  private song?: Song
+  private targets?: Transport['targets']
   private ends: number[] = []
   private fade!: CanvasGradient
   private rim?: CanvasGradient
@@ -306,10 +305,10 @@ export class Roll {
       this.rim = undefined
     }
     this.byNote.clear()
-    if (song !== this.song) {
-      this.song = song
+    if (t.targets !== this.targets) {
+      this.targets = t.targets
       let end=0
-      this.ends=song.notes.map(n=>end=Math.max(end,endOf(n)))
+      this.ends=t.targets.map(n=>end=Math.max(end,endOf(n)))
       this.marker.clear()
       this.impacts.clear()
       this.beams.clear()
@@ -370,7 +369,7 @@ export class Roll {
         this.bar(c, p, line - gap - 32 - age * scale / 1000, line - gap)
       }
     } else {
-      const notes = song.notes
+      const notes = t.targets
       let first=0,last=this.ends.length
       while(first<last) { const j=(first+last)>>1; if(this.ends[j]<=time) first=j+1; else last=j }
       const until=lowerBound(notes,time+ahead+.00001)
@@ -403,7 +402,7 @@ export class Roll {
         const side = (n.hand ?? (n.pitchMidi < MIDDLE ? 'Left':'Right')) === 'Left' ? 0 : 1
         if (start <= time && !waiting && !t.wait && (!t.coaching || t.auto)) active.add(p)
         if (start <= time || waiting) this.byNote.set(p,side)
-        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.pitchMidi)
+        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi)
       }
 
     }

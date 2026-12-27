@@ -221,7 +221,7 @@ test('a rolled chord at quarter speed earns credit for each wait-mode key', () =
 })
 
 import { melody } from '../src/arrange.ts'
-import { candidate, frameTime, monoForPitch, refine } from '../src/transcription.ts'
+import { candidate, frameTime, monoForPitch, refine, stabilizeBass } from '../src/transcription.ts'
 
 test('stereo phase cancellation, silence and window timing are handled before transcription', () => {
   const samples = Float32Array.from({length:16000},(_,i)=>Math.sin(i*.1)*.25)
@@ -316,4 +316,104 @@ test('missing backing never routes an earlier upload to a media element', () => 
   assert.equal(t.mix,'Piano')
   t.play(0)
   assert.deepEqual(events.filter(e=>e[0]==='auto').map(e=>e[1]),[40,60,64,67])
+})
+
+test('a sustained bass survives chord transients without four false hammer strikes',()=>{
+  const rate=22050, pitch=30, hz=440*2**((pitch-69)/12)
+  const pcm=Float32Array.from({length:rate},(_,i)=>{
+    const t=i/rate
+    return .4*Math.sin(2*Math.PI*hz*t)*Math.exp(-t)+
+      (t>=.24 ? .3*Math.cos(2*Math.PI*523.25*t):0)
+  })
+  const notes=score([[pitch,.1,.12],[pitch,.24,.096],[72,.24,.38],[pitch,.34,.16],
+    [pitch,.5,.14],[pitch,.71,.11]]).notes
+  const original=structuredClone(notes)
+  const fixed=stabilizeBass(notes,pcm)
+  assert.deepEqual(fixed.map(n=>n.pitchMidi),[pitch,72,pitch])
+  assert.ok(Math.abs(endOf(fixed[0])-.64)<1e-6)
+  assert.deepEqual(notes,original)
+})
+
+test('independent fast bass strikes and real octave doublings remain in the score',()=>{
+  const rate=22050, hz=55
+  const pcm=Float32Array.from({length:rate},(_,i)=>{
+    const t=i/rate
+    return (t<.25 ? .16:.48)*Math.sin(2*Math.PI*hz*t+(t>=.4?Math.PI:0))
+  })
+  const notes=score([[33,.1,.15],[33,.25,.15],[45,.25,.55],[33,.4,.18]]).notes
+  assert.deepEqual(stabilizeBass(notes,pcm),notes)
+})
+
+test('legacy backing review is local, repeatable and skips manual edits',async()=>{
+  const { AudioTranscriber }=await import('../src/audioTranscriber.ts')
+  const converter=new AudioTranscriber()
+  const song={...score([[33,.1,.15],[33,.25,.12]]),kind:'Audio',
+    source:new Blob(['private']),backing:new Blob(['stem'])}
+  let calls=0
+  converter.decode=async (file,rate)=>{
+    assert.equal(file,song.backing)
+    calls++
+    return {numberOfChannels:1,getChannelData:()=>Float32Array.from(
+      {length:rate},(_,i)=>.34*Math.sin(2*Math.PI*55*i/rate))}
+  }
+  const cleaned=await converter.reviewSaved(song)
+  assert.equal(cleaned.notes.length,1)
+  assert.equal(cleaned.backing,song.backing)
+  assert.equal(await converter.reviewSaved(song),cleaned)
+  assert.equal(await converter.reviewSaved(cleaned),cleaned)
+  const edit={...song,kind:'Edit'}
+  assert.equal(await converter.reviewSaved(edit),edit)
+  assert.equal(song.notes.length,2)
+  assert.equal(calls,1)
+})
+
+test('recurring beats outweigh stray notes between triplet groups',()=>{
+  const rows=[]
+  for(let i=0;i<30;i++){
+    const t=i*60/105
+    rows.push([48,t,.27],[60,t+.009,.22],[64,t+.286,.19])
+    if(i%3===1) rows.push([35,t+.13,.09],[35,t+.2,.08])
+  }
+  assert.equal(Math.round(60/beatOf(score(rows,18).notes)),105)
+})
+
+test('compact lanes agree with gates across chord boundaries without modifying the full score',()=>{
+  const {t}=instrument()
+  const song=score([[60,0,.7],[25,.051,.8],[37,.091,.95],[37,.42,.19]])
+  const before=structuredClone(song.notes)
+  t.load(song)
+  assert.deepEqual(t.targets.map(n=>n.pitchMidi),[60,37,37])
+  assert.equal(t.targets[1].sourcePitch,25)
+  assert.ok(Math.abs(endOf(t.targets[1])-.42)<1e-6)
+  t.setFullRange(true)
+  assert.deepEqual(t.targets.map(n=>n.pitchMidi),[60,25,37,37])
+  assert.deepEqual(song.notes,before)
+  t.dispose()
+})
+
+test('switching piano in and out of a running backing never restarts the stem',ctx=>{
+  const original=globalThis.Audio
+  let starts=0, seeks=0, media
+  globalThis.Audio=class {
+    constructor(src){ this.src=src; media=this }
+    get currentTime(){return .35}
+    set currentTime(time){seeks++}
+    async play(){starts++}
+    pause(){}
+    load(){}
+    removeAttribute(){}
+  }
+  ctx.after(()=>{if(original)globalThis.Audio=original;else delete globalThis.Audio})
+  const {t,events}=instrument()
+  t.load({...score([[37,0,.8]]),backing:new Blob(['stem'])})
+  t.setMix('Instruments')
+  t.play()
+  t.setInstrumentVolume(0)
+  assert.equal(media.volume,0)
+  assert.equal(t.pianoVolume,.78)
+  t.setMix('Both')
+  assert.equal(events.filter(e=>e[0]==='auto').length,1)
+  t.setMix('Instruments')
+  assert.deepEqual([starts,seeks],[1,1])
+  t.dispose()
 })

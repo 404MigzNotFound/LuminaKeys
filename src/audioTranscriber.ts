@@ -1,6 +1,7 @@
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
-import { monoForPitch, sampleRate } from './transcription.ts'
+import { beatOf } from './arrange.ts'
+import { monoForPitch, sampleRate, stabilizeBass } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
 export class AudioTranscriber {
@@ -40,6 +41,21 @@ export class AudioTranscriber {
     src.connect(context.destination)
     src.start()
     return context.startRendering()
+  }
+
+  // Legacy scores already have a local stereo stem. Review it once per tab
+  // without rerunning either model or overwriting the stored score or edits.
+  private reviewed = new WeakMap<Song,Song>()
+  async reviewSaved(song:Song) {
+    if (song.kind !== 'Audio' || !song.backing || song.bassReviewed) return song
+    const cached = this.reviewed.get(song)
+    if (cached) return cached
+    const buffer = await this.decode(song.backing,sampleRate)
+    const pcm = monoForPitch(buffer.getChannelData(0),buffer.numberOfChannels>1 ? buffer.getChannelData(1) : undefined)
+    const notes = stabilizeBass(song.notes,pcm)
+    const updated = {...song,notes,beat:beatOf(notes),bassReviewed:true}
+    this.reviewed.set(song,updated)
+    return updated
   }
 
   private async withoutVoice(buffer: AudioBuffer, status: (message:string)=>void) {
@@ -94,6 +110,7 @@ export class AudioTranscriber {
     const song = songFromNotes(file.name.replace(/\.[^.]+$/, ''), backing ? 'Vocals removed' : 'Instrumental score',
       [],channels.duration,.6,'Audio',file,pcm)
     song.backing = backing
+    song.bassReviewed = !!backing
     status('Loading Basic Pitch')
     this.warm()
     const worker = this.worker!

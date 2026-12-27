@@ -25,7 +25,7 @@ Play when a bar reaches its matching key. The default colors are purple for left
 
 ## Yamaha C5 acoustic piano
 
-Open **Audio mixer** for Grand Piano, Soft Piano, Bright Piano or Cinematic Piano. The presets change how touch selects recorded dynamics and how much room reverb you hear. The mixer controls piano volume. Source audio stays out of the playback path, including when you reopen older uploads or play a playlist. MIDI velocity, pen pressure and where you touch a key affect how hard it plays. The upper end of a white key gives a softer strike.
+Open **Audio mixer** for Grand Piano, Soft Piano, Bright Piano or Cinematic Piano. The presets change how touch selects recorded dynamics and how much room reverb you hear. For mixed recordings, choose **Piano**, **Instruments** or **Both**. The main volume and mute controls follow the instruments when they play alone. The mixer keeps separate levels for the piano and the backing. The player never plays the original upload. MIDI velocity, pen pressure and where you touch a key affect how hard it plays. The upper end of a white key gives a softer strike.
 
 The [Salamander Grand Piano v3](https://archive.org/details/SalamanderGrandPianoV3) was recorded by Alexander Holm. We use the [FLAC edition remapped by kinwie](https://github.com/sfzinstruments/SalamanderGrandPiano) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Lumina Keys selects pitches and dynamic layers, trims silence and tails, fades and peak-matches them and encodes stereo MP3s. See [recording credits](public/credits.txt).
 
@@ -35,10 +35,11 @@ The bank has 84 sustained recordings (21 roots at four strengths), 21 key releas
 
 - **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It checks for stereo cancellation, combines overlapping analysis windows, refines attacks from local energy and filters weak harmonics and duplicate tails. MIDI import skips percussion channel 10.
 - **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode listens for your playing during an existing lesson without echoing the detected keys. Use headphones and play each note again for repeated pitches.
-- **Full score** opens by default for MP3 and WAV uploads. **Melody** follows one continuous part and spaces the attacks for practice. Switching preserves the playback position. Choose **Solo piano** to skip vocal separation. **Mixed recording** creates a separate instrumental backing that can be played alone or with the piano. Pitched singing or instruments can still contribute notes to the piano arrangement. These are estimates, not isolated studio stems or a verified score. For an older upload choose **Practice → Reanalyze audio as a new score** to run the updated detector without overwriting your saved version.
-- **Practice** shows estimated BPM and key. Choose both hands or one hand. Original keeps the score, Intermediate keeps the outer voices and Beginner selects a slower single line. Finger numbers are suggestions. The thumb is 1, the little finger is 5.
+- **Full score** opens by default for MP3 and WAV uploads. **Melody** follows one continuous part and spaces the attacks for practice. Switching preserves the playback position. Choose **Solo piano** to skip vocal separation. **Mixed recording** creates a separate instrumental backing that can be played alone or with the piano. The [Spleeter](https://github.com/deezer/spleeter) two-stem model runs locally before pitch detection. Only the instrumental stem goes to Basic Pitch. Some vocals can bleed through and some instruments can lose detail.
+- The detector checks changes in bass energy and phase before splitting a sustained note. Older mixed scores with a saved backing get this check in memory when opened. The saved score and manual edits stay unchanged. For older recordings without a backing, choose **Practice → Remove vocals and save a new full score**.
+- **Practice** shows estimated BPM and key. The tempo estimate looks for pulses over several beats and leaves the original note timing intact. Choose both hands or one hand. Original keeps the score, Intermediate keeps the outer voices and Beginner selects a slower single line. Finger numbers are suggestions. The thumb is 1, the little finger is 5.
 - **Edit notes** edits the full score. Change pitch, hand, fingering, onset, length and velocity, audition a pitch, add or delete notes and save a new song. Export MIDI uses the currently applied arrangement with tracks grouped by hand and channel. For imported MIDI, tempo changes, meter and CC64 sustain events are retained. Other controllers and pitch bends are omitted.
-- Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. For audio uploads the piano plays the original pitches from A0 to C8. The visual keyboard and practice targets fold notes outside C2 to C7 by octaves. Turn on **Full-range MIDI** to practice the original octaves with an external keyboard. Original pitches remain available for editing and export.
+- Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. For audio uploads the piano plays the original pitches from A0 to C8. The visual keyboard and practice targets fold notes outside C2 to C7 by octaves. Simultaneous octaves that land on the same compact key share one bar and one practice target. Turn on **Full-range MIDI** to practice the original octaves with an external keyboard. Original pitches remain available for editing and export.
 
 ## Practice and progress
 
@@ -52,7 +53,7 @@ Earn two XP per hit, one extra for Perfect and 50 more for reaching 25 correct n
 
 The Library keeps recent selections, favorites and ordered playlists. Imported files, their notes, edits and mic scores are saved in IndexedDB on the current browser. Progress and lists use local storage. Removing a song removes its local library entry and playlist references. Clearing site data can delete all local work. Export MIDI before moving devices.
 
-Use **Library → Save offline** on the published HTTPS site to cache all velocities and effects. Wait for **Saved offline** before disconnecting. The service worker caches the app, model and worker assets, and saves other samples on demand. Browser storage restrictions or eviction can remove these files. Offline mode requires a first online visit. A supported browser can install the site as a web app. Microphone and Web MIDI require permission on localhost or HTTPS.
+Use **Library → Save offline** on the published HTTPS site to cache all velocities, effects and vocal separation assets. Wait for **Saved offline** before disconnecting. The service worker caches the app, model and worker assets, and saves other samples on demand. Browser storage restrictions or eviction can remove these files. Offline mode requires a first online visit. A supported browser can install the site as a web app. Microphone and Web MIDI require permission on localhost or HTTPS.
 
 ## Build and deploy
 
@@ -62,12 +63,13 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | --- | --- |
 | `src/App.tsx`, `src/StudioPanels.tsx`, `src/styles.css`, `src/studio.css` | React studio, controls and responsive layout |
 | `src/piano.ts`, `src/scheduler.ts`, `src/transport.ts`, `src/inputs.ts` | Sampled instrument, playback clock and keyboard controllers |
-| `src/audioTranscriber.ts`, `src/pitch.worker.ts`, `src/listener.ts` | File and microphone analysis |
+| `src/audioTranscriber.ts`, `src/pitch.worker.ts`, `src/transcription.ts`, `src/listener.ts` | File and microphone analysis |
+| `src/stems.ts`, `src/stems.worker.ts`, `scripts/separator.py` | Stereo vocal separation and model conversion |
 | `src/music.ts`, `src/arrange.ts`, `src/midi.ts`, `src/practice.ts` | Demos, arrangements, file interchange and scoring |
 | `src/PianoCanvas.tsx`, `src/roll.ts` | Touch controls, cached keyboard and animation |
 | `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-GitHub Actions runs unit and browser tests, publishes the tested `dist` directory from `main` to GitHub Pages, checks the deployed HTML against the build and runs browser checks again on the public URL. Browser checks use real sampled voices, a generated stereo WAV with known pitches and onsets, the real AI model, and simulated microphone and MIDI inputs. Physical devices and room acoustics can vary.
+GitHub Actions runs unit and browser tests, publishes the tested `dist` directory from `main` to GitHub Pages, checks the deployed HTML against the build and runs browser checks again on the public URL. Browser checks use real sampled voices, a generated stereo WAV with known pitches and onsets, a speech and instrumental mixture with a measured bass and voice level, both inference models, and simulated microphone and MIDI inputs. Physical devices and room acoustics can vary.
 
 ### Verification
 
