@@ -131,3 +131,14 @@ test('a seek into pedal sustain prefetches the actual Yamaha layer for its chann
     assert.deepEqual(warm,[])
   }finally{t.dispose()}
 })
+
+import {exercise,transfer} from './transfer.mjs'
+import {verifyMidi} from './reference.mjs'
+test('transfer fixtures round-trip every simultaneous channel and pitch within two milliseconds',async()=>{
+  for(const spec of transfer){
+    const score=exercise(spec)
+    const original=structuredClone(score.notes)
+    await verifyMidi(score)
+    assert.deepEqual(score.notes,original)
+  }
+})

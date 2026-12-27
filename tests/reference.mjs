@@ -31,8 +31,13 @@ export function study(style='ballad', transpose=0, bpm=120, bars=3) {
 export async function verifyMidi(ref) {
   const song=await readMidi(new File([encodeMidi(ref)],'fixture.mid'))
   assert.equal(song.notes.length,ref.notes.length)
-  for(const [i,n] of ref.notes.entries()) {
-    const m=song.notes[i]
+  // MIDI serializes by track, so simultaneous left and right attacks
+  // need not come back in their input order. Match every occurrence on
+  // its exact pitch and channel in time order, including duplicates.
+  const order=(a,b)=>a.channel-b.channel || a.pitchMidi-b.pitchMidi || a.startTimeSeconds-b.startTimeSeconds
+  const actual=song.notes.slice().sort(order)
+  for(const [i,n] of ref.notes.slice().sort(order).entries()) {
+    const m=actual[i]
     assert.equal(m.pitchMidi,n.pitchMidi)
     assert.equal(m.channel,n.channel)
     assert.ok(Math.abs(n.startTimeSeconds-m.startTimeSeconds)<.002 && Math.abs(endOf(n)-endOf(m))<.002)
