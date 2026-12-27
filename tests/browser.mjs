@@ -32,6 +32,50 @@ function fixture() {
   return buf
 }
 
+
+// Mix a known bass part and stereo harmony under a public speech recording.
+// The fixture is made only in the test process and never enters the site.
+async function voiceMix() {
+  const speechURL = 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/a8d002cfd879315632a579e73f0148d06959de36/samples/jfk.wav'
+  const response = await fetch(speechURL,{signal:AbortSignal.timeout(30000)})
+  assert.ok(response.ok)
+  const input = Buffer.from(await response.arrayBuffer())
+  const data = input.indexOf('data')+8
+  assert.ok(data>=44 && input.readUInt16LE(22)===1 && input.readUInt16LE(34)===16)
+  const rate = input.readUInt32LE(24)
+  const buffer = fixture()
+  const speech = new Float32Array(4*44100), bass = new Float32Array(4*44100)
+  let peak=0
+  for(let i=0;i<speech.length;i++){
+    const at = (i/44100+1)*rate
+    const j = data+Math.floor(at)*2
+    speech[i] = input.readInt16LE(j)+(input.readInt16LE(j+2)-input.readInt16LE(j))*(at%1)
+    peak = Math.max(peak, Math.abs(speech[i]))
+  }
+  for(let i=0;i<speech.length;i++){
+    const t=i/44100
+    speech[i] *= .56/peak
+    const base=[110,130.8128,98,110][Math.floor(t)]
+    const phase = 2*Math.PI*base*(t%1)
+    bass[i]=.18*(Math.sin(phase)+.28*Math.sin(phase*2))*Math.exp(-1.2*(t%1))
+    for(let c=0;c<2;c++){
+      const index=44+4*i+2*c
+      const value=speech[i]+bass[i]+.25*buffer.readInt16LE(index)/32768
+      buffer.writeInt16LE(Math.round(32767*value),index)
+    }
+  }
+  return {buffer,speech,bass}
+}
+
+function projectedDb(wav,source) {
+  let corr=0, power=0
+  for(let i=0;i<source.length;i++){
+    corr+=source[i]*(wav.readInt16LE(44+4*i)+wav.readInt16LE(46+4*i))/65536
+    power+=source[i]*source[i]
+  }
+  return 20*Math.log10(Math.max(1e-8,Math.abs(corr/power)))
+}
+
 const { STUDIO_URL, EXPECTED_ENTRY } = process.env
 const server = STUDIO_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 4181, strictPort: true } })
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
@@ -42,6 +86,12 @@ try {
   await page.addInitScript(() => {
     window.c5Strikes = 0
     window.recordingPlays = 0
+    const objectURL = URL.createObjectURL
+    URL.createObjectURL = function(blob) {
+      if (blob.type==='audio/wav' && !(blob instanceof File)) window.backingBlob=blob
+      if (blob instanceof File && blob.type.startsWith('audio/')) throw new Error('Raw recording routed to the player')
+      return objectURL.call(this,blob)
+    }
     const playMedia = HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play = function (...args) {
       if (this.src.startsWith('blob:')) window.recordingPlays++
@@ -169,6 +219,10 @@ try {
   await page.getByRole('alert').waitFor()
   await button('Dismiss').click()
   console.log('Starting local transcription.')
+  await button('Upload audio').click()
+  const toggle = page.getByRole('switch',{name:'Remove vocals'})
+  assert.equal(await toggle.getAttribute('aria-checked'),'true')
+  await toggle.click()
   const transfer = await page.evaluateHandle(bytes => {
     const files = new DataTransfer()
     files.items.add(new File([new Uint8Array(bytes)], 'polyphony.wav', { type: 'audio/wav' }))
@@ -190,6 +244,8 @@ try {
     await button('Close').click()
     return new Midi(data).tracks.flatMap(track=>track.notes).sort((a,b)=>a.time-b.time)
   }
+  assert.equal(await button('Full score').getAttribute('aria-pressed'),'true')
+  await button('Melody').click()
   assert.equal(await button('Melody').getAttribute('aria-pressed'),'true')
   const simple = await exportNotes()
   const describe = notes => notes.map(n=>[n.midi, +n.time.toFixed(3), +n.duration.toFixed(3)])
@@ -221,6 +277,41 @@ try {
   await button('Pause').click()
   assert.equal(await page.evaluate(() => window.recordingPlays),0)
   console.log('Piano-only playback, transcription timing and melody selection passed.')
+  // With the separator on, assert that accompaniment, not the source file,
+  // reaches the player. Verify the exported score before switching sounds.
+  const example = await voiceMix()
+  await file.setInputFiles({name:'Vocal mix.wav',mimeType:'audio/wav',buffer:example.buffer})
+  await page.locator('h2:has-text("Vocal mix"), [role="alert"]').first().waitFor({timeout:180000})
+  assert.deepEqual(await page.getByRole('alert').allTextContents(),[])
+  assert.equal(await button('Full score').getAttribute('aria-pressed'),'true')
+  const backingNotes = await exportNotes()
+  console.log('Accompaniment score',JSON.stringify(describe(backingNotes)))
+  await button('Instrumental playback').click()
+  const isolated = Buffer.from(await page.evaluate(async()=>Array.from(new Uint8Array(await window.backingBlob.arrayBuffer()))))
+  assert.equal(isolated.length,example.buffer.length)
+  const voiceDb = projectedDb(isolated,example.speech)
+  const bassDb = projectedDb(isolated,example.bass)
+  console.log('Separation dB',JSON.stringify({ voiceDb,bassDb }))
+  assert.ok(voiceDb < -6 && bassDb > -4 && bassDb > voiceDb+6)
+  assert.ok(backingNotes.some(n=>n.midi===45) && backingNotes.some(n=>n.midi>=60))
+  const plays = await page.evaluate(()=>window.c5Strikes)
+  await button('Play').click()
+  await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Song position"]').value)>.35)
+  await button('Pause').click()
+  assert.equal(await page.evaluate(()=>window.recordingPlays),1)
+  assert.equal(await page.evaluate(()=>window.c5Strikes),plays)
+  await button('Audio mixer').click()
+  await button('Both').click()
+  await page.getByRole('slider',{name:'Instrumental volume'}).press('ArrowLeft')
+  await button('Close').click()
+  await button('Restart').click()
+  await button('Play').click()
+  await page.waitForFunction(count=>window.c5Strikes>count,plays)
+  await button('Pause').click()
+  await button('Instrumental playback').click()
+  assert.equal(await button('Instrumental playback').getAttribute('aria-pressed'),'false')
+  console.log('Voice attenuation, bass, upper voices and instrumental playback passed.')
+
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = async () => {
       const c = new AudioContext()
@@ -335,6 +426,8 @@ try {
   await page.waitForFunction(() => window.c5Strikes > 0)
   await file.setInputFiles({ name: 'Offline study.wav', mimeType:'audio/wav', buffer:fixture() })
   await page.getByRole('heading',{ name:'Offline study' }).waitFor({timeout:120000})
+  assert.equal(await button('Full score').getAttribute('aria-pressed'),'true')
+  await button('Instrumental playback').waitFor()
   await page.context().setOffline(false)
   assert.equal(await page.evaluate(() => window.recordingPlays),0)
   assert.deepEqual(errors, [])

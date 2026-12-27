@@ -139,7 +139,7 @@ progress { width:100%; height:8px; margin:10px 0 0; accent-color:var(--lilac); }
 .part-switch button[aria-pressed=true] { color:#fff; background:#6346b6; }
 .part-switch button:hover { color:white; }
 @media(max-width:880px), (max-height:560px) {
-  .part-switch + .legend { display:none; }
+  .roll-options:has(.part-switch) .legend { display:none; }
   .part-switch button { padding:5px 8px; font-size:12px; }
 }
 @media(max-width:420px) {
@@ -148,4 +148,23 @@ progress { width:100%; height:8px; margin:10px 0 0; accent-color:var(--lilac); }
 }
 @media(orientation:landscape) and (max-height:560px) {
   .instrument:has(.part-switch) .waiting { top:43px; }
+}
+
+.listen-part {
+  pointer-events:auto; display:flex; align-items:center; gap:7px; padding:7px 11px;
+  border-radius:9px; border:1px solid #3b4055; color:#e0dcef; font-size:13px; font-weight:550;
+  background:#171823eb;
+}
+.listen-part[aria-pressed=true] { color:#85efff; border-color:#358aa1; background:#123543; }
+.listen-part:hover { border-color:#8877b8; }
+@media(max-width:700px), (max-height:560px) {
+  .roll-options { gap:6px; }
+  .listen-part { padding:7px; }
+  .listen-part span { display:none; }
+}
+@media(max-width:490px) {
+  .stage-tools:has([aria-label="Show lower keys"]) .listen-part { display:none; }
+}
+@media(max-width:350px) {
+  .listen-part { display:none; }
 }

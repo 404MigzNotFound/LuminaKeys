@@ -134,7 +134,7 @@ export function LibraryPanel({ lib, song, art, select, upload, playlist, busy }:
       <button className="secondary" disabled={saving.endsWith('%') || saving === 'Preparing…'} onClick={()=>void offline()}>
         <CloudDownload/>{saving || 'Save offline'}</button>
     </div>
-    <p>Saved on this device. Offline mode includes all four piano layers and effects (about 20 MB).</p>
+    <p>Saved on this device. Offline mode includes the piano, vocal separator and note detector (about 70 MB).</p>
   </>
 }
 
@@ -193,7 +193,7 @@ export function Practice({ song, t, difficulty, hands, apply, listen, update, se
       {preview.notes.length ? 'Practice ' + preview.notes.length + ' notes' : 'No notes for this hand'}
     </button>
     {song.kind === 'Audio' ?
-      <p>Melody follows one line, with space between strikes. Full score keeps all detected notes. Check uncertain pitches in Edit notes.</p> :
+      <p>Full score keeps the bass, chords and lead. Melody is optional one-note practice. Use Edit notes to check uncertain pitches.</p> :
       <p>Beginner keeps one line. Intermediate keeps a bass and melody. Hand and finger assignments are suggestions.</p>}
     <div className="panel-unit">
       <Toggle name="Score my playing" value={t.coaching} detail="Perfect, Good, Early, Late or Miss" change={v=>{t.setCoach(v);update()}}/>
@@ -221,7 +221,7 @@ export function Practice({ song, t, difficulty, hands, apply, listen, update, se
     </div>
     <p>Editing uses the full score. MIDI exports the active arrangement.</p>
     {song.kind === 'Audio' && song.source && <button className="secondary w-full mt-4" onClick={reanalyze}>
-      <Sparkles/>Reanalyze audio as a new score</button>}
+      <Sparkles/>Remove vocals and save a new full score</button>}
     <button className="secondary w-full mt-4" onClick={()=>select(lessons[0])}><Sparkles/>Start beginner lessons</button>
   </>
 }
@@ -248,7 +248,8 @@ export function Editor({ song, time, save, audition }: {
   const patch = (change:Partial<Note>) => setNotes(all=>all.map((note,i)=>i===cursor?{...note,...change}:note))
   function commit() {
     const length = notes.reduce((max,n)=>Math.max(max,n.startTimeSeconds+n.durationSeconds),song.duration)
-    save(songFromNotes(title.trim(), 'Edited score', notes.slice(), length, song.beat, 'Edit', song.source))
+    save({ ...songFromNotes(title.trim(), 'Edited score', notes.slice(), length, song.beat, 'Edit', song.source),
+      backing:song.backing })
   }
   return <>
     <input className="search" value={title} maxLength={100} aria-label="Score title" onChange={e=>setTitle(e.target.value)}/>

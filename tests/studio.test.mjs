@@ -277,3 +277,35 @@ test('a stable overtone is discarded, an independently ending octave is preserve
   assert.deepEqual(refine(candidates,voice(true)).map(n=>n.pitchMidi),[57])
   assert.deepEqual(refine(candidates,voice(false)).map(n=>n.pitchMidi),[57,69])
 })
+
+import { separate, rate } from '../src/stems.ts'
+
+test('stereo overlap-add preserves bass, treble, timing and the last partial block', async () => {
+  const n=rate*2+91
+  const left=Float32Array.from({length:n},(_,i)=>.32*Math.cos(2*Math.PI*i*55/rate))
+  const right=Float32Array.from({length:n},(_,i)=>.1*Math.cos(2*Math.PI*i*15100/rate))
+  const updates=[]
+  const wav = await separate(left,right, async (input,frames)=>{
+    assert.equal(input.length,2*frames*1024)
+    return input.fill(1)
+  },value=>updates.push(value),128)
+  assert.ok(updates.length>1 && updates.at(-1)===1)
+  assert.equal(wav.byteLength,44+n*4)
+  const view=new DataView(wav)
+  for (let i=0;i<n;i++) {
+    assert.ok(Math.abs(view.getInt16(44+i*4,true)/32767-left[i])<.00005)
+    assert.ok(Math.abs(view.getInt16(46+i*4,true)/32767-right[i])<.00005)
+  }
+  const silent=await separate(left,right,async input=>input.fill(0),()=>{})
+  assert.ok(new Uint8Array(silent,44).every(x=>x===0))
+})
+
+test('missing backing never routes an earlier upload to a media element', () => {
+  const {t,events}=instrument()
+  const song={...score([[40,0,.6],[60,0,.6],[64,0,.6],[67,0,.6]]),kind:'Audio',source:new Blob(['song'])}
+  t.load(arrange(song,'Original','Both'))
+  t.setMix('Instruments')
+  assert.equal(t.mix,'Piano')
+  t.play(0)
+  assert.deepEqual(events.filter(e=>e[0]==='auto').map(e=>e[1]),[40,60,64,67])
+})

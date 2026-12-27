@@ -12,8 +12,10 @@ export interface Instrument {
   level?(): number
 }
 
-// Only the piano instrument is connected to playback. A saved File is analysis
-// input, never a media source. Score time is anchored to the monotonic clock.
+// A File is analysis input only. The optional media clock belongs exclusively
+// to the separated accompaniment, never to the original recording.
+export type Mix = 'Piano' | 'Instruments' | 'Both'
+
 export class Transport {
   song = demos[0]
   coach = new Coach()
@@ -43,8 +45,10 @@ export class Transport {
     this.visualRevision++
   }
   setEar(value: boolean) {
+    if (this.ear === value) return
     this.ear = value
     this.clearHands('ear:')
+    this.resumeClock(performance.now())
   }
   setSection(range?: [number,number]) {
     this.loopRegion = range
@@ -85,6 +89,61 @@ export class Transport {
   private sounding = new Map<number, number>()
   private recent = new Map<number, number>()
   private voice?: Instrument
+  private backing?: HTMLAudioElement
+  mix: Mix = 'Piano'
+  instrumentVolume = .7
+  onError = (_message:string) => {}
+
+  private get useBacking() {
+    return this.mix !== 'Piano' && !!this.backing && !this.ear
+  }
+  private releaseBacking() {
+    const player = this.backing
+    if (!player) return
+    this.backing = undefined
+    player.pause()
+    URL.revokeObjectURL(player.src)
+    player.removeAttribute('src')
+    player.load()
+  }
+  private syncBacking() {
+    const player = this.backing
+    if (!player) return
+    if (!this.useBacking || !this.playing || this.pending.size) {
+      player.pause()
+      return
+    }
+    player.playbackRate = this.speed
+    player.currentTime = this.time
+    void player.play().catch((error:DOMException)=>{
+      if (this.backing !== player || error.name==='AbortError') return
+      this.releaseBacking()
+      this.mix = 'Piano'
+      this.resumeClock(performance.now())
+      this.restoreSustains()
+      this.onError('Instrumental audio is unavailable. Switched to piano playback.')
+    })
+  }
+  setInstrumentVolume(value:number) {
+    this.instrumentVolume = clamp(value,0,1)
+    if (this.backing) this.backing.volume = this.instrumentVolume
+  }
+  setMix(mix:Mix) {
+    if (mix === this.mix) return
+    if (mix !== 'Piano' && !this.backing) {
+      const blob = this.song.backing
+      if (!blob) return
+      const player = new Audio(URL.createObjectURL(blob))
+      player.preservesPitch = true
+      player.volume = this.instrumentVolume
+      this.backing = player
+    }
+    const wasSolo = this.mix === 'Instruments'
+    this.mix = mix
+    if (mix === 'Instruments') this.silence()
+    else if (wasSolo) this.restoreSustains()
+    this.resumeClock(performance.now())
+  }
 
   connect(voice: Instrument) {
     this.voice = voice
@@ -99,6 +158,10 @@ export class Transport {
   load(song: Song) {
     this.pause()
     this.clearHands()
+    if (!song.backing || this.song.backing !== song.backing) {
+      this.releaseBacking()
+      this.mix = 'Piano'
+    }
     this.song = song
     this.loopRegion = undefined
     this.seek(0)
@@ -113,6 +176,7 @@ export class Transport {
   private resumeClock(now: number) {
     this.anchor = now
     this.offset = this.time
+    this.syncBacking()
   }
 
   play(now = performance.now()) {
@@ -127,6 +191,7 @@ export class Transport {
 
   pause() {
     this.playing = false
+    this.backing?.pause()
     this.silence()
   }
 
@@ -148,6 +213,7 @@ export class Transport {
     this.speed = clamp(value, .25, 1.25)
     this.anchor = performance.now()
     this.offset = this.time
+    if (this.backing) this.backing.playbackRate = this.speed
   }
 
   setAuto(on: boolean) {
@@ -166,7 +232,7 @@ export class Transport {
   }
 
   private sound(n: Note) {
-    if (!this.auto || endOf(n) <= this.time) return
+    if (this.mix === 'Instruments' || !this.auto || endOf(n) <= this.time) return
     const p = this.pitch(n)
     const lastEnd = this.sounding.get(p)
     if (lastEnd !== undefined) this.voice?.release(p, false)
@@ -239,7 +305,9 @@ export class Transport {
       const n = notes[this.preload++]
       this.voice?.prefetch?.(this.pitch(n),n.amplitude)
     }
-    const target = this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
+    const player = this.useBacking ? this.backing : undefined
+    const target = player ? (player.ended ? duration : player.currentTime)
+      : this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
     this.time = Math.min(target, stop)
     const limit = this.time >= stop ? stop - 1e-7 : this.time
     while (this.cursor < notes.length && notes[this.cursor].startTimeSeconds <= limit) {
@@ -254,6 +322,7 @@ export class Transport {
         this.recent.clear()
         if (this.pending.size) {
           this.time = n.startTimeSeconds
+          this.backing?.pause()
           this.silence()
           return
         }
@@ -281,5 +350,6 @@ export class Transport {
   dispose() {
     this.pause()
     this.clearHands()
+    this.releaseBacking()
   }
 }

@@ -19,6 +19,22 @@ for (let key = 36; key <= 96; key += 3) {
 }
 for (const action of ['U','D']) add('pedal' + action + '1', 'pedal-' + action, .85, .5)
 
+// CI converts the pinned public model. Local npm builds can reuse that
+// exact static distribution without installing Python or TensorFlow.
+const stems = 'public/stems-v1/'
+await mkdir(stems, {recursive:true})
+for (const filename of ['music.onnx','ort.wasm.min.mjs','ort-wasm-simd-threaded.mjs',
+  'ort-wasm-simd-threaded.wasm','ort-license.txt','ThirdPartyNotices.txt']) {
+  const path = stems+filename
+  if ((await stat(path).catch(()=>null))?.size) continue
+  const res = await fetch('https://404migznotfound.github.io/LuminaKeys/stems-v1/'+filename,
+    {signal:AbortSignal.timeout(120000)})
+  if (!res.ok || res.headers.get('content-type')?.includes('text/html'))
+    throw new Error('Failed to download ' + filename + ' from the Lumina Keys distribution.')
+  await writeFile(path+'.part',new Uint8Array(await res.arrayBuffer()))
+  await rename(path+'.part',path)
+}
+
 await mkdir(out, { recursive: true })
 await cp('node_modules/@spotify/basic-pitch/model', 'public', { recursive: true })
 const ready = out + 'bank.json'

@@ -149,16 +149,22 @@ export async function saveOffline(progress: (value: number) => void) {
   if (!bank.ok) throw new Error('Could not load the piano bank.')
   await cache.put(index, bank.clone())
   const { files } = await bank.json() as { files:string[] }
+  const stemCache = await caches.open('lumina:' + registration.scope + ':stems-v1')
+  const models = ['ort.wasm.min.mjs','ort-wasm-simd-threaded.mjs','ort-wasm-simd-threaded.wasm','music.onnx']
+  const jobs = [
+    ...files.map(name=>({ url:new URL(name,folder), target:cache })),
+    ...models.map(name=>({ url:new URL('stems-v1/'+name,registration.scope), target:stemCache })),
+  ]
   let next = 0, done = 0
   async function download() {
-    while (next < files.length) {
-      const url = new URL(files[next++],folder)
-      if (!await cache.match(url)) {
+    while (next < jobs.length) {
+      const {url,target} = jobs[next++]
+      if (!await target.match(url,{ignoreVary:true})) {
         const r = await fetch(url)
         if (!r.ok) throw new Error('One or more samples could not be saved.')
-        await cache.put(url,r)
+        await target.put(url,r)
       }
-      progress(Math.round(++done / files.length * 100))
+      progress(Math.round(++done / jobs.length * 100))
     }
   }
   await Promise.all(Array.from({length:4},download))

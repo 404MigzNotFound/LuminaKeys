@@ -3,6 +3,7 @@ const scope = self.registration.scope
 const prefix = 'lumina:' + scope
 const name = prefix + ':shell:' + revision
 const audio = prefix + ':c5-v1'
+const stems = prefix + ':stems-v1'
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(name)
   await cache.addAll(shell.map(file => new Request(new URL(file, scope), {cache: 'reload'})))
@@ -22,9 +23,9 @@ self.addEventListener('fetch', e => {
       if (!res.ok) throw new Error('Site unavailable')
       return res
     }).catch(async () => (await caches.open(name)).match(new URL('index.html', scope), {ignoreVary: true})))
-  } else if (file.startsWith('c5-v1/') || shell.includes(file)) {
+  } else if (file.startsWith('c5-v1/') || file.startsWith('stems-v1/') || shell.includes(file)) {
     e.respondWith((async () => {
-      const cache = await caches.open(file.startsWith('c5-v1/') ? audio : name)
+      const cache = await caches.open(file.startsWith('c5-v1/') ? audio : file.startsWith('stems-v1/') ? stems : name)
       // Crossorigin script/style requests can have a different Origin header
       // from install-time fetches. These scoped, static files never vary by user.
       const key = new URL(file, scope)

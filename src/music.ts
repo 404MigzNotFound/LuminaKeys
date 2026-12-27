@@ -18,6 +18,8 @@ export interface Song {
   beat: number
   peaks: number[]
   source?: File
+  // Only a model-generated instrumental stem can enter the backing player.
+  backing?: Blob
 }
 
 export const LOW = 36, HIGH = 96, MIDDLE = 60
