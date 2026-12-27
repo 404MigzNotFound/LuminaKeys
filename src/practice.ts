@@ -33,11 +33,12 @@ export class Coach {
     }
   }
   strike(notes: Note[], p: number, time: number, speed: number, now: number, waiting: boolean) {
-    const tolerance = .23 * speed
+    // Wait mode groups attacks up to 60 ms apart in score time, even at 0.25×.
+    const tolerance = waiting ? .060001 : .23 * speed
     let best = -1, delta = Infinity
     for (let i = Math.max(this.expired,lowerBound(notes,time - tolerance)); i < notes.length; i++) {
       const gap = (time - notes[i].startTimeSeconds) / speed
-      if (gap < -.231) break
+      if (notes[i].startTimeSeconds - time > tolerance) break
       if (!this.matched.has(i) && pianoPitch(notes[i].pitchMidi) === p && Math.abs(gap) < Math.abs(delta)) {
         best = i
         delta = gap

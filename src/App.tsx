@@ -157,6 +157,7 @@ function App() {
     // Prime the first acoustic notes without starting speaker playback.
     try {
       instrument ??= new Piano()
+      instrument.onStatus = update
       t.connect(instrument)
     } catch { setError('Web Audio is unavailable in this browser.') }
     const warm = window.setTimeout(() => {

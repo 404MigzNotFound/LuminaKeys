@@ -54,6 +54,7 @@ export class Piano implements Instrument {
   preset: Preset = 'Grand Piano'
   touch = .5
   ambience = .13
+  onStatus = () => {}
   failed = false
   get ready() { return [...this.cache.values()].some(e => e.layer > 0) }
   get sustained() { return this.pedals.size > 0 }
@@ -62,7 +63,9 @@ export class Piano implements Instrument {
     getContext().lookAhead = .012
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
-    for (const p of [45, 57, 63, 69, 72, 60, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96])
+    const warm = lowMemory() ? [45, 57, 63, 69, 72, 60] :
+      [45, 57, 63, 69, 72, 60, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96]
+    for (const p of warm)
       this.want(p + '-' + (p === 45 ? 11 : 8))
     this.want('pedal-D')
     this.want('pedal-U')
@@ -87,7 +90,8 @@ export class Piano implements Instrument {
 
   private want(name: string, urgent = false) {
     const loaded = this.cache.get(name)
-    if (loaded || this.closed || this.queued.has(name)) return loaded
+    if (loaded) { loaded.last = performance.now(); return loaded }
+    if (this.closed || this.pending.has(name) || (!urgent && this.queued.has(name))) return
     if (urgent) this.queued = new Set([name, ...this.queued])
     else this.queued.add(name)
     this.pump()
@@ -101,7 +105,9 @@ export class Piano implements Instrument {
       if (this.pending.has(key) || this.cache.has(key)) continue
       this.pending.add(key)
       ++this.busy
-      void this.decode(key).catch(() => { if (!this.closed) this.failed = true }).finally(() => {
+      void this.decode(key).catch(() => {
+        if (!this.closed && !this.failed) { this.failed = true; this.onStatus() }
+      }).finally(() => {
         this.pending.delete(key)
         --this.busy
         this.pump()
@@ -121,9 +127,11 @@ export class Piano implements Instrument {
     const samples = Array.from({length: layer ? 2 : 1}, () =>
       new Sampler({ urls: { [root]: pcm }, attack: .001, release: root < 55 ? .52 : .33,
         curve: 'exponential' }).connect(pan))
+    const first = layer > 0 && !this.ready
     this.cache.set(key, { root, layer, bytes: pcm.length * pcm.numberOfChannels * 4,
       samples, pan, last: performance.now(), busyUntil: 0 })
     this.trim()
+    if (first) this.onStatus()
   }
 
   private trim() {

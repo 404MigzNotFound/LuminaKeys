@@ -138,7 +138,10 @@ export type Library = ReturnType<typeof useLibrary>
 // saves the less common velocities and pedal effects for offline sessions.
 export async function saveOffline(progress: (value: number) => void) {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD) throw new Error('Offline mode needs the published site.')
-  const registration = await navigator.serviceWorker.ready
+  const registration = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<never>((_,reject) => window.setTimeout(() => reject(new Error('Offline setup timed out.')), 30000))
+  ])
   const folder = new URL('c5-v1/',registration.scope)
   const cache = await caches.open('lumina:' + registration.scope + ':c5-v1')
   const index = new URL('bank.json',folder)

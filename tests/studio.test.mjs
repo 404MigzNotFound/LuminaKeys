@@ -198,3 +198,16 @@ test('microphone coach advances wait mode without echoing detected notes', () =>
   t.setEar(false)
   assert.equal(t.held.size,0)
 })
+
+test('a rolled chord at quarter speed earns credit for each wait-mode key', () => {
+  const { t } = instrument()
+  t.load(score([[60,0,.3],[64,.06,.3]]))
+  t.setSpeed(.25)
+  t.setWait(true)
+  t.play(100)
+  t.press('C',60,.7,110)
+  t.press('E',64,.7,140)
+  assert.equal(t.pending.size,0)
+  assert.equal(t.coach.correct,2)
+  assert.equal(t.coach.errors,0)
+})

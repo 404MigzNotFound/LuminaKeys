@@ -11,7 +11,6 @@ export function useInputs(t: Transport, octave: RefObject<number>, shift: (step:
     function down(e: KeyboardEvent) {
       if (blocked || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return
       if (e.code === 'Space') {
-        if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
         e.preventDefault()
         if (!e.repeat) { unlock(); t.pedal('space', true) }
         return

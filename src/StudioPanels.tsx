@@ -28,13 +28,11 @@ function Toggle({ name, value, change, detail }: {
 }
 
 export function Sound({ piano, update }: { piano:Piano, update:()=>void }) {
-  const [ready,setReady] = useState(piano.ready)
   return <>
-    <h3 className="row-title">Yamaha C5 <small>{ready || piano.ready ? 'Acoustic samples' : piano.failed ? 'Synth fallback' : 'Loading samples…'}</small></h3>
+    <h3 className="row-title">Yamaha C5 <small>{piano.ready ? 'Acoustic samples' : piano.failed ? 'Synth fallback' : 'Loading samples…'}</small></h3>
     <div className="presets">{presets.map(p =>
       <button key={p} aria-pressed={piano.preset === p} onClick={() => {
         piano.setPreset(p)
-        setReady(piano.ready)
         update()
       }}>{p}</button>)}</div>
     {(['touch','ambience'] as const).map((k,i) =>
@@ -264,7 +262,10 @@ export function Editor({ song, time, save, audition }: {
         <option>Auto</option><option>Left</option><option>Right</option>
       </select></label>
       <label>Start (s)<input type="number" min={0} step={.01} value={+n.startTimeSeconds.toFixed(3)}
-        onChange={e=>patch({startTimeSeconds:clamp(Number(e.target.value),0,Math.max(0,song.duration-.05))})}/></label>
+        onChange={e=>{
+          const startTimeSeconds = clamp(Number(e.target.value),0,Math.max(0,song.duration-.05))
+          patch({ startTimeSeconds, durationSeconds: Math.min(n.durationSeconds,song.duration-startTimeSeconds) })
+        }}/></label>
       <label>Length (s)<input type="number" min={.05} step={.01} value={+n.durationSeconds.toFixed(3)}
         onChange={e=>patch({durationSeconds:clamp(Number(e.target.value),.05,Math.max(.05,song.duration-n.startTimeSeconds))})}/></label>
       <label>Velocity<input type="number" min={1} max={127} value={Math.round(n.amplitude*127)}

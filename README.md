@@ -1,57 +1,74 @@
 # Lumina Keys
 
-[Open Lumina Keys](https://404migznotfound.github.io/LuminaKeys/)
+[Open the piano studio](https://404migznotfound.github.io/LuminaKeys/)
 
-## Project file structure
+Learn from an MP3, WAV, MIDI file, microphone performance, or a built-in score. All transcription and playback run on your device. The public GitHub Pages build uses no paid API, account, external sample service or application backend.
 
-| File | Purpose |
+## Start playing
+
+Select **Library** to choose a song. The demos are beginner arrangements of Moonlight Sonata, Ode to Joy and Twinkle, Twinkle, Little Star. The first is a study transposed to A minor. For a guided start, choose **Progress → First five notes**.
+
+Play when a bar reaches its matching key. The default colors are purple for left hand and cyan for right hand. Imported recordings use an estimated hand split that can cross middle C. Tap the keys, play a MIDI keyboard or use the two chromatic computer rows.
+
+| Input | Action |
 | --- | --- |
-| `package.json`, `package-lock.json` | Commands and reproducible dependencies |
-| `src/App.tsx` | React studio, waveform, controls, dialogs and session library |
-| `src/audioTranscriber.ts`, `src/pitch.worker.ts` | Local decoding, mono resampling and Basic Pitch inference |
-| `src/PianoCanvas.tsx`, `src/roll.ts` | Pointer input, frame loop, falling notes and 61-key renderer |
-| `src/music.ts`, `src/transport.ts` | Demo arrangements, MIDI events, clock, practice gates and playback |
-| `src/piano.ts`, `src/inputs.ts`, `src/listener.ts` | Tone.js piano, computer keyboard, Web MIDI and microphone detection |
-| `src/styles.css`, `src/mark.svg`, `src/moon.svg` | Tailwind, responsive layout, logo and cover art |
-| `index.html`, `vite.config.ts`, `tsconfig.json` | Entry point, static assets and TypeScript configuration |
-| `tests/`, `.github/workflows/check.yml` | Node tests and production browser checks |
+| `Z S X D C V G B H N J M` | Lower octave starting at C3 |
+| `Q 2 W 3 E R 5 T 6 Y 7 U` | Upper octave starting at C4 |
+| `[` and `]` | Shift both rows. The keyboard covers C2 to C7 |
+| `P` | Play or pause |
+| Hold Space or MIDI CC64 | Sustain. Release to damp the strings |
+| Waveform | Drag to seek or use the arrow keys for one-second steps |
+| Speed | Choose 0.25× to 1.25×. Press the number to restore 1.00× |
+| Keyboard icon | See current mappings or enable Web MIDI |
+| Zoom and arrow buttons | Enlarge and move across the keyboard |
+| Sparkles | Customize both hand colors or toggle reactive effects |
 
-## Practice
+## Yamaha C5 acoustic piano
 
-Press Play to hear the opening study, or select the song title to switch to Ode to Joy or Twinkle, Twinkle, Little Star. The three demos use simplified arrangements. The Moonlight Sonata study is transposed to A minor. No audio download or AI inference is needed to play them.
+Open **Audio mixer** for Grand Piano, Soft Piano, Bright Piano or Cinematic Piano. The presets change how touch selects recorded dynamics and how much room reverb you hear. Adjust piano and original audio independently. MIDI velocity, pen pressure and where you touch a key affect how hard it plays. The upper end of a white key gives a softer strike.
 
-Purple notes are for your left hand. Cyan notes start at middle C (C4). Press a key where its bar meets the keyboard, then hold it for the length of the bar. Use a mouse, a touchscreen, a computer keyboard or a MIDI controller. Zoom and the arrow buttons let you reach individual keys on narrow screens.
+The [Salamander Grand Piano v3](https://archive.org/details/SalamanderGrandPianoV3) was recorded by Alexander Holm. We use the [FLAC edition remapped by kinwie](https://github.com/sfzinstruments/SalamanderGrandPiano) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Lumina Keys selects pitches and dynamic layers, trims silence and tails, fades and peak-matches them and encodes stereo MP3s. See [recording credits](public/credits.txt).
 
-| Control | Behavior |
+The bank has 84 sustained recordings (21 roots at four strengths), 21 key releases, 18 resonance recordings and two pedal sounds. Tone.js Sampler repitches neighboring notes. The engine loads the initial register first, anticipates upcoming notes and reuses decoded buffers across manual and tutorial playing. A lightweight synth covers cold starts and unavailable samples. The bank is about 19.5 MiB compressed. Decoded audio uses a larger working set with eviction of idle samples and lower memory targets on devices reporting 4 GB of RAM or less.
+
+## Learn and correct music
+
+- **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It combines overlapping analysis windows and filters short, weak detections and duplicate attacks. MIDI import skips percussion channel 10.
+- **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode instead listens for your playing during an existing lesson, muting the original track to reduce feedback. Use headphones and play each note again for repeated pitches.
+- **Practice** shows estimated BPM and key. Choose both hands or one hand. Original keeps the score, Intermediate keeps the outer voices and Beginner selects a slower single line. Finger numbers are suggestions. The thumb is 1, the little finger is 5.
+- **Edit notes** edits the full score. Change pitch, hand, onset, length and velocity, audition a pitch, add or delete notes and save a new song. Export MIDI uses the currently applied arrangement with one track per hand. Export preserves timing in seconds at a single tempo. It does not recreate controller automation or pitch bends.
+- Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. Out-of-range notes are folded by octaves for playback. Original pitches remain available for editing and export.
+
+## Practice and progress
+
+Wait mode pauses for the required pitches. You can enter a chord one note at a time. In free-time scoring, Perfect is within 45 ms, Good within 105 ms, and Early or Late within 230 ms. Misses include wrong or skipped notes. Wait mode accepts correct pitches at the gate without a timing penalty. Auto-play never earns hits.
+
+Set a section in seconds and press **Set loop**. Enable automatic speed increases to gain 0.05× after a take with at least 90% accuracy and three hits, capped at 1.25×. A scored song or loop with a hit saves a take when it finishes. Seeking starts a new attempt. Full-song mastery is the best score for the complete original arrangement with both hands.
+
+Earn two XP per hit, one extra for Perfect and 50 more for reaching 25 correct notes in a local calendar day. Every 250 XP adds a level. **Progress** includes streaks, achievements, five progressive lessons, personal bests and the latest 100 takes.
+
+## Local storage and offline use
+
+The Library keeps recent selections, favorites and ordered playlists. Imported files, their notes, edits and mic scores are saved in IndexedDB on the current browser. Progress and lists use local storage. Removing a song removes its local library entry and playlist references. Clearing site data can delete all local work. Export MIDI before moving devices.
+
+Use **Library → Save offline** on the published HTTPS site to cache all velocities and effects. Wait for **Saved offline** before disconnecting. The service worker caches the app, model and worker assets, and saves other samples on demand. Browser storage restrictions or eviction can remove these files. Offline mode requires a first online visit. A supported browser can install the site as a web app. Microphone and Web MIDI require permission on localhost or HTTPS.
+
+## Build and deploy
+
+Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch model and prepares the piano bank. With FFmpeg and libmp3lame installed, it converts a pinned revision of the FLAC recordings. Without FFmpeg, local builds reuse the compressed bank from the deployed site. The first build needs internet access.
+
+| Location | Purpose |
 | --- | --- |
-| Space, restart, repeat | Play or pause, return to the beginning, or loop the song |
-| Waveform | Drag to seek or use the left and right arrows to move by a second |
-| Speed | Choose 0.25× through 1.25×. Select the numeric value to return to 1.00× |
-| Wait mode | Stops for each chord and accepts the required notes in any order. Manual playing takes priority over Auto-play |
-| Auto-play | Sounds the tutorial notes when Wait mode is off. Manual keys always work |
-| Labels | Toggles note names on both the keys and the bars |
-| Audio mixer | Adjust the piano and original file independently. Demos and live sessions contain only note events |
-| Keyboard controls | View the current key map, change octaves, or connect a MIDI input |
+| `src/App.tsx`, `src/StudioPanels.tsx`, `src/styles.css`, `src/studio.css` | React studio, controls and responsive layout |
+| `src/piano.ts`, `src/transport.ts`, `src/inputs.ts` | Sampled instrument, playback clock and keyboard controllers |
+| `src/audioTranscriber.ts`, `src/pitch.worker.ts`, `src/listener.ts` | File and microphone analysis |
+| `src/music.ts`, `src/arrange.ts`, `src/midi.ts`, `src/practice.ts` | Demos, arrangements, file interchange and scoring |
+| `src/PianoCanvas.tsx`, `src/roll.ts` | Touch controls, cached keyboard and animation |
+| `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-The lower row `Z S X D C V G B H N J M` starts at C3. The upper row `Q 2 W 3 E R 5 T 6 Y 7 U` starts at C4. Each row advances by semitones. Use `[` and `]` to shift both rows by one octave. You can shift between notes of a waiting chord. The full piano spans C2 through C7.
+GitHub Actions runs unit and browser tests, publishes the tested `dist` directory from `main` to GitHub Pages, checks the deployed HTML against the build and runs browser checks again on the public URL. Browser checks use real sampled voices, a generated stereo WAV, the real AI model, and simulated microphone and MIDI inputs. Physical devices and room acoustics can vary.
 
-## Bring your own music
-
-Drop a WAV or MP3 anywhere in the studio, or choose Upload audio. The browser decodes it at 22,050 Hz, mixes it to mono and transfers the samples to a dedicated worker. [Spotify Basic Pitch](https://github.com/spotify/basic-pitch-ts) and TensorFlow.js produce pitch, onset, duration and velocity estimates. The app keeps the original MIDI pitches in memory and folds out-of-range notes by octaves for the 61-key performance. The original track follows the media clock with pitch preservation enabled. Clear solo instruments give the most reliable results. Dense mixes, drums and room noise can introduce extra notes.
-
-Live mic uses Web Audio spectral peaks, harmonic rejection and temporal smoothing. Play or hum, then press Stop to practice the detected notes. It can miss close pitches and octave doublings. The microphone stream is disconnected when you stop or hide the page. The app keeps up to five recent user lessons in memory. Reloading clears them. Audio stays in the browser.
-
-## Development and deployment
-
-GitHub Actions tests pushes and pull requests. Successful builds on `main` publish the tested `dist` folder to GitHub Pages. A separate job verifies the deployed HTML and runs the browser tests on the public site.
-
-Use Node.js 22.18 or later and npm. Microphone and MIDI access require localhost or HTTPS and a browser that supports the relevant device API. The piano uses two layers of Tone.js PolySynth voices. The renderer uses requestAnimationFrame and a cached canvas background. Frame rate depends on the device.
-
-Vite copies the model graph and its weight shards from the installed Basic Pitch package into the production output. Serve the entire `dist` directory together, including `model.json`, the weights and worker assets. Relative asset URLs support a repository subdirectory. No backend, API key or separate model server is required.
-
-The automated browser checks use a generated stereo WAV with the real model. Simulated input streams exercise device handling. Test with your own hardware to check room acoustics and device latency.
-
-### Verify the production build
+### Verification
 
 ```sh
 npm ci
@@ -62,7 +79,7 @@ npm run test:browser
 npm run preview
 ```
 
-### Install and run locally
+### Run locally
 
 ```sh
 git clone https://github.com/404MigzNotFound/LuminaKeys.git
