@@ -350,7 +350,9 @@ export function stereoEvidence(left:Float32Array, right:Float32Array) {
     difference+=(left[i]-right[i])**2
   }
   if (difference<.0005*energy+1e-9) return
-  return Float32Array.from(left,(x,i)=>x-right[i])
+  const side=new Float32Array(left.length)
+  for(let i=0;i<side.length;i++) side[i]=left[i]-right[i]
+  return side
 }
 
 // A kick drum may cross several bass keys on the way down. Test how
@@ -400,16 +402,20 @@ function restoreReleases(notes:Note[],pcm:Float32Array,joined:Set<Note>) {
   const result:Note[]=[]
   for(let i=notes.length-1;i>=0;i--){
     const n=notes[i],p=n.pitchMidi, end=endOf(n)
-    const limit=Math.min(next.get(p)??Infinity,pcm.length/sampleRate,end+.28)
+    // Bass and sustained inner parts can remain periodic far past a
+    // model dropout. Bound the search by the next actual attack.
+    const inner=p>=48 && p<65 && n.durationSeconds>.42
+    const follow=p<48 ? .64 : inner ? 1.25 : .28
+    const limit=Math.min(next.get(p)??Infinity,pcm.length/sampleRate,end+follow)
     next.set(p,n.startTimeSeconds)
-    if(joined.has(n) || n.lead || n.confidence===undefined || p<36 || p>84 || n.durationSeconds<.115 ||
-       limit-end<.05 || tonalSupport(pcm,n)<.025) {result.push(n);continue}
-    const size=Math.round(sampleRate*(p<48 ? .115 : .075))
+    if(joined.has(n) || n.lead || n.confidence===undefined || p<27 || p>84 || n.durationSeconds<(p<48?.095:.115) ||
+       limit-end<.05 || tonalSupport(pcm,n)<(inner?.008:.025)) {result.push(n);continue}
+    const size=Math.round(sampleRate*Math.min(n.durationSeconds,p<48 ? .115 : p<65 ? .105 : .075))
     const hz=440*2**((p-69)/12), w=2*Math.PI*hz/sampleRate
     const stride=Math.round(sampleRate*.04)
     const start=Math.round(end*sampleRate)-size
     if(start<0) {result.push(n);continue}
-    let lastX=0,lastY=0,prior=0,initial=0,until=end
+    let lastX=0,lastY=0,prior=0,initial=0,until=end,weak=0
     const cx=Math.cos(w),cy=Math.sin(w)
     for(let pos=start;pos+size<=limit*sampleRate;pos+=stride) {
       let x=0,y=0,power=0,c=Math.cos(w*pos),s=Math.sin(w*pos)
@@ -423,16 +429,19 @@ function restoreReleases(notes:Note[],pcm:Float32Array,joined:Set<Note>) {
         c=a
       }
       const value=x*x+y*y
-      if(value<.006*size*power+1e-8) break
+      // A loud overlying voice can mask a real partial. Require a
+      // coherent run over several hops for extensions at this lower SNR.
+      if(value<(inner?.00038:.006)*size*power+1e-8) break
+      if(value<.006*size*power) weak++
       if(pos===start) initial=value
-      else if(value<.13*initial || value<.34*prior || value>1.65*prior ||
-              x*lastX+y*lastY<.86*Math.sqrt(value*prior)) break
+      else if(value<(inner?.032:follow>.28?.078:.13)*initial || value<(inner?.235:.34)*prior || value>1.65*prior ||
+              x*lastX+y*lastY<(inner?.74:.86)*Math.sqrt(value*prior)) break
       lastX=x
       lastY=y
       prior=value
       until=Math.max(until,(pos+.76*size)/sampleRate)
     }
-    result.push(until-end>.045 ? {...n,durationSeconds:until-n.startTimeSeconds} : n)
+    result.push(until-end>(weak?.115:.045) ? {...n,durationSeconds:until-n.startTimeSeconds} : n)
   }
   return result.reverse()
 }

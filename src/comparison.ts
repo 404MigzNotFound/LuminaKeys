@@ -1,3 +1,4 @@
+import { decodeRecording } from './recording.ts'
 import { centered } from './evidence.ts'
 import { getContext } from 'tone'
 import captureURL from './capture.js?url&no-inline'
@@ -9,12 +10,13 @@ const rate = 16000
 // One weak decode for repeated comparisons. Memory pressure can release it.
 let cached:WeakRef<AudioBuffer>|undefined
 let last:WeakRef<File>|undefined
-async function originalBuffer(file:File) {
-  const previous=last?.deref()===file ? cached?.deref() : undefined
+let aligned=false
+async function originalBuffer(file:File,align:boolean) {
+  const previous=aligned===align && last?.deref()===file ? cached?.deref() : undefined
   if(previous) return previous
-  const decoder=new OfflineAudioContext(1,1,rate)
-  const decoded=await decoder.decodeAudioData(await file.arrayBuffer())
+  const decoded=await decodeRecording(file,rate,align)
   if(typeof WeakRef!=='undefined'){
+    aligned=align
     last=new WeakRef(file)
     cached=new WeakRef(decoded)
   }
@@ -76,7 +78,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
     }
   }
   warm(from)
-  const original = await originalBuffer(song.source)
+  const original = await originalBuffer(song.source,(song.analysisVersion??0)>=15)
   const reference = new Float32Array(length)
   const start = Math.round(rate*from)
   const channel=(i:number)=>original.getChannelData(i).subarray(start,start+length)

@@ -1,3 +1,4 @@
+import { decodeRecording } from './recording.ts'
 import { compactReference } from './analysis.ts'
 import { engine, revision, type Section } from './versions.ts'
 import { review, type Review } from './review.ts'
@@ -31,9 +32,8 @@ export class AudioTranscriber {
     this.reject = undefined
   }
 
-  private async decode(file: Blob, rate: number) {
-    const decoder = new OfflineAudioContext(2,1,rate)
-    const buffer = await decoder.decodeAudioData(await file.arrayBuffer())
+  private async decode(file: Blob, rate: number, align=true) {
+    const buffer = await decodeRecording(file,rate,align)
       .catch(() => { throw new Error('Cannot decode this audio. Try a different MP3 or WAV.') })
     if (buffer.numberOfChannels <= 2) return buffer
     const context = new OfflineAudioContext(2,buffer.length,rate)
@@ -47,7 +47,7 @@ export class AudioTranscriber {
   // Track the voice independently. No voice samples leave this worker path
   // or enter the instrumental player. Only timed pitches reach the sampler.
   private async vocalLine(source:File, bed:AudioBuffer, request:number,fresh=false) {
-    const original=await this.decode(source,sampleRate)
+    const original=await this.decode(source,sampleRate,fresh)
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     if(Math.abs(original.length-bed.length)>4) throw new Error('Original and backing durations differ. Reanalyze the original recording.')
     const reference=fresh ? compactReference(original.getChannelData(0),original.numberOfChannels>1 ? original.getChannelData(1) : undefined) : undefined
@@ -156,7 +156,7 @@ export class AudioTranscriber {
     const request=this.request
     status('Decoding section with context')
     const {rate,wav}=await import('./stems.ts')
-    const original=await this.decode(song.source,rate)
+    const original=await this.decode(song.source,rate,(song.analysisVersion??0)>=15)
     if(request!==this.request) throw new DOMException('Cancelled','AbortError')
     const start=Math.max(0,Math.floor((section[0]-4)*rate))
     const stop=Math.min(original.length,Math.ceil((section[1]+4)*rate))

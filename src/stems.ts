@@ -85,10 +85,12 @@ export async function separate(left:Float32Array,right:Float32Array, predict:Mas
       real[i] = samples[offset+i]*hann[i]
     fft(real,imag)
   }
+  const scratch=new Float32Array(2*block*bins)
   for (let base=0; base<total; base+=core) {
     const count = Math.min(core,total-base)
     const frames = Math.ceil((count+context*2)/64)*64
-    const magnitudes = new Float32Array(2*frames*bins)
+    const magnitudes = scratch.subarray(0,2*frames*bins)
+    magnitudes.fill(0)
     for (let c=0;c<2;c++) {
       for (let f=0;f<frames;f++) {
         const frame=base+f-context

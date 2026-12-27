@@ -85,6 +85,30 @@ function track(x:Float32Array) {
   return frames
 }
 
+// Fractional semitones live on a circle. Give each distinct key one
+// vote so a single long bent vowel cannot retune the whole performance.
+function tuningOf(frames:Frame[],floor:number) {
+  const groups=new Map<number,number[]>()
+  for(let i=2;i<frames.length-2;i++){
+    const f=frames[i]
+    if(!f.pitch || f.clarity<.9 || f.rms<2*floor ||
+       Math.max(Math.abs(f.pitch-frames[i-2].pitch),Math.abs(f.pitch-frames[i+2].pitch))>.11) continue
+    const key=Math.round(f.pitch)
+    if(!groups.has(key)) groups.set(key,[])
+    groups.get(key)!.push(f.pitch-key)
+  }
+  let a=0,b=0,count=0
+  for(const values of groups.values()) {
+    if(values.length<9) continue
+    const angle=2*Math.PI*median(values)
+    a+=Math.cos(angle)
+    b+=Math.sin(angle)
+    count++
+  }
+  const delta=Math.atan2(b,a)/(2*Math.PI)
+  return count>=4 && Math.hypot(a,b)>.83*count && Math.abs(delta)>.12 && Math.abs(delta)<.45 ? delta : 0
+}
+
 // Decode a pitch trajectory over the entire phrase. A new key must explain
 // several consecutive frames better than a held note. This keeps vibrato
 // and brief octave errors from turning into a run of unrelated attacks.
@@ -156,7 +180,7 @@ function follow(frames:Frame[],floor:number) {
 // Several simultaneous voices can have a common period an octave or two
 // below any audible fundamental. Check the actual energy of outliers before
 // choosing another octave. A real low note with a clear fundamental wins.
-function resolveRegister(notes:Note[],x:Float32Array,frames:Frame[]) {
+function resolveRegister(notes:Note[],x:Float32Array,frames:Frame[],tuning:number) {
   const middle=median(notes.map(n=>n.pitchMidi))
   for(const [index,n] of notes.entries()) {
     const first=Math.max(0,Math.round(n.startTimeSeconds/step))
@@ -170,7 +194,7 @@ function resolveRegister(notes:Note[],x:Float32Array,frames:Frame[]) {
     const energy=(pitch:number)=>{
       let best=0
       for(const bend of [-.35,0,.35]) {
-        const hz=440*2**((pitch+bend-69)/12)
+        const hz=440*2**((pitch+tuning+bend-69)/12)
         let a=0,b=0,power=0
         const factor=2*Math.cos(2*Math.PI*hz/rate)
         for(let i=0;i<samples;i++) {
@@ -245,7 +269,7 @@ function settleSlides(notes:VocalTone[]) {
 // bounded holes in established singing for consecutive short windows with
 // both an audible fundamental and a matching upper partial. Silence and
 // single resonances have no path through this second pass.
-function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number) {
+function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number,tuning:number) {
   if(line.length<12) return line
   const middle=median(line.map(n=>n.pitchMidi))
   const found:VocalTone[]=[]
@@ -273,7 +297,7 @@ function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number
       }
       const rms=Math.sqrt(total/width/.375)
       const energy=(p:number)=>{
-        const w=2*Math.PI*440*2**((p-69)/12)/rate
+        const w=2*Math.PI*440*2**((p+tuning-69)/12)/rate
         const coeff=2*Math.cos(w)
         let u=0,v=0
         for(const value of window) {
@@ -306,7 +330,7 @@ function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number
 // A frame can see a vowel before its attack. Find the last real closure
 // before the stable body. Never move a connected slide onto a fixed grid.
 export function vocalAttack(x:Float32Array,at:number,until:number) {
-  if(until-at<.1) return at
+  if(until-at<.075) return at
   const block=Math.round(.006*rate)
   const start=Math.round(at*rate)
   const power=(i:number)=>{
@@ -333,6 +357,11 @@ export function extractLead(x:Float32Array) {
   if(!levels.length) return []
   const strong=levels[Math.floor(.9*levels.length)]
   const floor=Math.max(.0025,strong*.065)
+  const tuning=tuningOf(frames,floor)
+  if(tuning) for(const frame of frames) {
+    if(frame.pitch) frame.pitch-=tuning
+    for(const peak of frame.alternates) peak.pitch-=tuning
+  }
   const path=follow(frames,floor)
   const line:VocalTone[]=[]
   const center=(i:number)=>(i*hop+width/2)/rate
@@ -368,8 +397,8 @@ export function extractLead(x:Float32Array) {
   // near-silent 12 ms closure, with stable pitch on both sides. Wide
   // windows alone miss this attack, especially in a quick repeated run.
   const closures=new Set<number>()
-  const narrow=(i:number)=>{
-    const mid=i*hop+width/2
+  const narrow=(i:number,shift=0)=>{
+    const mid=i*hop+width/2+shift
     let power=0
     for(let j=mid-33;j<mid+33;j++) power+=x[j]**2
     return Math.sqrt(power/66)
@@ -383,10 +412,19 @@ export function extractLead(x:Float32Array) {
     const dip=frames[i].rms
     // Count a fresh syllable at the same pitch only across an energy valley.
     const eligible=(i-start)*step>.12 && i+6<frames.length
-    const closure=eligible && path[i-5]===path[start] && path[i+5]===path[start] &&
-      frames[i-5].clarity>.75 && frames[i+5].clarity>.75 &&
-      narrow(i)<.12*Math.min(narrow(i-4),narrow(i+4)) &&
-      narrow(i)<=narrow(i-1) && narrow(i)<narrow(i+1)
+    // A syllable boundary may fall halfway between two pitch hops.
+    // Search a 2 ms grid within the hop. Only deep closures with the
+    // same periodic center on both sides can shorten the refractory time.
+    let closure=false
+    if(i-start>=8 && i+6<frames.length && path[i-4]===path[start] && path[i+4]===path[start] &&
+       frames[i-4].clarity>.77 && frames[i+4].clarity>.77) {
+      const edge=Math.min(narrow(i-4),narrow(i+4))
+      if(edge>floor && narrow(i)<edge*.65 && narrow(i)<=narrow(i-1) && narrow(i)<narrow(i+1)) {
+        let minimum=narrow(i)
+        for(let shift=-33;shift<=33;shift+=11) minimum=Math.min(minimum,narrow(i,shift))
+        closure=minimum<edge*.12
+      }
+    }
     if(closure) closures.add(i)
     const repeat=closure || (eligible && dip<=frames[i-1].rms && dip<frames[i+1].rms &&
       dip<.35*Math.min(frames[i-5].rms,frames[i+5].rms))
@@ -433,14 +471,15 @@ export function extractLead(x:Float32Array) {
   }
   line.push(...recovered)
   line.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
-  resolveRegister(line,x,frames)
+  resolveRegister(line,x,frames,tuning)
   for(const n of line) if(Math.abs((n.center??n.pitchMidi)-n.pitchMidi)>1.4) n.center=n.pitchMidi
-  const phrases=settleSlides(harmonicGaps(line,x,floor,strong))
+  const phrases=settleSlides(harmonicGaps(line,x,floor,strong,tuning))
   for(const [i,n] of phrases.entries()) {
     const prior=phrases[i-1]
     const end=endOf(n)
     const at=vocalAttack(x,n.startTimeSeconds,end)
     if(Math.abs(at-n.startTimeSeconds)<.003 || (prior && at<endOf(prior))) continue
+    if(at-n.startTimeSeconds>.007) n.onsetDip=0
     n.startTimeSeconds=at
     n.durationSeconds=end-at
     n.reason='Corrected · measured vocal attack'

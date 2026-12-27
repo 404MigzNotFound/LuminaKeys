@@ -34,14 +34,15 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
       keep.push(copy)
     }
     if(bottom) {
+      const bassAt=bottom.startTimeSeconds
       const same=lastBass && bottom.pitchMidi===lastBass.pitchMidi
-      const close=lastBass && at-lastBass.startTimeSeconds<beat*(sparse?.66:.41)
+      const close=lastBass && bassAt-lastBass.startTimeSeconds<beat*(sparse?.66:.41)
       if(!rich && lastBass && same && close && bottom.durationSeconds<beat*.42 &&
-        (bottom.confidence??1)<.59 && at-endOf(lastBass)<.06) {
+        (bottom.confidence??1)<.59 && bassAt-endOf(lastBass)<.06) {
         lastBass.durationSeconds=Math.max(endOf(lastBass),endOf(bottom))-lastBass.startTimeSeconds
       } else {
-        if(lastBass && endOf(lastBass)>at && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
-          lastBass.durationSeconds=Math.max(.025,at-lastBass.startTimeSeconds-.016)
+        if(lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
+          lastBass.durationSeconds=Math.max(.025,bassAt-lastBass.startTimeSeconds-.016)
         lastBass={...bottom,amplitude:bottom.amplitude*(bottom.pitchMidi<38?.84:.94)}
         keep.push(lastBass)
       }

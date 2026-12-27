@@ -59,6 +59,7 @@ export class Piano implements Instrument {
   private rings = new Set<number>()
   private requested = new Set<string>()
   private excerpt=new Map<string,Entry>()
+  private pinned=new Map<Entry,number>()
   fallbacks = 0
   missingSamples = 0
   get coverage() {
@@ -233,7 +234,7 @@ export class Piano implements Instrument {
     const order=[...this.cache].sort(([a,x],[b,y]) =>
       Number(this.requested.has(a))-Number(this.requested.has(b)) || x.last-y.last)
     for (const [key,e] of order) {
-      if (used.has(e) || now < e.busyUntil) continue
+      if (used.has(e) || this.pinned.has(e) || now < e.busyUntil) continue
       this.free(e)
       this.cache.delete(key)
       size -= e.bytes
@@ -274,7 +275,17 @@ export class Piano implements Instrument {
       required.set(key,Math.max(length,required.get(key)??0))
     }
     const entries=new Map<string,Entry>()
-    const jobs=[...required]
+    const borrowed=new Set<Entry>()
+    // Repeated comparisons can share the normal bank. Protect borrowed
+    // entries from eviction until the cancellation envelope has ended.
+    for(const key of required.keys()){
+      const entry=this.cache.get(key)
+      if(!entry) continue
+      entries.set(key,entry)
+      borrowed.add(entry)
+      this.pinned.set(entry,1+(this.pinned.get(entry)??0))
+    }
+    const jobs=[...required].filter(([key])=>!entries.has(key))
     let cursor=0,bytes=0
     const load=async()=>{
       while(cursor<jobs.length && !signal.aborted && !this.closed){
@@ -290,7 +301,18 @@ export class Piano implements Instrument {
     const release=()=>{
       if(this.excerpt===entries) this.excerpt=new Map()
       // Let the 8 ms cancellation envelope complete before detaching pans.
-      setTimeout(()=>{for(const e of entries.values())this.free(e);entries.clear()},60)
+      setTimeout(()=>{
+        for(const e of entries.values()){
+          if(!borrowed.has(e)) this.free(e)
+          else {
+            const count=(this.pinned.get(e)??1)-1
+            if(count) this.pinned.set(e,count)
+            else this.pinned.delete(e)
+          }
+        }
+        entries.clear()
+        if(!this.closed) this.trim()
+      },60)
     }
     if(signal.aborted || this.closed) {
       release()

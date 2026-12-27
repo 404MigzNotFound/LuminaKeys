@@ -1,9 +1,8 @@
 import { endOf, type Note, type Song } from './music.ts'
 import { chordsOf } from './harmony.ts'
 
-// Direct audio has no independent residual to cross-check. Only that
-// pipeline changed in revision 14. Mixed v13 saves remain current.
-export const engine=(separated:boolean)=>separated ? 13 : 14
+// A section revision keeps the surrounding score's analysis version.
+export const engine=(separated:boolean)=>separated ? 15 : 16
 export type Section=[number,number]
 export function versionLabel(song:Song) {
   if(song.section) return 'Section updated · '+song.section.map(n=>n.toFixed(1)).join('–')+' s'

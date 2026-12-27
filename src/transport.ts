@@ -302,6 +302,12 @@ export class Transport {
     this.gateCursor = lowerBound(this.targets,this.time)
     this.preload = this.cursor
     this.voice?.resetPhrase?.()
+    // The forward cursor excludes sustained notes that started before
+    // a seek. Warm these first, even while paused, at their true velocity.
+    if(this.voice?.prefetch) for(let i=0;i<this.cursor;i++) {
+      const n=this.song.notes[i]
+      if(endOf(n)>this.time) this.voice.prefetch(this.pitch(n),n.amplitude)
+    }
     this.warmPhrase()
     this.setCoach(this.coaching)
     this.resumeClock(now)

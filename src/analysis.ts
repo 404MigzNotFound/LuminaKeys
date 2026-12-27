@@ -1,3 +1,4 @@
+import { displacedBass, measuredAttack } from './partials.ts'
 import { clamp, endOf, lowerBound, type Note } from './music.ts'
 import type { Pulse } from './evidence.ts'
 
@@ -44,7 +45,19 @@ export function alignment(notes:Note[],pulses:Pulse[]):Alignment {
 // Full-rate piano and bass decisions always use the separated signal.
 export function compactReference(x:Float32Array,y:Float32Array=x) {
   const ref=new Int16Array(Math.floor(x.length/2))
-  for(let i=0;i<ref.length;i++) ref[i]=Math.round(clamp((x[2*i]+x[2*i+1]+y[2*i]+y[2*i+1])*.5,-2,2)*16383)
+  for(let j=0;j<ref.length;j+=1024){
+    const end=Math.min(j+1024,ref.length)
+    let power=0,cross=0
+    if(x!==y) for(let i=j*2;i<end*2;i++){
+      power+=x[i]**2+y[i]**2
+      cross+=x[i]*y[i]
+    }
+    // Match the polarity safeguard used by both pitch trackers without
+    // allocating a second full-length float signal.
+    const right=2*cross<-.65*power?x:y
+    for(let i=j;i<end;i++)
+      ref[i]=Math.round(clamp((x[2*i]+x[2*i+1]+right[2*i]+right[2*i+1])*.5,-2,2)*16383)
+  }
   return ref
 }
 type Signal=Float32Array|Int16Array
@@ -177,11 +190,11 @@ export function settleDecay(notes:Note[],pcm:Float32Array,pulses:Pulse[],referen
 // Test the complex phase of a sustained inner voice across a detector
 // dropout, even when the bass or lead strikes simultaneously. The test
 // fails closed on gaps, amplitude resets and independently moving tones.
-function coherent(x:Float32Array,pitch:number,left:number,right:number,mode:'normal'|'moving'|'octave'='normal') {
+function coherent(x:Float32Array,pitch:number,left:number,right:number,mode:'normal'|'moving'|'octave'|'masked'='normal') {
   const w=2*Math.PI*440*2**((pitch-69)/12)/rate
   const dx=Math.cos(w),dy=Math.sin(w)
-  const fast=mode==='moving', octave=mode==='octave'
-  const width=Math.floor(rate*(fast?.032:pitch<50?.145:.115))
+  const fast=mode==='moving', octave=mode==='octave',masked=mode==='masked'
+  const width=Math.floor(rate*(fast?.032:masked?.128:pitch<50?.145:.115))
   const a=Math.round(left*rate)-width, b=Math.round(right*rate)
   if(a<0 || b+width>x.length) return false
   let prior=0,px=0,py=0,first=0
@@ -198,10 +211,10 @@ function coherent(x:Float32Array,pitch:number,left:number,right:number,mode:'nor
     const power=re*re+im*im
     if(!j) first=power
     const dot=re*px+im*py
-    if(power<(fast?.026:octave?.008:.002)*width*sum+1e-9 ||
-       power<first*(octave?.29:.12) || power>first*1.65) return false
-    if(j && (power<prior*(octave?.4:.55) || power>prior*(octave?2.24:1.55) ||
-       dot<(fast?.82:.955)*Math.sqrt(prior*power))) return false
+    if(power<(fast?.026:octave?.008:masked?.00036:.002)*width*sum+1e-9 ||
+       power<first*(octave?.29:masked?.032:.12) || power>first*1.65) return false
+    if(j && (power<prior*(octave?.4:masked?.27:.55) || power>prior*(octave?2.24:1.55) ||
+       dot<(fast?.82:masked?.82:.955)*Math.sqrt(prior*power))) return false
     px=re;py=im;prior=power
   }
   return true
@@ -238,11 +251,18 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
     // The vocal separator can interpolate across a real closure, so keep
     // this check out of the separated path.
     if(reference===pcm && prev && p>=57 && p<=84 && !near && !independent &&
-       at-endOf(prev)<.095 && at-prev.startTimeSeconds<.36 && prev.durationSeconds>.065 &&
+       at-endOf(prev)<.095 && (at-prev.startTimeSeconds<.36 || (n.durationSeconds<.2 && at-prev.startTimeSeconds<.7)) && prev.durationSeconds>.065 &&
        n.durationSeconds>.085 && coherent(pcm,p,Math.min(at,endOf(prev)),at,'moving')) {
       prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
       prev.reason='Merged · continuous pitch across dropout'
       continue
+    }
+    if(prev && p<48 && confidence<.48 && n.durationSeconds<.28 && at-endOf(prev)<.085 &&
+       before.power>body.power && band(pcm,p+12,at+.012,width).share<.018) {
+      const step=ranked.slice(Math.max(0,i-5),i+6).find(m=>m!==n && m.pitchMidi<48 &&
+        Math.abs(m.pitchMidi-p)<=5 && m.pitchMidi!==p && Math.abs(m.startTimeSeconds-at)<.032 &&
+        (m.confidence??0)>.65)
+      if(step && displacedBass(pcm,n,step)) continue
     }
     // A model can predict a bass entrance early. Require an unsupported
     // fundamental across the entire candidate and a much stronger later
@@ -275,6 +295,15 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
        coherent(pcm,p,Math.min(at,endOf(prev)),at,'octave')) {
       prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
       prev.reason='Merged · sustained over bass octave'
+      continue
+    }
+    // A brief, faint reappearance can be the continuation of a masked
+    // chord. Follow the complex fundamental over the entire dropout.
+    if(prev && p>=48 && p<=64 && prev.durationSeconds>.42 && confidence<.58 &&
+       at-endOf(prev)<.56 && n.durationSeconds<.32 && !independent && !near &&
+       coherent(pcm,p,Math.min(at,endOf(prev)),at,'masked')) {
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · continuous masked chord'
       continue
     }
     if(prev && p>=42 && p<=82 && prev.durationSeconds>.19 && confidence<.66 &&
@@ -331,6 +360,28 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
         n.reason='Corrected · aligned transient'
       }
     }
+    const preceding=prior.get(n.pitchMidi)
+    const earliest=preceding?endOf(preceding):0
+    let start=measuredAttack(pcm,n,earliest)
+    // A steep rise out of silence is better localized in the broadband
+    // signal. Confirm the particular chord member in the first 40 ms.
+    if(Math.abs(start-at)<.007 && n.durationSeconds>.16) {
+      for(let k=Math.max(0,pulse-1);k<pulses.length && pulses[k].time<=at+.033;k++){
+        const h=pulses[k],t=h.time
+        if(h.noise || h.strength<7 || t<at-.068 || t<earliest || t<.04 ||
+          energy(pcm,t-.04,.036)>energy(pcm,t,.04)*.002) continue
+        const early=band(pcm,n.pitchMidi,t,.04),later=band(pcm,n.pitchMidi,t+.027,.07)
+        if(early.share>.016 && later.share>.012 && early.power>later.power*.11) {
+          start=t
+          break
+        }
+      }
+    }
+    if(Math.abs(start-n.startTimeSeconds)>.006 && band(pcm,n.pitchMidi,start,.064).share>.015) {
+      n.durationSeconds=endOf(n)-start
+      n.startTimeSeconds=start
+      n.reason='Corrected · measured pitch rise'
+    }
     prior.set(n.pitchMidi,n)
     result.push(n)
   }
@@ -340,6 +391,7 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
     const list=byPitch.get(n.pitchMidi)??[]
     list.push(n);byPitch.set(n.pitchMidi,list)
   }
+  for(const list of byPitch.values()) list.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   const counts:Record<string,number>={}
   for(const n of raw){
     const at=n.startTimeSeconds,p=n.pitchMidi

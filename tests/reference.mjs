@@ -74,6 +74,10 @@ const ms=arr=>arr.length ? +(1000*mean(arr)).toFixed(2) : null
 // One detection may satisfy only one reference. Sorted greedy matching per
 // pitch maximizes cardinality with a common symmetric tolerance.
 export function evaluate(expected,actual,tolerance=.09) {
+  const byTime=(a,b)=>a.startTimeSeconds-b.startTimeSeconds
+  expected=expected.slice().sort(byTime)
+  actual=actual.map(n=>({...n})).sort(byTime)
+  const offsetErrors=[],velocities=[]
   const free=new Set(actual), onset=[], signed=[], times=[], duration=[], missing=[]
   const distance=(n,m)=>Math.abs(n.startTimeSeconds-m.startTimeSeconds)
   for(const n of expected) {
@@ -82,6 +86,8 @@ export function evaluate(expected,actual,tolerance=.09) {
     free.delete(m)
     signed.push(m.startTimeSeconds-n.startTimeSeconds)
     times.push(n.startTimeSeconds)
+    offsetErrors.push(Math.abs(endOf(n)-endOf(m)))
+    if(Number.isFinite(n.amplitude+m.amplitude)) velocities.push([n.amplitude,m.amplitude])
     onset.push(distance(n,m));duration.push(Math.abs(n.durationSeconds-m.durationSeconds))
   }
   const hits=onset.length
@@ -106,7 +112,13 @@ export function evaluate(expected,actual,tolerance=.09) {
   const slope=spread ? times.reduce((s,x,i)=>s+(x-t)*(signed[i]-offset),0)/spread : null
   const length=expected.reduce((s,n)=>Math.max(s,endOf(n)),0)
   const thirds=[0,1,2].map(k=>ms(signed.filter((_,j)=>Math.floor(times[j]*3/length)===k)))
-  return {signedMs:ms(signed),medianMs:quantile(onset,.5),p95Ms:quantile(onset,.95),thirds,
+  const [x,y]=[0,1].map(k=>mean(velocities.map(v=>v[k])))
+  let xx=0,xy=0,yy=0
+  for(const [a,b] of velocities){xx+=(a-x)**2;xy+=(a-x)*(b-y);yy+=(b-y)**2}
+  const dynamics=xx*yy>1e-16 ? +(xy/Math.sqrt(xx*yy)).toFixed(4) : null
+  const velocityMAE=mean(velocities.map(([a,b])=>Math.abs(a-b)))
+  return {offsetMs:ms(offsetErrors),velocityMAE,dynamics,falsePositive:actual.length-hits,falseNegative:missing.length,
+    signedMs:ms(signed),medianMs:quantile(onset,.5),p95Ms:quantile(onset,.95),thirds,
     driftMsPerMinute:slope===null ? null : +(60000*slope).toFixed(2),
     hits,precision:hits/(actual.length||1),recall:hits/(expected.length||1),
     f1:2*hits/((actual.length+expected.length)||1),missing:missing.length,wrong,extra:unused.size,

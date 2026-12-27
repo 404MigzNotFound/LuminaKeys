@@ -15,14 +15,15 @@ export const chordName=(c:Chord)=>names[c.root]+c.quality+(c.bass===c.root?'':'/
 // spelling ambiguous shapes but never a requirement that bass equal root.
 function identify(notes:Note[],time:number,span:number,last?:Chord) {
   const weight=new Float64Array(12)
-  let low=Infinity, end=Infinity
+  let low=Infinity
+  const ends=new Float64Array(12)
   for(const n of notes) {
     const left=Math.max(n.startTimeSeconds,time),right=Math.min(endOf(n),time+span)
     if(right-left<.045 || (n.confidence??1)<.26) continue
     const pc=n.pitchMidi%12
     weight[pc]=Math.max(weight[pc],(right-left)/span*(n.confidence??1)*Math.sqrt(n.amplitude))
     low=Math.min(low,n.pitchMidi)
-    end=Math.min(end,endOf(n))
+    ends[pc]=Math.max(ends[pc],endOf(n))
   }
   const total=weight.reduce((a,b)=>a+b,0)
   if(weight.filter(w=>w>.035).length<3) return
@@ -39,6 +40,8 @@ function identify(notes:Note[],time:number,span:number,last?:Chord) {
       const score=coverage+(root===bass?.035:0)+(continuing?.045:0)-.012*intervals.length
       if(score>best) {
         best=score
+        // An incidental passing tone may release before the chord.
+        const end=Math.min(...intervals.map(i=>ends[(root+i)%12]))
         result={time,end,root,quality,bass,confidence:coverage}
       }
     }
