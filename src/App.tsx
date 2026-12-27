@@ -247,7 +247,7 @@ function App() {
     }
   }
   const waiting = t.playing && t.pending.size > 0
-  const activeNames = [...t.live.keys()].map(nameOf).join('  ·  ')
+  const activeNames = [...t.live.keys()].sort((a, b) => a - b).map(nameOf).join('  ·  ')
   const zoomPan = (step: number) => setPan(x => clamp(x + step, 0, 100))
   const switchButton = (text: string, icon: ReactNode, active: boolean, action: () => void, title: string) =>
     <button type="button" className="mode" title={title} aria-pressed={active}

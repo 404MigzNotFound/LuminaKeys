@@ -32,7 +32,7 @@ export function PianoCanvas({ transport: t, labels, unlock, onUpdate }: Props) {
       const signature = [t.song.title, t.time, t.playing, t.listening, ...t.held.values(), '/', ...t.pending].join(',')
       if (dirty || previousSong !== t.song || t.listening || t.held.size || (t.playing && !t.pending.size) || signature !== last) {
         view.draw(t, now)
-        if (dirty || now - lastUI > 45 || !t.playing || t.pending.size) {
+        if (dirty || now - lastUI > 45 || (!t.playing && !t.listening) || t.pending.size) {
           onUpdate()
           lastUI = now
         }
