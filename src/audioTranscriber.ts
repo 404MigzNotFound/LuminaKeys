@@ -5,7 +5,7 @@ import { beatOf } from './arrange.ts'
 import { monoForPitch, sampleRate, stabilizeBass, stabilizeChords } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
-const leadVersion = 5
+const leadVersion = 6
 export const needsReview = (song:Song) => song.kind==='Audio' && !!song.backing &&
   (!song.bassReviewed || song.leadVersion!==leadVersion)
 
@@ -78,7 +78,8 @@ export class AudioTranscriber {
     const pcm = monoForPitch(buffer.getChannelData(0),buffer.numberOfChannels>1 ? buffer.getChannelData(1) : undefined)
     const bed = song.accompaniment ?? song.notes.filter(n=>!n.lead)
     const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true)
-    const vocalLine = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : []
+    const vocalLine = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) :
+      song.vocalLine ?? song.notes.filter(n=>n.lead)
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const parts = scoreParts(accompaniment,vocalLine)
     const updated = {...song,...parts,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
@@ -104,6 +105,7 @@ export class AudioTranscriber {
         worker.onerror = fail
         worker.onmessageerror = fail
         worker.onmessage = ({data})=>{
+          if (request!==this.request) return
           if (data.failed) fail()
           else if (data.stereo) resolve(new Blob([data.stereo],{type:'audio/wav'}))
           else status('Separating vocals · ' + Math.round(100*data.progress) + '%')

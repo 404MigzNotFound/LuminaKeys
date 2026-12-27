@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { AudioTranscriber } from '../src/audioTranscriber.ts'
 import { downsampleVoice, residual, addLead } from '../src/lead.ts'
 import { separate } from '../src/stems.ts'
-import { joinWindow, refine, sampleRate as rate } from '../src/transcription.ts'
+import { joinWindow, refine, stabilizeChords, sampleRate as rate } from '../src/transcription.ts'
 import { arrange, beatOf, keyOf, withLead } from '../src/arrange.ts'
 import { endOf, songFromNotes } from '../src/music.ts'
 import { targetsFor } from '../src/practice.ts'
@@ -198,4 +198,34 @@ test('Both restores piano and ignores stale media rejection, current decode fail
     assert.equal(t.mix,'Piano')
     assert.equal(t.playing,true)
   } finally { t.dispose() }
+})
+
+test('an octave moving in lockstep with the bass is filtered only with matching decay',()=>{
+  const pair=[note(43,0,.89),note(55,0,.89)]
+  const audio=independent=>Float32Array.from({length:rate},(_,i)=>{
+    const t=i/rate
+    return .3*(wave(98,t)*Math.exp(-1.3*t)+.27*wave(196,t)*Math.exp(-(independent?2.7:1.3)*t))
+  })
+  assert.deepEqual(stabilizeChords(pair,audio(false)),[pair[0]])
+  assert.deepEqual(stabilizeChords(pair,audio(true)),pair)
+})
+
+test('a delayed upper chord fragment rejoins only across a continuous tone',()=>{
+  const pair=[note(74,0,.5),note(74,.585,.32)]
+  const audio=rest=>Float32Array.from({length:rate},(_,i)=>{
+    const t=i/rate
+    return rest && t>=.5 && t<.585 ? 0 : .3*wave(587.33,t)*Math.exp(-2*t)
+  })
+  assert.equal(stabilizeChords(pair,audio(false)).length,1)
+  assert.deepEqual(stabilizeChords(pair,audio(true)),pair)
+})
+
+test('review retains previously recovered lead when the original file is missing',async()=>{
+  const converter=new AudioTranscriber()
+  const voice=lead(61,.2)
+  const song={...score([note(39,0),voice]),backing:new Blob(['bed']),bassReviewed:true,leadVersion:4}
+  converter.decode=async()=>channel(new Float32Array(rate))
+  const updated=await converter.reviewSaved(song)
+  assert.deepEqual(updated.vocalLine,[voice])
+  assert.equal(updated.notes.length,2)
 })

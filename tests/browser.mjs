@@ -341,7 +341,12 @@ try {
   const bassDb = projectedDb(isolated,example.bass)
   console.log('Separation dB',JSON.stringify({ voiceDb,bassDb }))
   assert.ok(voiceDb < -6 && bassDb > -4 && bassDb > voiceDb+6)
-  assert.ok(backingNotes.some(n=>n.midi===45) && backingNotes.some(n=>n.midi>=60))
+  const mixChords=[[45,60,67],[48,64,71],[43,67,74],[45,69,76]]
+  const mixHits=mixChords.reduce((count,chord,i)=>count+chord.filter(m=>
+    backingNotes.some(n=>n.midi===m && Math.abs(n.time-i)<.09)).length,0)
+  console.log('Separated pitch and onset matches',mixHits,'/ 12, total events',backingNotes.length)
+  assert.equal(mixHits,12)
+  assert.equal(backingNotes.length,12,'no octave ghosts, early bass fragments or repeated chord tails')
   const sustainedBass = backingNotes.filter(n=>n.midi===45 && n.time<.99)
   assert.equal(sustainedBass.length,1,'one sustained bass key under speech')
   assert.ok(sustainedBass[0].duration>.8)

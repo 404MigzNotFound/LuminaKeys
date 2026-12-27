@@ -202,6 +202,23 @@ function newAttack(pcm: Float32Array, midi: number, time: number, gap:number) {
     return { re, im, power, energy:re*re+im*im }
   }
   const before = measure(1,-size), after = measure(1,0)
+  if (midi>=48 && gap>.025) {
+    // For a longer model dropout, require the fundamental to continue
+    // through the entire missing interval, including both boundaries.
+    const missing=Math.round(sampleRate*gap)
+    if(center<missing+size) return true
+    let previous=measure(1,-missing-size)
+    const steps=Math.ceil((missing+size)/(size/3))
+    for(let i=1;i<=steps;i++){
+      const current=measure(1,-Math.round((missing+size)*(1-i/steps)))
+      if(previous.energy<.004*size*previous.power+1e-9 ||
+         current.energy<.004*size*current.power+1e-9 ||
+         current.energy<.52*previous.energy || current.energy>1.45*previous.energy ||
+         current.re*previous.re+current.im*previous.im<.93*Math.sqrt(current.energy*previous.energy)) return true
+      previous=current
+    }
+    return false
+  }
   if (midi>=48) {
     // Midrange chord tones need positive continuity evidence. The windows
     // span several periods of nearby pitches to limit cross-talk.
@@ -277,6 +294,51 @@ function unpitched(n:Note, pcm:Float32Array, support:number) {
     tonalSupport(pcm,{...n,pitchMidi:n.pitchMidi+12})<.015
 }
 
+// A weak octave that follows the bass envelope and phase throughout
+// a long note is likely a partial. Keep independent octaves, even quiet
+// ones, if the two attacks, releases or decays diverge.
+function lockedOctave(n:Note, bass:Note, pcm:Float32Array) {
+  const start=Math.max(n.startTimeSeconds,bass.startTimeSeconds)
+  const duration=Math.min(endOf(n),endOf(bass))-start
+  if (duration<.4 || Math.abs(endOf(n)-endOf(bass))>.16) return false
+  const size=Math.round(.1*sampleRate)
+  const omega=2*Math.PI*440*2**((bass.pitchMidi-69)/12)/sampleRate
+  let ratio=0, phase=0
+  for (let frame=0;frame<4;frame++) {
+    const offset=Math.round((start+.012+frame*(duration-.13)/3)*sampleRate)
+    if (offset+size>pcm.length) return false
+    let x=0,y=0,u=0,v=0,power=0
+    for (let j=0;j<size;j++) {
+      const s=pcm[offset+j]*(.5-.5*Math.cos(2*Math.PI*j/size))
+      const c=Math.cos(omega*j), d=Math.sin(omega*j)
+      x+=s*c
+      y+=s*d
+      u+=s*(2*c*c-1)
+      v+=s*2*c*d
+      power+=s*s
+    }
+    const base=x*x+y*y, top=u*u+v*v
+    if (base<.06*size*power+1e-8 || top<.002*base || top>.14*base) return false
+    const angle=Math.atan2(v,u)-2*Math.atan2(y,x)
+    if (!frame) { ratio=top/base; phase=angle }
+    else if(Math.cos(angle-phase)<.94 || Math.abs(top/base/ratio-1)>.36) return false
+  }
+  return true
+}
+
+function removeLockedOctaves(notes:Note[],pcm:Float32Array) {
+  return notes.filter((n,i)=>{
+    if (n.lead || n.pitchMidi>59 || n.pitchMidi<33 || n.durationSeconds<.4) return true
+    let first=i
+    while(first>0 && n.startTimeSeconds-notes[first-1].startTimeSeconds<.045) first--
+    for(let j=first;j<notes.length && notes[j].startTimeSeconds-n.startTimeSeconds<.045;j++){
+      const bass=notes[j]
+      if (!bass.lead && bass.pitchMidi===n.pitchMidi-12 && lockedOctave(n,bass,pcm)) return false
+    }
+    return true
+  })
+}
+
 export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false) {
   const result:Note[]=[]
   const last=new Map<number,{note:Note, at:number}>()
@@ -287,7 +349,14 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false) {
     if(p<48 || p>84 || n.lead) { result.push(n); continue }
     const prev=last.get(p)
     const gap=prev ? at-endOf(prev.note) : Infinity
-    if(prev && at-prev.at<.205 && gap<=.025 &&
+    // A detector sometimes anticipates the next bass note with a short
+    // fragment that only contains leakage from the preceding chord.
+    if(prev && gap<=.025 && prev.note.durationSeconds<.13 && n.durationSeconds>.2 &&
+       tonalSupport(pcm,prev.note)<.025 && tonalSupport(pcm,n)>.16 &&
+       tonalSupport(pcm,{...prev.note,pitchMidi:p+12})<.065) {
+      prev.note.durationSeconds=0
+    } else if(prev && at-prev.at<.7 && gap<=.1 &&
+       (at-prev.at<.27 || gap>.025 || n.durationSeconds<.14) &&
        !newAttack(pcm,p,at,gap)) {
       const held=prev.note
       held.durationSeconds=Math.max(endOf(held),endOf(n))-held.startTimeSeconds
@@ -300,7 +369,7 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false) {
     last.set(p,{note,at})
     result.push(note)
   }
-  return result
+  return removeLockedOctaves(result.filter(n=>n.durationSeconds>0),pcm)
 }
 
 export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) {
