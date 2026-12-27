@@ -6,6 +6,11 @@ import type { Note } from './music.ts'
 // model operations and frees the backend, even during a long CPU inference.
 let model: Promise<BasicPitch>
 async function prepare(url: string) {
+  // TF.js 3's browser scheduler uses window.postMessage to poll WebGL fences.
+  // A worker has its own timers and no Window or document.
+  tf.env().platform.setTimeoutCustom = (callback, delay) => {
+    self.setTimeout(() => callback(), delay)
+  }
   await tf.ready()
   const detector = new BasicPitch(url)
   await detector.model
@@ -55,6 +60,10 @@ async function analyze(pcm: Float32Array) {
   }
   postMessage({ notes })
 }
+
+self.addEventListener('unhandledrejection', () => {
+  postMessage({ error: 'Audio analysis stopped unexpectedly. Please retry the file.' })
+})
 
 self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array }>) => {
   if (event.data.model) {
