@@ -100,6 +100,12 @@ export class Piano implements Instrument {
     })
   }
 
+  monitor(node:AudioWorkletNode) {
+    this.limiter.connect(node)
+    node.connect(getContext().rawContext.destination)
+    return () => { this.limiter.disconnect(node); node.disconnect() }
+  }
+
   unlock() { return start() }
   volume(v: number) { this.output.gain.rampTo(v, .025) }
   setRoom(v: number) {

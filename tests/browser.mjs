@@ -281,6 +281,21 @@ try {
   console.log('Piano-only playback, transcription timing and melody selection passed.')
   // With the separator on, assert that accompaniment, not the source file,
   // reaches the player. Verify the exported score before switching sounds.
+  await button('Practice').click()
+  await button('Capture piano').click()
+  const clip=page.getByRole('link',{name:'Download comparison'})
+  await clip.waitFor({timeout:25000})
+  const wav=Buffer.from((await clip.getAttribute('href')).split(',')[1],'base64')
+  const size=(wav.length-44-16000)/2
+  const rms=(start,end)=>{
+    let sum=0
+    for(let i=start;i<end;i+=2) sum+=wav.readInt16LE(i)**2
+    return Math.sqrt(2*sum/(end-start))
+  }
+  assert.ok(rms(44,44+size)>400 && rms(44+size+16000,wav.length)>400)
+  assert.equal(rms(44+size,44+size+16000),0)
+  console.log('Original and captured piano are audible on either side of the A/B gap.')
+  await button('Close').click()
   const example = await voiceMix()
   await file.setInputFiles({name:'Vocal mix.wav',mimeType:'audio/wav',buffer:example.buffer})
   await page.locator('h2:has-text("Vocal mix"), [role="alert"]').first().waitFor({timeout:180000})

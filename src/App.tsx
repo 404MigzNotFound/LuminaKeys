@@ -749,7 +749,7 @@ function App() {
       </>}
       {panel === 'Choose a song' && <LibraryPanel song={song} lib={lib} art={s=><Art song={s}/>} select={s=>select(s)}
         playlist={runList} busy={!!task} upload={()=>openUpload()}/>}
-      {panel === 'Practice' && <Practice reanalyze={()=>void upload(song.source,true)} song={song} t={t} hands={hands} difficulty={difficulty} apply={apply}
+      {panel === 'Practice' && <Practice piano={instrument} reanalyze={()=>void upload(song.source,true)} song={song} t={t} hands={hands} difficulty={difficulty} apply={apply}
         update={update} listen={v=>void listen(v)} select={s=>select(s)} edit={()=>setPanel('Edit notes')}
         download={()=>void import('./midi.ts').then(m=>m.exportMidi(t.song))}/>}
       {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}

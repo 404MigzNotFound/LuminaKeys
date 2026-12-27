@@ -1,0 +1,105 @@
+import { getContext } from 'tone'
+import captureURL from './capture.js?url&no-inline'
+import { Scheduler } from './scheduler.ts'
+import type { Piano } from './piano.ts'
+import type { Song } from './music.ts'
+
+const rate = 16000
+
+// Export a short, local A/B reference. Never feed the original to the main
+// transport or a recording service. Both excerpts share the same time span.
+function comparisonWav(reference:Float32Array, piano:Float32Array) {
+  const gap = rate/2
+  const samples = 2*piano.length+gap
+  const buf = new ArrayBuffer(44+2*samples)
+  const view = new DataView(buf)
+  const tag = (pos:number,value:string) => {
+    for(let i=0;i<value.length;i++) view.setUint8(pos+i,value.charCodeAt(i))
+  }
+  tag(0,'RIFF')
+  view.setUint32(4,buf.byteLength-8,true)
+  tag(8,'WAVEfmt ')
+  view.setUint32(16,16,true)
+  view.setUint16(20,1,true)
+  view.setUint16(22,1,true)
+  view.setUint32(24,rate,true)
+  view.setUint32(28,rate*2,true)
+  view.setUint16(32,2,true)
+  view.setUint16(34,16,true)
+  tag(36,'data')
+  view.setUint32(40,samples*2,true)
+  function write(data:Float32Array, at:number) {
+    let peak=.01
+    for (const x of data) peak=Math.max(peak,Math.abs(x))
+    for (let i=0;i<data.length;i++) {
+      const fade=Math.min(1,i/80,(data.length-i)/80)
+      view.setInt16(44+2*(at+i),Math.round(30000*fade*data[i]/peak),true)
+    }
+  }
+  write(reference,0)
+  write(piano,piano.length+gap)
+  return new Blob([buf],{type:'audio/wav'})
+}
+
+export async function compare(piano:Piano,song:Song,from:number,until:number,signal:AbortSignal) {
+  if (!song.source) throw new Error('Missing original recording')
+  const duration = Math.min(8,until-from,song.duration-from)
+  const length = Math.round(duration*rate)
+  const ctx=getContext()
+  await piano.unlock()
+  signal.throwIfAborted()
+  await ctx.addAudioWorkletModule(captureURL)
+  for (const n of song.notes) {
+    if (n.startTimeSeconds>=from+duration) break
+    if (n.startTimeSeconds+n.durationSeconds>from) piano.prefetch(n.pitchMidi,n.amplitude)
+  }
+  const decoder = new OfflineAudioContext(1,1,rate)
+  const original = await decoder.decodeAudioData(await song.source.arrayBuffer())
+  const reference = new Float32Array(length)
+  const start = Math.round(rate*from)
+  for (let c=0;c<original.numberOfChannels;c++) {
+    const channel = original.getChannelData(c).subarray(start,start+length)
+    for (let i=0;i<channel.length;i++) reference[i]+=channel[i]/original.numberOfChannels
+  }
+  signal.throwIfAborted()
+  const scheduler = new Scheduler()
+  const node = ctx.createAudioWorkletNode('lumina-capture',{
+    outputChannelCount:[1],processorOptions:{start:piano.clock()+.012,duration}
+  })
+  const detach = piano.monitor(node)
+  let timer=0
+  let abort=()=>{}
+  let samples:Float32Array
+  try {
+    samples=await new Promise<Float32Array>((resolve,reject)=>{
+      abort=()=>reject(new DOMException('Cancelled','AbortError'))
+      signal.addEventListener('abort',abort,{once:true})
+      node.port.onmessage=e=>resolve(e.data)
+      node.onprocessorerror=()=>reject(new Error('Capture failed'))
+      timer=window.setTimeout(()=>reject(new Error('Capture timed out')),duration*1000+4000)
+      scheduler.start(piano,song,from,1,from+duration)
+    })
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort',abort)
+    scheduler.cancel()
+    detach()
+    node.port.close()
+  }
+  const offline = new OfflineAudioContext(1,length,rate)
+  const buffer = offline.createBuffer(1,samples.length,ctx.sampleRate)
+  buffer.getChannelData(0).set(samples)
+  const src = offline.createBufferSource()
+  src.buffer=buffer
+  src.connect(offline.destination)
+  src.start()
+  const take = (await offline.startRendering()).getChannelData(0)
+  if (!take.some(x=>Math.abs(x)>.0001)) throw new Error('Silent section')
+  const wav = comparisonWav(reference,take)
+  return new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>resolve(String(reader.result))
+    reader.onerror=()=>reject(reader.error)
+    reader.readAsDataURL(wav)
+  })
+}

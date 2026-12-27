@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, ChevronRight, CloudDownload, Download, Heart, ListMusic, Play, Plus,
   Sparkles, Trash2, Trophy, Upload } from 'lucide-react'
@@ -174,8 +174,49 @@ export function Progress({ lib, song, select }: { lib:Library, song:Song, select
   </>
 }
 
-export function Practice({ song, t, difficulty, hands, apply, listen, update, select, edit, download, reanalyze }: {
-  song:Song, t:Transport, difficulty:Difficulty, hands:Hands,
+function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Piano}) {
+  const [clip,setClip]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const current=useRef<AbortController | undefined>(undefined)
+  useEffect(()=>{
+    setClip('')
+    setError('')
+    setBusy(false)
+    return ()=>current.current?.abort()
+  },[song,from,to])
+  async function record() {
+    const run=current.current=new AbortController()
+    setBusy(true)
+    setClip('')
+    setError('')
+    try {
+      await piano.unlock()
+      const {compare}=await import('./comparison.ts')
+      const result=await compare(piano,song,from,to,run.signal)
+      if (!run.signal.aborted) setClip(result)
+    } catch {
+      if (!run.signal.aborted) setError('Could not capture piano audio. Check the piano volume and choose a section with notes.')
+    } finally {
+      if (!run.signal.aborted) setBusy(false)
+    }
+  }
+  return <div className="panel-unit">
+    <h3 className="row-title">Compare by ear <small>{clock(from)} – {clock(Math.min(from+8,to))}</small></h3>
+    <p>Capture up to 8 seconds of the selected piano arrangement at normal speed. The comparison plays your original, including vocals, then the piano. It stays on this device.</p>
+    <button className="secondary w-full" disabled={to-from<.25 || !song.notes.length}
+      onClick={()=>{if (busy) {current.current?.abort();setBusy(false)} else void record()}}>
+      {busy?'Cancel capture':'Capture piano'}</button>
+    {error && <p role="alert">{error}</p>}
+    {clip && <>
+      <audio aria-label="Original then piano" controls className="w-full" src={clip}/>
+      <a className="secondary w-full" href={clip} download={'Piano comparison '+from.toFixed(1)+'.wav'}><Download/>Download comparison</a>
+    </>}
+  </div>
+}
+
+export function Practice({ song, t, piano, difficulty, hands, apply, listen, update, select, edit, download, reanalyze }: {
+  song:Song, t:Transport, piano?:Piano, difficulty:Difficulty, hands:Hands,
   apply:(level:Difficulty, hands:Hands)=>void, listen:(on:boolean)=>void, update:()=>void,
   select: SelectSong, edit:()=>void, download:()=>void, reanalyze:()=>void
 }) {
@@ -219,6 +260,7 @@ export function Practice({ song, t, difficulty, hands, apply, listen, update, se
       <button className="secondary" disabled={!t.loopRegion} onClick={()=>{t.loop=false;t.setSection();update()}}>Clear loop</button>
     </div>
     {t.loop && t.loopRegion && <p>Looping {t.loopRegion[0].toFixed(2)} to {t.loopRegion[1].toFixed(2)} seconds.</p>}
+    {song.source && piano && !t.ear && <Compare song={preview} from={a} to={b} piano={piano}/>}
     <div className="panel-actions mt-5">
       <button className="secondary" onClick={edit}><ListMusic/>Edit notes</button>
       <button className="secondary" onClick={download}><Download/>Export MIDI</button>
