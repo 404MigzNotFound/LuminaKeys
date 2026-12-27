@@ -1,3 +1,4 @@
+import { sustain } from './sustain.ts'
 import { displacedBass, measuredAttack } from './partials.ts'
 import { clamp, endOf, lowerBound, type Note } from './music.ts'
 import type { Pulse } from './evidence.ts'
@@ -224,7 +225,7 @@ function coherent(x:Float32Array,pitch:number,left:number,right:number,mode:'nor
 // every pre-filter observation for the editor, even when the player omits it.
 export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[],reference:Signal=pcm) {
   const timing=alignment(raw,pulses)
-  const ranked=settleDecay(cleaned,pcm,pulses,reference)
+  const ranked=sustain(settleDecay(cleaned,pcm,pulses,reference),pcm)
   const result:Note[]=[]
   const byPitch=new Map<number,Note[]>()
   const prior=new Map<number,Note>()

@@ -2,13 +2,15 @@ import { endOf, type Note, type Song } from './music.ts'
 import { chordsOf } from './harmony.ts'
 
 // A section revision keeps the surrounding score's analysis version.
-export const engine=(separated:boolean)=>separated ? 17 : 18
+export const engine=(separated:boolean)=>separated ? 19 : 20
 export type Section=[number,number]
 export function versionLabel(song:Song) {
-  if(song.section) return 'Section updated · '+song.section.map(n=>n.toFixed(1)).join('–')+' s'
-  if(song.kind==='Edit') return 'Manual edit'
   const current=engine(!!song.backing)
-  return song.analysisVersion===current ? 'Current analysis · v'+current : 'Older analysis · refresh available'
+  const version=song.analysisVersion ? 'v'+song.analysisVersion : 'unversioned'
+  const status=song.analysisVersion===current ? 'Current analysis · '+version :
+    'Older analysis · '+version+' · refresh available (v'+current+')'
+  if(song.section) return 'Section updated · '+song.section.map(n=>n.toFixed(1)).join('–')+' s · Outside section · '+status
+  return song.kind==='Edit' ? 'Manual edit' : status
 }
 
 export function revision(previous:Song,fresh:Song,section?:Section,offset=0):Song {
@@ -38,7 +40,7 @@ export function revision(previous:Song,fresh:Song,section?:Section,offset=0):Son
   if(!notes.some(n=>n.startTimeSeconds>=a && n.startTimeSeconds<b)) throw new Error('No verified attacks in this section. Try a wider range.')
   const bed=splice(previous.accompaniment??previous.notes.filter(n=>!n.lead),fresh.accompaniment??fresh.notes.filter(n=>!n.lead))
   const vocalLine=notes.filter(n=>n.lead)
-  return {...previous,...identity,section,notes,kind:'Edit',originKind:'Audio',id:undefined,
+  return {...previous,...identity,selection:undefined,section,notes,kind:'Edit',originKind:'Audio',id:undefined,
     detected:splice(previous.detected??previous.notes,fresh.detected??fresh.notes),
     instruments:bed,accompaniment:bed,vocalLine,tracked:undefined,chords:chordsOf(bed,previous.beat)}
 }

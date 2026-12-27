@@ -172,7 +172,7 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
       if(prev && n.startTimeSeconds<endOf(prev)-.001 && prev.pitchMidi===n.pitchMidi) continue
       if(prev && next && n.durationSeconds<.18 && gap(prev,n)<.035 && gap(n,next)<.035 &&
         prev.pitchMidi===next.pitchMidi && Math.abs(n.pitchMidi-prev.pitchMidi)===1 &&
-        (n.confidence??1)<.9 && n.amplitude<=prev.amplitude) extend(prev,n)
+        (n.confidence??1)<.9 && n.amplitude<prev.amplitude*.91) extend(prev,n)
       else out.push(n)
     }
     return out
@@ -246,7 +246,11 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
       }
       continue
     }
-    if(prev && entered && Math.abs(before)===1 &&
+    // A repeated chromatic turn can be as fast as vibrato. Compare
+    // measured pitch centers before discarding its middle key.
+    const centered=Math.abs((n.center??n.pitchMidi)-n.pitchMidi)<.2 &&
+      (n.spread??1)<.3 && (n.confidence??0)>.83 && (n.strength??0)>.24
+    if(prev && entered && Math.abs(before)===1 && !centered &&
        ((n.durationSeconds<.165 && moving) || (linked && before===-after && n.durationSeconds<.18))) {
       extend(prev,n)
       continue

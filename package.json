@@ -23,6 +23,7 @@
     "@fontsource-variable/geist": "^5.2.5",
     "@spotify/basic-pitch": "1.0.1",
     "@tensorflow/tfjs": "3.21.0",
+    "@tensorflow/tfjs-backend-wasm": "3.21.0",
     "@tonejs/midi": "2.0.28",
     "lucide-react": "0.544.0",
     "react": "^19.2.0",

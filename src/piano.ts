@@ -149,9 +149,10 @@ export class Piano implements Instrument {
     const loaded = this.cache.get(name)
     if (loaded) { loaded.last = performance.now(); return loaded }
     if (this.closed || this.pending.has(name) || (this.retryAt.get(name)??0)>performance.now()) return
+    if(priority!=='background') this.queued.delete(name)
     if (priority === 'strike') this.upcoming = new Set([name, ...this.upcoming])
     else if (priority === 'phrase') this.upcoming.add(name)
-    else this.queued.add(name)
+    else if(!this.upcoming.has(name)) this.queued.add(name)
     this.pump()
   }
 
@@ -476,7 +477,11 @@ export class Piano implements Instrument {
     }
     const blend = [.37,.59,.79].findIndex(x=>Math.abs(x-v)<.025)
     if (blend>=0 && this.voices.size<limit*.65 && this.scheduled.size<limit) {
-      const lo=this.cache.get(root+'-'+dynamics[blend]), hi=this.cache.get(root+'-'+dynamics[blend+1])
+      const layerAt=(i:number)=>{
+        const name=root+'-'+dynamics[i]
+        return (!manual ? this.excerpt.get(name) : undefined) ?? this.cache.get(name)
+      }
+      const lo=layerAt(blend),hi=layerAt(blend+1)
       if (lo && hi) {
         const angle=(v-[.37,.59,.79][blend]+.025)*Math.PI/.1
         play(lo,gain*Math.cos(angle))

@@ -1,6 +1,10 @@
 import { verify } from './analysis.ts'
 import { chordsOf } from './harmony.ts'
 import * as tf from '@tensorflow/tfjs'
+import {setWasmPaths} from '@tensorflow/tfjs-backend-wasm'
+import scalar from '@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm.wasm?url'
+import simd from '@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-simd.wasm?url'
+import threaded from '@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-threaded-simd.wasm?url'
 import { BasicPitch, outputToNotesPoly } from '@spotify/basic-pitch'
 import { rhythmOf, adjustAttacks } from './rhythm.ts'
 import { transients } from './evidence.ts'
@@ -16,6 +20,15 @@ async function prepare(url: string) {
   tf.env().platform.setTimeoutCustom = (callback, delay) => {
     self.setTimeout(() => callback(), delay)
   }
+  // Resolve the binaries relative to this build, including offline
+  // subdirectory installations. Keep WebGL and JS for incompatible clients.
+  setWasmPaths({
+    'tfjs-backend-wasm.wasm':scalar,
+    'tfjs-backend-wasm-simd.wasm':simd,
+    'tfjs-backend-wasm-threaded-simd.wasm':threaded,
+  })
+  if(!await tf.setBackend('wasm').catch(()=>false) &&
+     !await tf.setBackend('webgl').catch(()=>false)) await tf.setBackend('cpu')
   await tf.ready()
   const detector = new BasicPitch(url)
   await detector.model
@@ -39,14 +52,31 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
     const window = new Float32Array(end-start+pad+8192)
     window.set(pcm.subarray(start,end),pad)
     const frames: number[][] = [], onsets: number[][] = []
-    tf.engine().startScope()
-    try {
-      await detector.evaluateModel(window, (f, o) => {
-        frames.push(...f)
-        onsets.push(...o)
-      }, progress => postMessage({ progress: (i + Math.min(stride, pcm.length - i) * progress) / pcm.length }))
-    } finally {
-      tf.engine().endScope()
+    // Basic Pitch 1.0.1 prepends half an overlap and retains 142
+    // rows per frame. Frame in PCM to avoid a large stacked tensor and
+    // a dtype-less tf.fill on the WASM backend. Drop each contour output
+    // before processing the next window; only two 88-key heads are used.
+    const size=2*rate-256, margin=15*256
+    const frame=new Float32Array(size)
+    const count=Math.floor(window.length*Math.floor(rate/256)/rate)
+    for(let pos=-margin;frames.length<count && pos<window.length;pos+=size-2*margin){
+      frame.fill(0)
+      frame.set(window.subarray(Math.max(0,pos),pos+size),Math.max(0,-pos))
+      tf.engine().startScope()
+      try {
+        const input=tf.tensor3d(frame,[1,size,1])
+        const [f,o]=await detector.evaluateSingleFrame(input,0)
+        const remaining=count-frames.length
+        const read=async (output:tf.Tensor3D)=>{
+          const rows=detector.unwrapOutput(output)
+          return (rows.shape[0]>remaining ? rows.slice([0,0],[remaining,-1]) : rows).array()
+        }
+        frames.push(...await read(f))
+        onsets.push(...await read(o))
+      } finally {
+        tf.engine().endScope()
+      }
+      postMessage({progress:(i+Math.min(stride,pcm.length-i)*frames.length/count)/pcm.length})
     }
     if (!frames.length) continue
     const batch = outputToNotesPoly(frames, onsets, mixed ? .46 : .41, mixed ? .32 : .28, mixed ? 5 : 4, true, null, null, true, 6)

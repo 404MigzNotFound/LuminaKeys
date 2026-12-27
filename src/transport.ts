@@ -304,9 +304,20 @@ export class Transport {
     this.voice?.resetPhrase?.()
     // The forward cursor excludes sustained notes that started before
     // a seek. Warm these first, even while paused, at their true velocity.
-    if(this.voice?.prefetch) for(let i=0;i<this.cursor;i++) {
-      const n=this.song.notes[i]
-      if(endOf(n)>this.time) this.voice.prefetch(this.pitch(n),n.amplitude)
+    if(this.voice?.prefetch && this.cursor) {
+      // A MIDI key can already be up while its damper is still lifted.
+      // Only the uninterrupted pedal interval on that channel counts.
+      const heldSince=new Map<number,number>()
+      for(const {time,channel,value} of this.song.pedals??[]){
+        if(time>=this.time) break
+        if(value<.5) heldSince.delete(channel)
+        else if(!heldSince.has(channel)) heldSince.set(channel,time)
+      }
+      for(let i=0;i<this.cursor;i++) {
+        const n=this.song.notes[i]
+        const from=heldSince.get(n.channel??0)??this.time
+        if(endOf(n)>from) this.voice.prefetch(this.pitch(n),n.amplitude)
+      }
     }
     this.warmPhrase()
     this.setCoach(this.coaching)

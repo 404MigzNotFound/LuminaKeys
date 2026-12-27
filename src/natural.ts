@@ -25,11 +25,12 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
     const pitches=new Set(outer.map(n=>n.pitchMidi%12))
     const keep:Note[]=[]
     for(const n of outer) {
-      const phrase=!lastTop || at-endOf(lastTop)>beat*.72
+      const onset=n.startTimeSeconds
+      const phrase=!lastTop || onset-endOf(lastTop)>beat*.72
       const copy={...n,amplitude:clamp(n.amplitude*(phrase?1.055:1.015),.18,.91)}
-      if(lastTop && !phrase && n.pitchMidi!==lastTop.pitchMidi && at-endOf(lastTop)<.04 &&
+      if(lastTop && !phrase && n.pitchMidi!==lastTop.pitchMidi && onset-endOf(lastTop)<.04 &&
          lastTop.durationSeconds>.13 && lastTop.pitchMidi>48)
-        lastTop.durationSeconds=Math.max(lastTop.durationSeconds,at-lastTop.startTimeSeconds+.012)
+        lastTop.durationSeconds=Math.max(lastTop.durationSeconds,onset-lastTop.startTimeSeconds+.012)
       lastTop=copy
       keep.push(copy)
     }
