@@ -39,9 +39,20 @@ try {
       const proc=spawnSync('ffmpeg',['-loglevel','error','-i','pipe:0','-b:a','48k','-f','mp3','pipe:1'],{input:body})
       assert.equal(proc.status,0,'ffmpeg is required for the 48 kbps case')
       body=proc.stdout
+      // A non-seekable MP3 stream lacks gapless metadata. Report the
+      // decoded onset separately without moving the reference target.
+      const decoded=spawnSync('ffmpeg',['-loglevel','error','-i','pipe:0','-ar','32000','-ac','1','-f','f32le','pipe:1'],{input:body})
+      assert.equal(decoded.status,0)
+      const x=new Float32Array(decoded.stdout.buffer,decoded.stdout.byteOffset,decoded.stdout.length/4)
+      console.log('Stream MP3 first audible sample vs MIDI, ms',1000*(x.findIndex(v=>Math.abs(v)>.002)/32000-ref.notes[0].startTimeSeconds))
     }
     const result=await page.evaluate(args=>window.runScore(args),{name:style+(mp3?'.mp3':'.wav'),mixed})
     const scores=measure(ref,result,result.line,result.chords)
+    if(bars===3){
+      const attacks=result.notes.map(n=>[n.pitchMidi,+n.startTimeSeconds.toFixed(3),+n.durationSeconds.toFixed(3),+n.confidence?.toFixed(2)])
+      console.log('Generated attacks',style,JSON.stringify(attacks))
+      console.log('Analysis',JSON.stringify(result.audit))
+    }
     console.log(JSON.stringify({style,mixed,bars,ms:result.ms,heapMiB:result.heapMiB,...scores}))
     await writeFile('test-results/'+style+(mixed?'-mix':'')+'.json',JSON.stringify(result))
     // Keep collecting diagnostics for the other cases on a musical

@@ -45,7 +45,7 @@ window.runScore=async ({name,mixed})=>{
     song=await detector.transcribe(file,poll,mixed)
     poll()
     return {ms:Math.round(performance.now()-start),heapMiB:heap?+(heap/1048576).toFixed(1):null,
-      notes:song.notes,beat:song.beat,grid:song.grid,chords:song.chords,
+      audit:song.audit,notes:song.notes,beat:song.beat,grid:song.grid,chords:song.chords,
       line:arrange(song,'Beginner','Both').notes}
   } finally { clearInterval(id) }
 }
