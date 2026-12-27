@@ -1,5 +1,5 @@
 import { clamp, endOf, lowerBound } from './music.ts'
-import type { Note } from './music.ts'
+import type { Note, Interpretation } from './music.ts'
 
 // A measurement travels from the vocal worker to score assembly only. Keep
 // fractions of a semitone until the instrumental part is available.
@@ -153,11 +153,26 @@ function settleOctaves(tones:Key[]) {
 
 // Convert continuous vocal gestures into separate piano attacks. Keep
 // supported quick changes and detached notes, even on adjacent keys.
-export function pianoLine(bed:Note[],tracked:VocalTone[]) {
+export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Natural'):Note[] {
+  if(mode==='Simplified') {
+    const natural=pianoLine(bed,tracked,'Natural')
+    const out:Note[]=[]
+    for(const [i,n] of natural.entries()) {
+      const prev=out.at(-1),next=natural[i+1]
+      // Remove only connected, fast neighbor tones. Do not bridge rests
+      // or remove detached syllables, independent repeats or chromatic runs.
+      if(prev && next && n.durationSeconds<.18 && gap(prev,n)<.035 && gap(n,next)<.035 &&
+        prev.pitchMidi===next.pitchMidi && Math.abs(n.pitchMidi-prev.pitchMidi)===1 &&
+        (n.confidence??1)<.9 && n.amplitude<=prev.amplitude) extend(prev,n)
+      else out.push(n)
+    }
+    return out
+  }
   if(!tracked.some(n=>n.center!==undefined)) return tracked.map(n=>({...n}))
   const choose=harmony(bed)
   const tones:Key[]=tracked.map(n=>{
     const {pitch,weak,foreign}=choose(n)
+    if(mode==='Faithful') return {...n,weak:false,foreign:false}
     return {...n,pitchMidi:pitch,weak,foreign}
   })
   const result:Key[]=[]
@@ -171,6 +186,11 @@ export function pianoLine(bed:Note[],tracked:VocalTone[]) {
     const moving=(n.spread??0)>.44 || (n.strength??1)<.19 || n.weak
     const before=prev ? n.pitchMidi-prev.pitchMidi : 0
     const after=next ? next.pitchMidi-n.pitchMidi : 0
+    if(mode==='Faithful' && (n.confidence??1)>.8 && (n.strength??1)>.2 &&
+      (n.spread??0)<.45 && (before!==0 || !entered)) {
+      result.push(n)
+      continue
+    }
     // A short, unsupported chromatic detour in a sustained vowel is
     // usually pitch drift. Never erase a separately articulated key.
     if(prev && next && entered && linked && n.foreign && n.durationSeconds<.21 &&
@@ -221,7 +241,7 @@ export function pianoLine(bed:Note[],tracked:VocalTone[]) {
   }
   return restoreDoublings(settleOctaves(result),bed).map(n=>{
     const {pitchMidi,startTimeSeconds,durationSeconds,confidence}=n
-    const amplitude=clamp(n.amplitude-.065-(durationSeconds<.14 ? .05 : 0),.5,.825)
+    const amplitude=mode==='Faithful' ? n.amplitude : clamp(n.amplitude-.065-(durationSeconds<.14 ? .05 : 0),.5,.825)
     return {pitchMidi,startTimeSeconds,durationSeconds,confidence,amplitude,lead:true,hand:'Right' as const}
   })
 }

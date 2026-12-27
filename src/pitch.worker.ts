@@ -59,8 +59,9 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array) {
       notes.push(n)
     }
   }
+  const detected=notes.map(({pitchMidi,startTimeSeconds,durationSeconds,amplitude})=>({pitchMidi,startTimeSeconds,durationSeconds,amplitude}))
   const result = refine(notes,pcm,mixed,side)
-  postMessage({ notes: result, beat: beatOf(result) })
+  postMessage({ notes: result, detected, beat: beatOf(result) })
 }
 
 self.addEventListener('unhandledrejection', () => {

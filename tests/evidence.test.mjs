@@ -24,3 +24,20 @@ test('broadband hits contribute to the beat but do not trigger the sampler',()=>
   assert.ok(pulses.every(p=>p.noise))
   assert.equal(refine([{pitchMidi:61,durationSeconds:.11,startTimeSeconds:0,amplitude:.8,peak:.92,onset:.9}],x).length,0)
 })
+
+test('same-key closures survive the polyphonic score assembly, with no invented attacks',()=>{
+  for(const args of [['ballad',0,120],['runs',-2,144]]) {
+    const ref=study(...args)
+    const x=synth(ref,22050,'voice')
+    const line=scoreParts([],extractLead(downsampleVoice(x))).vocalLine
+    assert.equal(evaluate(ref.notes.filter(n=>n.role==='voice'),line).f1,1)
+  }
+})
+test('interpretation can preserve an articulated turn or reduce a soft neighbor without mutating the source',()=>{
+  const line=[60,61,60].map((pitchMidi,i)=>({pitchMidi,center:pitchMidi,amplitude:i===1?.7:.85,
+    confidence:.86,onsetDip:.1,lead:true,startTimeSeconds:[0,.3,.44][i],durationSeconds:i===1?.14:.3}))
+  const before=structuredClone(line)
+  assert.deepEqual(scoreParts([],line,'Faithful').vocalLine.map(n=>n.pitchMidi),[60,61,60])
+  assert.deepEqual(scoreParts([],line,'Simplified').vocalLine.map(n=>n.pitchMidi),[60,60])
+  assert.deepEqual(line,before)
+})

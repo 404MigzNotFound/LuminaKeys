@@ -1,3 +1,4 @@
+export type Interpretation = 'Natural' | 'Faithful' | 'Simplified'
 export type Hand = 'Left' | 'Right'
 export interface Note {
   channel?: number
@@ -35,6 +36,9 @@ export interface Song {
   backing?: Blob
   bassReviewed?: boolean
   leadVersion?: number
+  tracked?: Note[]
+  detected?: Note[]
+  instruments?: Note[]
   vocalLine?: Note[]
   accompaniment?: Note[]
 }

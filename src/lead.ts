@@ -1,6 +1,6 @@
 import { centered } from './evidence.ts'
 import { clamp, endOf } from './music.ts'
-import type { Note } from './music.ts'
+import type { Note, Interpretation } from './music.ts'
 import { pianoLine, type VocalTone } from './pianoLine.ts'
 
 // Both inputs are decoded on the same 22.05 kHz timebase. Subtract before
@@ -252,12 +252,22 @@ export function extractLead(x:Float32Array) {
     for(let i=Math.max(first-2,0);i<=Math.min(first+2,frames.length-1);i++)
       dip=Math.min(dip,frames[i].rms)
     const edge=Math.min(frames[Math.max(first-5,0)].rms,frames[Math.min(first+5,frames.length-1)].rms)
-    const onsetDip=dip/Math.max(edge,1e-7)
+    const onsetDip=closures.has(first)?0:dip/Math.max(edge,1e-7)
     const start=Math.max(0,center(first)-.014)
     const end=Math.min(x.length/rate,center(stop)-.014)
     line.push({pitchMidi,startTimeSeconds:start,durationSeconds:end-start,
       amplitude:clamp(.61+.27*Math.sqrt(level/strong),.66,.9),
       confidence,hand:'Right',lead:true,center:measured,spread,strength:level/strong,onsetDip})
+  }
+  // A 45 ms pitch frame can span both vowels. Look inside it for a
+  // near-silent 12 ms closure, with stable pitch on both sides. Wide
+  // windows alone miss this attack, especially in a quick repeated run.
+  const closures=new Set<number>()
+  const narrow=(i:number)=>{
+    const mid=i*hop+width/2
+    let power=0
+    for(let j=mid-33;j<mid+33;j++) power+=x[j]**2
+    return Math.sqrt(power/66)
   }
   let start=-1
   for(let i=0;i<path.length;i++){
@@ -267,9 +277,14 @@ export function extractLead(x:Float32Array) {
     }
     const dip=frames[i].rms
     // Count a fresh syllable at the same pitch only across an energy valley.
-    const repeat=(i-start)*step>.12 && i+6<frames.length &&
-      dip<=frames[i-1].rms && dip<frames[i+1].rms &&
-      dip<.35*Math.min(frames[i-5].rms,frames[i+5].rms)
+    const eligible=(i-start)*step>.12 && i+6<frames.length
+    const closure=eligible && path[i-5]===path[start] && path[i+5]===path[start] &&
+      frames[i-5].clarity>.75 && frames[i+5].clarity>.75 &&
+      narrow(i)<.12*Math.min(narrow(i-4),narrow(i+4)) &&
+      narrow(i)<=narrow(i-1) && narrow(i)<narrow(i+1)
+    if(closure) closures.add(i)
+    const repeat=closure || (eligible && dip<=frames[i-1].rms && dip<frames[i+1].rms &&
+      dip<.35*Math.min(frames[i-5].rms,frames[i+5].rms))
     if(path[i]!==path[start] || repeat){
       emit(start,i)
       start=path[i]?i:-1
@@ -372,11 +387,11 @@ export function addLead(bed:Note[],line:Note[]) {
 // A separator may assign part of a bass chord to the vocal stem. Keep its
 // real low key in the accompaniment when multiple registers confirm it.
 // Learn the range from this performance rather than assuming a singer type.
-export function scoreParts(instruments:Note[],tracked:Note[]) {
+export function scoreParts(instruments:Note[],tracked:Note[],mode:Interpretation='Natural') {
   const bed=instruments.slice()
   const retained:Note[]=[]
   if(tracked.length<12 || !bed.length) {
-    const vocalLine=pianoLine(bed,tracked)
+    const vocalLine=pianoLine(bed,tracked,mode)
     return {accompaniment:bed,vocalLine,notes:addLead(bed,vocalLine)}
   }
   const range=tracked.map(n=>n.pitchMidi).sort((a,b)=>a-b)
@@ -409,6 +424,6 @@ export function scoreParts(instruments:Note[],tracked:Note[]) {
     retained.push(note)
   }
   bed.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
-  const vocalLine=pianoLine(bed,retained)
+  const vocalLine=pianoLine(bed,retained,mode)
   return {accompaniment:bed,vocalLine,notes:addLead(bed,vocalLine)}
 }

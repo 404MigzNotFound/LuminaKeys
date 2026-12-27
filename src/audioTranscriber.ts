@@ -5,7 +5,7 @@ import { beatOf } from './arrange.ts'
 import { monoForPitch, sampleRate, stabilizeBass, stabilizeChords, stereoEvidence } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
-const leadVersion = 9
+const leadVersion = 10
 export const needsReview = (song:Song) => song.kind==='Audio' && !!song.backing &&
   (!song.bassReviewed || song.leadVersion!==leadVersion)
 
@@ -84,7 +84,7 @@ export class AudioTranscriber {
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true,tracked?.side)
     const parts = scoreParts(accompaniment,tracked?.line ?? song.vocalLine ?? song.notes.filter(n=>n.lead))
-    const updated = {...song,...parts,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
+    const updated = {...song,...parts,instruments:accompaniment,tracked:tracked?.line ?? song.tracked,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
       bassReviewed:true,leadVersion}
     this.reviewed.set(song,updated)
     return updated
@@ -147,6 +147,7 @@ export class AudioTranscriber {
     if (backing) {
       status('Finding the sung melody')
       const tracked=await this.vocalLine(file,channels,request)
+      song.tracked=tracked.line
       song.vocalLine=tracked.line
       side=tracked.side
       song.leadVersion=leadVersion
@@ -163,7 +164,7 @@ export class AudioTranscriber {
           if (request!==this.request) return
           if (data.error) reject(new Error(data.error))
           if (typeof data.progress === 'number') status('Transcribing · ' + Math.round(data.progress * 100) + '%')
-          if (data.notes) { song.beat = data.beat; resolve(data.notes) }
+          if (data.notes) { song.beat = data.beat; song.detected=data.detected; resolve(data.notes) }
         }
         worker.postMessage({ model: new URL('model.json', document.baseURI).href })
         worker.postMessage({ pcm, mixed:removeVocals, side }, side ? [pcm.buffer,side.buffer] : [pcm.buffer])
@@ -172,6 +173,8 @@ export class AudioTranscriber {
       notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
       song.notes = notes
       if (song.vocalLine) {
+        song.instruments=notes
+        song.detected=[...song.detected??notes,...song.vocalLine].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
         Object.assign(song,scoreParts(notes,song.vocalLine))
         if (!notes.length) song.beat=beatOf(song.notes)
       }
