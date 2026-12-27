@@ -1,6 +1,112 @@
 # Lumina Keys audio audit
 
-## Mixed v17 and direct v18
+## Musical Intelligence V2 · mixed v19 and direct v20
+
+The baseline is [9fae6d3](https://github.com/404MigzNotFound/LuminaKeys/commit/9fae6d33704a42ef2b3093372937cbaca8a88b9a). Results below use its [hosted studies](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52146276695) and the V2 [reference and paired studies](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52158012273) at [77256f8](https://github.com/404MigzNotFound/LuminaKeys/commit/77256f81721edd655503f18066423182b4e20e38). The subsequent [scheduler change](https://github.com/404MigzNotFound/LuminaKeys/commit/fa9f616ef5e28c7dd7d476bf3d0c6214ab745a43) only affects playback. A run identifies its exact application revision. All measurements here use generated exercises, the distributed piano bank or the existing speech test. The historical report below uses a different comparison.
+
+### What changed
+
+| Priority | First point of failure | Correction and check |
+| --- | --- | --- |
+| Critical | No reproducible loss of the original file or practice profile. | Save revisions as separate songs. Test profile survival, cancel, restore and section boundaries. |
+| High | A revised score reopened with default controls. Full score could be highlighted during Natural Piano. | Save the selected preview options with the revision, reopen those options and distinguish the active view. Only a nonempty Revised selection enables saving. |
+| High | A newly installed worker could remain waiting while a cached tab continued to use the preceding engine. | Finish the offline bundle before activation. Keep one prior bundle for lazy imports in open tabs. Test interrupted installation and scope isolation. |
+| High | Model key-up could be early or late. An inner voice could restart when another part changed. | After decay cleanup, measure a Hann-windowed sine and cosine pair on the 22,050 Hz analysis signal at 176-sample hops. Look for a local level drop, continuous phase with allowance for detuning, and a stable preceding tone. Stop at the next strike. A valley, renewed attack or phase reset can veto a join. |
+| High | A downward percussion sweep could become a second low piano key. | Check phase acceleration and collapse of the narrow-band response on short low candidates. A stable residual fundamental protects a quiet independent key. Tests pair sweeps with real simultaneous bass notes. |
+| High | Vibrato and articulated chromatic neighbors could receive the same treatment. | Use the measured pitch centers and closure evidence. Check repeated syllables, moving vowels, quiet passing tones and distinct attacks in all three interpretations. |
+| Medium | A rolled chord shortened lead legato. Pedal-held keys could miss preload after a seek. Rendering stalls also delayed future sample requests. | Shape the lead from its own timestamp, track sustain by channel and warm samples from the scheduler as well as the transport. Bound lookahead by speed and loop end. Expand the sample reserve after a substitution. |
+| Medium | Frame-by-frame drawing biased contacts late. | Sample halfway through a normal refresh interval only during advancing automatic piano playback. Leave event times, playback speed and grading on the audio clock. |
+| Low | The lab could reject a valid simultaneous MIDI chord or look for an unavailable low C5 root. | Compare MIDI events by channel, pitch and time independent of track order. Keep the 2 ms tolerance. Repitch the nearest available end root while preserving the target pitch. |
+
+The original file stays in the browser. Length-checked MP3 metadata, stereo polarity and resampling establish the timeline. Mixed mode runs local stereo Spleeter and tracks continuous pitch in the residual before instrumental inference. The detector uses overlapping 30 s strides with two seconds of context. Basic Pitch 1.0.1 now receives individual 43,844-sample windows with the same frame margins. Tensor scopes end after each window. Only the note and onset heads cross into JavaScript. The model is disposed after analysis and worker termination cancels inference. TensorFlow.js 3.21 tries locally packaged WASM first, then WebGL and JavaScript. Three WASM variants add about 1 MiB to the offline bundle. Disabling WebGL alone no longer forces JavaScript. See [credits](public/credits.txt) for the distributed licenses.
+
+Verification keeps raw candidates separate from confidence, pitch, onset and release decisions. Rhythm, harmonic changes and the tracked lead feed the full score. Practice, solo parts, density and interpretation derive from saved evidence. Natural Piano reshapes dynamics and voice leading on copies. The selected notes drive the scheduler, roll, practice targets and MIDI export. A 61-key display can fold octaves while the piano plays the original pitches. Piano mode routes sampled instruments only. Original audio is available through explicit comparison.
+
+### Accuracy and retention
+
+Each row below uses a score defined before rendering. The two short ballad rows share one score and are repeated conditions. Match each prediction once at the same MIDI pitch within ±90 ms. Timing and duration errors condition on matches. A substitution contributes one false positive and one miss. Extra counts exclude substitutions. Melody scores the practice line, bass counts output below MIDI 48 and chord checks compare the pitch class set below MIDI 65 and the recognized root and quality 170 ms after each change. Natural Piano F1 measures retention against the complete reference, including omissions by design.
+
+| Generated reference | Hits / extras | Median / p95 onset ms | Duration MAE ms, old → V2 |
+| --- | ---: | ---: | ---: |
+| Ballad, 44.1 kHz | 27 / 0 | 4.08 / 12.52 | 66.38 → 11.97 |
+| Swing, 48 kHz inverted stereo | 33 / 0 | 5.08 / 8.89 | 37.24 → 22.37 |
+| Runs, 32 kHz mono stream at 48 kbps | 33 / 1 | 2.88 / 14.15 | 85.13 → 62.50 |
+| Ballad through the mixed path | 27 / 0 | 3.27 / 10.79 | 66.04 → 14.45 |
+| 92 s, 22.05 kHz | 414 / 0 | 4.08 / 10.61 | 58.13 → 13.95 |
+
+The long reference kept every attack. Onset bias was +3.81 ms, fitted drift −0.20 ms/min, mean grid error 2.29 ms and offset MAE 13.08 ms. Duration bias / MAE / p95 / worst in milliseconds was −5.39 / 7.14 / 28.82 / 32.36 for 184 melody notes, +4.61 / 26.16 / 43.08 / 46.17 for 92 bass notes and −6.15 / 14.87 / 75.94 / 80.93 for 138 harmony notes. These are score durations before pedal extension, hammer lead or sample decay. Velocity MAE was .518 against generator amplitudes with correlation .837. This scale differs from acoustic hammer force.
+
+Rows 1–4 are development, 5–8 are the existing held partition and 9–13 are the new transfer partition. The latter was fixed before detector changes in [tests/transfer.mjs](tests/transfer.mjs) with SHA-256 `ae290dba64380e9b8a510acd5aede7dd1eb2454e77f9defbbedc9e7a47e4f4db`. Its five seeded exercises share rendering code. The paired job runs both engines with the same harness, dependencies and assets on one runner. These cases are regression material after review. P/R is precision/recall. Arrows compare the baseline to V2, all other values show V2.
+
+| Study | Hits | FP/FN | P/R | Full F1 | Melody/bass F1 | Set/label | Natural Piano F1 | Onset median/p95 ms | Duration MAE ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rubato | 18/19 | 10/1 | 0.643/0.947 | 0.750 → 0.766 | 1.000/1.000 | 0.500/0.000 | 0.756 → 0.773 | 6.38/26.15 | 519.8 → 479.54 |
+| swing-jazz | 30/32 | 8/2 | 0.789/0.938 | 0.857 → 0.857 | 0.968/0.636 | 1.000/0.500 | 0.836 → 0.836 | 2.22/22.74 | 234.84 → 219.82 |
+| triplets | 34/34 | 13/0 | 0.723/1.000 | 0.810 → 0.840 | 0.957/0.381 | 1.000/0.500 | 0.825 → 0.857 | 2.62/11.78 | 179.64 → 115.48 |
+| quiet-pop | 21/25 | 13/4 | 0.618/0.840 | 0.677 → 0.712 | 1.000/0.471 | 1.000/1.000 | 0.679 → 0.692 | 7.28/14.45 | 127.84 → 87.03 |
+| concert | 18/19 | 8/1 | 0.692/0.947 | 0.783 → 0.800 | 1.000/0.727 | 0.500/0.500 | 0.756 → 0.773 | 7.29/53.73 | 465.06 → 430.62 |
+| soul | 18/25 | 17/7 | 0.514/0.720 | 0.571 → 0.600 | 1.000/0.381 | 1.000/1.000 | 0.607 → 0.630 | 6.23/14.69 | 65.44 → 68.47 |
+| chamber | 23/24 | 23/1 | 0.500/0.958 | 0.648 → 0.657 | 1.000/0.778 | 0.500/0.500 | 0.667 → 0.677 | 15.09/63.77 | 157.91 → 136.2 |
+| syncopated | 33/34 | 6/1 | 0.846/0.971 | 0.795 → 0.904 | 0.857/0.800 | 1.000/1.000 | 0.821 → 0.914 | 3.56/15.05 | 89.93 → 47.04 |
+| pedal-study | 24/27 | 11/3 | 0.686/0.889 | 0.762 → 0.774 | 1.000/0.857 | 0.333/0.667 | 0.733 → 0.746 | 5.83/18.84 | 243.21 → 221.72 |
+| bowed-duet | 24/27 | 20/3 | 0.545/0.889 | 0.632 → 0.676 | 0.917/0.857 | 1.000/0.333 | 0.687 → 0.730 | 17.53/35.16 | 216.24 → 111.2 |
+| plucked | 25/27 | 6/2 | 0.806/0.926 | 0.862 → 0.862 | 1.000/0.857 | 1.000/0.000 | 0.842 → 0.842 | 3.79/17.28 | 154.79 → 132.47 |
+| vowel-pairs | 27/30 | 2/3 | 0.931/0.900 | 0.844 → 0.915 | 1.000/1.000 | 1.000/1.000 | 0.793 → 0.852 | 6.1/15.68 | 112.46 → 36.66 |
+| broken-beat | 30/33 | 14/3 | 0.682/0.909 | 0.723 → 0.779 | 0.971/0.667 | 1.000/0.667 | 0.769 → 0.800 | 2.61/14.8 | 57.29 → 41.13 |
+
+The paired exercises kept 130 of 144 reference attacks in each version. Extras fell from 65 to 50, false positives from 70 to 53 and fragments from 29 to 20. Weighted duration MAE fell from 151.17 to 104.04 ms. Eleven repeat flags, one ornament flag and zero octave substitutions remained. The controlled vowel pairs yielded 12/12 isolated vocal hits with no extras and 9.76 ms duration MAE. The three interpretations produced identical F1 there. The articulated and connected-ornament unit tests exercise their differing decisions.
+
+The hosted soul study improved in F1 while duration MAE rose 3.03 ms. Rubato tails and the sustained inner part in the pedal exercise remain weak. The plucked exercise missed all three chord labels even with the correct pitch classes at the sampling points. The fast MP3 still has one extra note and no onset improvement over the baseline. These controlled results cannot establish musical correctness on unseen recordings.
+
+A separate cloud Chromium run with WebGL disabled reproduced the earlier 34/34 syncopated stream with 17 extras. The old practice melody missed its .75 recall gate at .708. V2 kept all 34 with six extras, .750 practice recall and .919 full F1. The hosted stream above differs in encoder and runtime. No threshold was relaxed.
+
+### Playback, synchronization and separation
+
+The [rendered-output probe](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52158969539) records an AudioWorklet downstream of the piano ceiling before normalization. For one strike per speed from 0.25× to 1.25× in 0.05 increments, it locates the first sample above 2.5% of peak near the scheduled attack and compares it to the first drawn active key on the presentation clock. At 21 speeds, absolute contact error had 5.19 ms median, 8.50 ms p95 and 9.07 ms maximum. Two earlier runs before midpoint drawing measured [11.84 / 16.05 / 18.75 ms](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52157015319/job/161280923473) and [6.42 / 16.05 / 16.24 ms](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52157318010/job/161281887007). The first run's separate transfer harness failed before the MIDI ordering correction. The graph delay was 5.99 ms. Absolute audio attack error measured 1.11 / 1.12 / 1.12 ms. Short contacts do not measure long-term display drift. Display scanout, physical speakers, Bluetooth, background tab freezes and sustained 60 FPS remain unverified.
+
+The [browser and bank tests](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52158012243) decoded all 84 pitched layers and 41 effects. Attack range was 26.38–36.40 ms, with 2.00–7.67 ms remaining after trimming. The engine advances strikes by the measured hammer offset at the requested pitch. Absolute tuning error after checking upper partials was 5 / 15 / 23 cents at median / p95 / maximum. Both ordinary playback and comparison can blend available velocity layers. A 61-key simultaneous request through the normal voice limit peaked at .935386 with zero clipped samples and zero substitutions. Slow fetches, limited memory and CPU stalls can still cause late or missed events, or use of nearby Yamaha layers.
+
+On the fixed speech mix, projected speech was −39.76 dB and bass was −0.015 dB. The earlier side-channel alternatives below lost centered bass or stereo information. Retain Spleeter and Basic Pitch. No alternative model or WebGPU ranking was established. Speech tests do not establish clean singing isolation. The corpus and licensing discussion below still applies. No external music dataset is required.
+
+### Endurance and reproduction
+
+The 92 s benchmark took 169.886 → 11.853 seconds with sampled page JS heap of 135.3 → 146.9 MiB on separate hosted runners. The paired job also records per-study time and heap for both implementations. The 600 s baseline took 599.459 seconds and reported 160.1 MiB. The following V2 measurements come from the same eight-job matrix as the accuracy table. The counts include false positives.
+
+| Input s | Output attacks | Last attack s | Elapsed s | Sampled JS heap MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 139 | 29.666 | 2.637 | 22.9 |
+| 180 | 837 | 179.661 | 15.300 | 61.1 |
+| 300 | 1,396 | 299.661 | 46.231 | 84.0 |
+| 600 | 2,793 | 599.661 | 74.227 | 109.0 |
+
+A [repeat on the playback revision](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52158969539/job/161287140104) took 91.497 seconds for the same 600 s. Runners differ in load. Page heap excludes much of worker, WASM, native audio and GPU memory. The 390 × 844 viewport and 2 GB hint emulate mobile conditions without imposing a hardware memory cap. Endurance checks use direct generated WAVs. Full stereo separation still requires a whole-file decode and more memory.
+
+Use Node 24, FFmpeg with libmp3lame and Chromium. For the paired comparison use **Actions → Extended audio regression** or include `[audio-lab]` in the push tip. The transfer job runs the candidate and a separate pinned checkout. It checks aggregate recall, matched duration and mean F1 for full notes, melody, bass and Natural Piano. The long study also requires duration MAE under 40 ms overall and per role. Release checks cover controls, saved versions, playback, comparison, MIDI, offline reload and mobile input. Pages serves the tested directory and the live check compares the public HTML hash.
+
+```sh
+npm ci
+npm test
+npm run build
+npx playwright install chromium
+npm run test:browser
+npm run benchmark
+LONG=1 npm run benchmark
+SET=development npm run benchmark:extended
+SET=held npm run benchmark:extended
+SET=transfer npm run benchmark:extended
+for seconds in 30 180 300 600
+do
+  SECONDS_TO_TEST=$seconds npm run benchmark:endurance
+done
+```
+
+### Refreshing a saved score
+
+Select a saved recording in **Library** and open **Practice**. Check its version and **Separate vocals** setting. Choose **Reanalyze from Original**, compare **Saved** and **Revised**, choose a level and density on **Revised** and select **Save as new version**. Reopen the new entry to hear the same selection. **Restore previous version** opens the earlier item. A section update preserves the outside version and manual work outside the selection. A complete refresh needs the original file. A disposable cloud profile with a v18 synthetic recording retained XP, favorites and a playlist across an offline upgrade, reanalysis and restoration. This check uses only generated data in a disposable profile.
+
+---
+
+## Historical audit · mixed v17 and direct v18
 
 This report covers generated MIDI studies, the published C5 sample bank and the pinned speech regression fixture. It contains only reproducible engineering results from those sources. The reference point is [90947a1](https://github.com/404MigzNotFound/LuminaKeys/commit/90947a1f1a86f342c4c611575cd693dba0904a3d). The [engine change](https://github.com/404MigzNotFound/LuminaKeys/commit/44c8dda02d65a7d3a323ba2b915bdad0af1a2cf0) and [test harness](https://github.com/404MigzNotFound/LuminaKeys/commit/b5b82cb815599b9fc697e9103e64164a06ad647f) keep inference in the browser. GitHub Pages distributes code, model weights and Yamaha samples. Development and CI use independent generated scores. The measurements assess signal processing and cannot establish subjective performance quality.
 
