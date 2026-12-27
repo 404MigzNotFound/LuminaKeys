@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import { keyboardPitch, pianoPitch } from './music.ts'
 import type { Transport } from './transport.ts'
 
-export function useInputs(t: Transport, octave: number, shift: (step: number) => void,
+export function useInputs(t: Transport, octave: RefObject<number>, shift: (step: number) => void,
   unlock: () => void, toggle: () => void, blocked: boolean) {
   const [access, setAccess] = useState<MIDIAccess | null>(null)
   const [devices, setDevices] = useState<string[]>([])
@@ -18,7 +18,7 @@ export function useInputs(t: Transport, octave: number, shift: (step: number) =>
       }
       if (e.repeat) return
       if (e.key === '[' || e.key === ']') return shift(e.key === '[' ? -1 : 1)
-      const p = keyboardPitch(e.key, octave)
+      const p = keyboardPitch(e.key, octave.current)
       if (p === undefined) return
       e.preventDefault()
       unlock()

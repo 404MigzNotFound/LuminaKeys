@@ -93,7 +93,8 @@ function App() {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [song, setSong] = useState(t.song)
   const [library, setLibrary] = useState<Song[]>(demos)
-  const [octave, setOctave] = useState(3)
+  const [octave, setOctave] = useState(4)
+  const currentOctave = useRef(4)
   const [labels, setLabels] = useState(true)
   const [mic, setMic] = useState<'off' | 'asking' | 'on'>('off')
   const [task, setTask] = useState('')
@@ -127,8 +128,11 @@ function App() {
     else { unlock(); t.play() }
     update()
   }, [t, mic, unlock, update])
-  const shift = useCallback((step: number) => setOctave(n => clamp(n + step, 2, 7)), [])
-  const midi = useInputs(t, octave, shift, unlock, toggle, !!panel)
+  const shift = useCallback((step: number) => {
+    currentOctave.current = clamp(currentOctave.current + step, 3, 7)
+    setOctave(currentOctave.current)
+  }, [])
+  const midi = useInputs(t, currentOctave, shift, unlock, toggle, !!panel)
 
   useEffect(() => {
     t.onError = setError
@@ -402,7 +406,7 @@ function App() {
       </div>}
       {panel === 'Keyboard controls' && <>
         <div className="flex items-center justify-between">
-          <button className="icon-button" aria-label="Lower octave" disabled={octave <= 2} onClick={() => shift(-1)}><ChevronLeft/></button>
+          <button className="icon-button" aria-label="Lower octave" disabled={octave <= 3} onClick={() => shift(-1)}><ChevronLeft/></button>
           <span>{nameOf(12 * octave)} – {nameOf(Math.min(96, 12 * octave + 23))}</span>
           <button className="icon-button" aria-label="Higher octave" disabled={octave >= 7} onClick={() => shift(1)}><ChevronRight/></button>
         </div>
