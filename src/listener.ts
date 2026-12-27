@@ -58,7 +58,13 @@ export class Listener {
     const fft = ctx.createAnalyser()
     fft.fftSize = 8192
     fft.smoothingTimeConstant = .38
-    input.connect(fft) // No microphone routing to speakers, avoiding acoustic feedback.
+    // Keep the capture graph rendering even on browsers that suspend disconnected
+    // analysers. A zero-gain sink ensures the mic never feeds back into the room.
+    const silent = ctx.createGain()
+    silent.gain.value = 0
+    input.connect(fft)
+    fft.connect(silent)
+    silent.connect(ctx.destination)
     const data = new Float32Array(fft.frequencyBinCount)
     this.started = performance.now()
     this.notes = []

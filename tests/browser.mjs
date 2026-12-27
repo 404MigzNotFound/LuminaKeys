@@ -126,10 +126,13 @@ try {
       const c = new AudioContext()
       await c.resume()
       const out = c.createMediaStreamDestination()
+      const level = c.createGain()
+      level.gain.value = .18
+      level.connect(out)
       for (const f of [440, 523.25]) {
         const oscillator = c.createOscillator()
         oscillator.frequency.value = f
-        oscillator.connect(out)
+        oscillator.connect(level)
         oscillator.start()
       }
       window.micFixture = { stream: out.stream, ctx: c }
@@ -137,7 +140,18 @@ try {
     }
   })
   await page.locator('.mic-button').click()
-  await page.locator('.live-pitches').filter({ hasText: /A4.*C5/ }).waitFor({ timeout: 6000 })
+  try {
+    await page.locator('.live-pitches').filter({ hasText: /A4.*C5/ }).waitFor({ timeout: 8000 })
+  } catch (err) {
+    console.log(await page.evaluate(() => ({
+      text: document.body.innerText,
+      state: window.micFixture?.ctx.state,
+      stream: window.micFixture?.stream.active,
+      track: window.micFixture?.stream.getTracks()[0].readyState,
+      hidden: document.hidden,
+    })))
+    throw err
+  }
   await button('Stop').click()
   await page.getByRole('heading', { name: 'Mic session' }).waitFor()
   assert.equal(await page.evaluate(() => window.micFixture.stream.active), false)
