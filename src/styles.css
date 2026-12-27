@@ -82,7 +82,7 @@ h1 img { height: 37px; width: 37px; }
   border-radius: 9px;
 }
 .icon-button svg { width: 20px; height: 20px; }
-.header-tools .icon-button:first-of-type svg, .header-tools .icon-button[title*="MIDI"] svg { width: 23px; height: 23px; }
+.header-tools .icon-button[title*="MIDI"] svg { width: 23px; height: 23px; }
 .icon-button:hover:not(:disabled), .song-choice:hover, .stage-button:hover:not(:disabled) { color: #fff; background: #ffffff0c; }
 .icon-button[aria-pressed="true"] { color: var(--lilac); background: #b692ff1c; }
 .workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -185,6 +185,10 @@ time:last-child { color: var(--muted); }
   color: #d9daea;
   gap: 21px;
   text-shadow: 0 1px 5px #101019;
+  padding: 7px 11px;
+  margin-left: -10px;
+  background: #0e0f19cc;
+  border-radius: 8px;
 }
 .legend span { display: flex; align-items: center; gap: 8px; }
 .legend i { width: 9px; height: 9px; border-radius: 50%; background: #c377ff; box-shadow: 0 0 10px #bb70ff80; }

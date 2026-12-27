@@ -34,6 +34,7 @@ const server = await preview({ preview: { host: '127.0.0.1', port: 4181, strictP
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(9000)
   const errors = []
   page.on('pageerror', error => { errors.push(error.message); console.error(error) })
   page.on('console', m => { if (m.type() === 'error') console.log(m.text()) })
@@ -50,10 +51,7 @@ try {
       return [document.body.scrollWidth, document.body.scrollHeight, c.height, c.width]
     })
     assert.ok(metrics[0] <= width && metrics[1] <= height && metrics[2] > 100 && metrics[3] >= width * .8, JSON.stringify({ width, height, metrics }))
-    if (process.env.STUDIO_PREVIEW && (width === 1440 || width === 390)) {
-      const picture = await page.screenshot({ type: 'jpeg', quality: 82 })
-      for (const line of picture.toString('base64').match(/.{1,6000}/g)) console.log('preview-' + width + ' ' + line)
-    }
+    if (process.env.STUDIO_PREVIEW) await page.screenshot({ path: 'test-results/studio-' + width + '.png' })
   }
   await button('Play').click()
   await page.waitForTimeout(360)
@@ -72,6 +70,7 @@ try {
   await page.waitForFunction(() => Number(document.querySelector('[aria-label="Song position"]').value) > .04, undefined, { timeout: 4000 })
   await button('Pause').click()
   await button('Wait mode').click()
+  console.log('Computer keyboard and wait mode passed.')
   await button('Labels').click()
   assert.equal(await button('Labels').getAttribute('aria-pressed'), 'false')
   await button('Audio mixer').click()
@@ -80,11 +79,40 @@ try {
   await page.getByRole('button', { name: /Choose a song/ }).click()
   await page.getByRole('button', { name: /Ode to Joy/ }).click()
   await page.getByRole('heading', { name: 'Ode to Joy' }).waitFor()
+  console.log('Mixer and selection passed.')
+  await page.evaluate(() => {
+    window.midiInput = { id: 'test', name: 'Studio fixture', state: 'connected' }
+    navigator.requestMIDIAccess = async () => ({ inputs: new Map([['test', window.midiInput]]) })
+  })
+  await button('Keyboard controls').click()
+  await button('Connect MIDI keyboard').click()
+  await page.getByText('Studio fixture').waitFor()
+  await button('Close').click()
+  await button('Wait mode').click()
+  await button('Play').click()
+  await page.getByText('Play C3 + E4').waitFor()
+  await page.evaluate(() => {
+    for (const status of [144, 128]) window.midiInput.onmidimessage({ data: [status, 48, 100] })
+  })
+  await page.getByText('Play E4', { exact: true }).waitFor()
+  const box = await page.locator('canvas').boundingBox()
+  await page.mouse.click(box.x + box.width * 16.5 / 36, box.y + box.height - 10)
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Song position"]').value) > .04)
+  await button('Pause').click()
+  await button('Wait mode').click()
+  console.log('MIDI and canvas input passed.')
   const file = page.locator('input[type=file]')
   await file.setInputFiles({ name: 'empty.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(0) })
   await page.getByRole('alert').waitFor()
   await button('Dismiss').click()
-  await file.setInputFiles({ name: 'polyphony.wav', mimeType: 'audio/wav', buffer: fixture() })
+  console.log('Starting local transcription.')
+  const transfer = await page.evaluateHandle(bytes => {
+    const files = new DataTransfer()
+    files.items.add(new File([new Uint8Array(bytes)], 'polyphony.wav', { type: 'audio/wav' }))
+    return files
+  }, [...fixture()])
+  await page.locator('main').dispatchEvent('drop', { dataTransfer: transfer })
+  await transfer.dispose()
   await page.locator('h2:has-text("polyphony"), [role="alert"]').first().waitFor({ timeout: 120000 })
   const error = await page.getByRole('alert').allTextContents()
   assert.deepEqual(error, [])
@@ -108,7 +136,7 @@ try {
       return out.stream
     }
   })
-  await button('Live mic').click()
+  await page.locator('.mic-button').click()
   await page.locator('.live-pitches').filter({ hasText: /A4.*C5/ }).waitFor({ timeout: 6000 })
   await button('Stop').click()
   await page.getByRole('heading', { name: 'Mic session' }).waitFor()

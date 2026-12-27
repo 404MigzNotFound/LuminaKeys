@@ -18,7 +18,7 @@ export function PianoCanvas({ transport: t, labels, unlock, onUpdate }: Props) {
   useEffect(() => {
     const element = canvas.current!
     const view = roll.current = new Roll(element)
-    let frame = 0, lastUI = -Infinity, dirty = true, last = ''
+    let frame = 0, lastUI = -Infinity, dirty = true, last = '', previousSong = t.song
     const resize = () => {
       view.resize(labels)
       dirty = true
@@ -30,13 +30,14 @@ export function PianoCanvas({ transport: t, labels, unlock, onUpdate }: Props) {
     const redraw = (now: number) => {
       t.tick(now)
       const signature = [t.song.title, t.time, t.playing, t.listening, ...t.held.values(), '/', ...t.pending].join(',')
-      if (dirty || t.listening || t.held.size || (t.playing && !t.pending.size) || signature !== last) {
+      if (dirty || previousSong !== t.song || t.listening || t.held.size || (t.playing && !t.pending.size) || signature !== last) {
         view.draw(t, now)
         if (dirty || now - lastUI > 45 || !t.playing || t.pending.size) {
           onUpdate()
           lastUI = now
         }
         last = signature
+        previousSong = t.song
         dirty = false
       }
       frame = requestAnimationFrame(redraw)

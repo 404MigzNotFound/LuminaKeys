@@ -192,7 +192,14 @@ export class Roll {
       c.font = '700 ' + clamp(w * .42, 7, 13) + 'px "Geist Variable", sans-serif'
       c.textAlign = 'center'
       c.textBaseline = 'middle'
-      c.fillText(nameOf(m), x + w / 2, bottom - Math.min(15, h / 2), w - 2)
+      const center = Math.min(bottom, this.line) - Math.min(16, h / 2)
+      if (w < 13 && h > 16) {
+        c.save()
+        c.translate(x + w / 2, center)
+        c.rotate(-Math.PI / 2)
+        c.fillText(nameOf(m), 0, 0, Math.min(h - 3, 23))
+        c.restore()
+      } else c.fillText(nameOf(m), x + w / 2, center, w - 2)
     }
   }
 
@@ -221,7 +228,9 @@ export class Roll {
     if (listening) {
       for (const [p, since] of t.live) {
         active.add(p)
-        this.bar(c, p, line - 32 - (now - since) * scale / 1000, line)
+        const age = Math.max(0, now - since)
+        const gap = this.motion ? Math.max(0, 1 - age / 210) ** 2 * line * .6 : 0
+        this.bar(c, p, line - gap - 32 - age * scale / 1000, line - gap)
       }
     } else {
       const notes = song.notes
@@ -238,8 +247,8 @@ export class Roll {
       }
       for (const p of t.pending) active.add(p)
     }
-    const fade = c.createLinearGradient(0, 0, 0, Math.min(80, line * .17))
-    fade.addColorStop(0, '#0d0e16bb')
+    const fade = c.createLinearGradient(0, 0, 0, Math.min(94, line * .32))
+    fade.addColorStop(0, '#0d0e16ec')
     fade.addColorStop(1, '#0d0e1600')
     c.fillStyle = fade
     c.fillRect(0, 0, w, line)

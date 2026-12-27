@@ -73,7 +73,7 @@ export function songFromNotes(title: string, artist: string, notes: Note[], dura
     for (const n of notes) {
       const onset = n.startTimeSeconds / duration * peaks.length
       for (let j = Math.floor(onset); j < peaks.length && j < onset + 6; ++j)
-        peaks[j] += n.amplitude * Math.exp((onset - j) / 2.8)
+        peaks[j] += n.amplitude ** 2 * Math.exp((onset - j) / 1.85)
     }
   }
   const max = Math.max(0.001, ...peaks)
@@ -92,7 +92,7 @@ function moonlight() {
     [40, 47, 52, 64, 68, 71], [45, 52, 57, 64, 69, 72],
   ]
   const add = (p: number, t: number, d: number, a: number) =>
-    notes.push({ pitchMidi: p, startTimeSeconds: t * beat, durationSeconds: d * beat, amplitude: a })
+    notes.push({ pitchMidi: p, startTimeSeconds: t * beat, durationSeconds: d * beat, amplitude: a * (.83 + .13 * Math.sin(t * .65) + .04 * Math.sin(t * 1.41)) })
   for (let verse = 0; verse < 2; verse++) {
     harmony.forEach(([root, fifth, bass, a, b, c], bar) => {
       const t = (verse * harmony.length + bar) * 4
