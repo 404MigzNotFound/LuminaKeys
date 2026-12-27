@@ -157,18 +157,6 @@ export function Progress({ lib, song, select }: { lib:Library, song:Song, select
       <progress max={challenge} value={count}/>
     </div>
     <div className="panel-unit">
-      {draft && <div className="panel-unit">
-      <h3>Compare versions</h3>
-      <p>Saved · {original.notes.length} notes · {Math.round(60/original.beat)} BPM<br/>
-        Revised · {draft.notes.length} notes · {Math.round(60/draft.beat)} BPM</p>
-      <Segments options={['Saved','Revised'] as const} value={revised?'Revised':'Saved'} pick={value=>setRevised(value==='Revised')}/>
-      <p>Use Compare by ear below for the selected version. Your saved score stays unchanged.</p>
-      <div className="panel-actions">
-        <button className="secondary" onClick={discard}>Keep saved score</button>
-        <button className="primary" onClick={saveVersion}>Save as new version</button>
-      </div>
-    </div>}
-    {song.source && <small>{versionLabel(song)}</small>}
     <h3 className="row-title"><span className="truncate">{song.title}</span> <small>{best}% mastery</small></h3>
       <p>With help {p.assisted[idOf(song)] ?? 0}% · In time {p.timed[idOf(song)] ?? 0}%</p>
       <progress max={100} value={best}/>
@@ -265,6 +253,18 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
   const sections=useMemo(()=>difficultSections(t.song.notes,t.song.duration,t.song.beat,t.song.grid),[t.song])
   const uncertain=useMemo(()=>preview.notes.filter(n=>(n.confidence??1)<.5).length,[preview])
   return <>
+      {draft && <div className="panel-unit">
+      <h3>Compare versions</h3>
+      <p>Saved · {original.notes.length} notes · {Math.round(60/original.beat)} BPM<br/>
+        Revised · {draft.notes.length} notes · {Math.round(60/draft.beat)} BPM</p>
+      <Segments options={['Saved','Revised'] as const} value={revised?'Revised':'Saved'} pick={value=>setRevised(value==='Revised')}/>
+      <p>Use Compare by ear below for the selected version. Your saved score stays unchanged.</p>
+      <div className="panel-actions">
+        <button className="secondary" onClick={discard}>Keep saved score</button>
+        <button className="primary" onClick={saveVersion}>Save as new version</button>
+      </div>
+    </div>}
+    {song.source && <small>{versionLabel(song)}</small>}
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
     {song.rhythm && <p>{song.rhythm.meter} · {song.rhythm.subdivision} · {Math.round(song.rhythm.confidence*100)}% of beats supported</p>}
