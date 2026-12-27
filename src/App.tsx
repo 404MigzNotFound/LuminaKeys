@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { AudioLines, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileMusic,
   Gauge, Hand, Keyboard, LoaderCircle, Maximize, Mic, Minimize, Music2, Pause, Piano as Keys,
   Play, Plus, Repeat2, RotateCcw, SlidersHorizontal, Square, Type, Upload, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
-import '@fontsource-variable/geist/latin.css'
+import '@fontsource-variable/geist'
 import './styles.css'
 import logo from './mark.svg'
 import moon from './moon.svg'
@@ -181,8 +181,8 @@ function App() {
   async function upload(file?: File) {
     if (!file) return
     if (live) stopMic()
-    cancelUpload()
-    const job = uploadId.current
+    if (task) cancelUpload()
+    const job = ++uploadId.current
     setPanel(null)
     setError('')
     try {
