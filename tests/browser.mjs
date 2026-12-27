@@ -103,6 +103,14 @@ try {
   // Count actual long stereo PCM voices, independently of UI loading labels.
   await page.addInitScript(() => {
     window.c5Strikes = 0
+    window.dispatchTimes=[]
+    window.beginInput=(type,start)=>{window.input={type,start}}
+    window.addEventListener('keydown',e=>{
+      if(['n','e'].includes(e.key)) window.beginInput('keyboard',e.timeStamp)
+    },true)
+    window.addEventListener('pointerdown',e=>{
+      if(e.target instanceof HTMLCanvasElement) window.beginInput('pointer',e.timeStamp)
+    },true)
     window.sampleAttempts=0
     // One transient failure on a cold start must not poison the cache.
     const fetchAsset=window.fetch
@@ -126,6 +134,12 @@ try {
     const play = AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
       if (this.buffer?.duration > 5 && this.buffer.numberOfChannels === 2) window.c5Strikes++
+      if(window.input && this.buffer?.duration>5 && this.buffer.numberOfChannels===2) {
+        const {type,start}=window.input
+        window.input=null
+        window.dispatchTimes.push({type,dispatchMs:+(performance.now()-start).toFixed(3),
+          queuedMs:+(1000*Math.max(0,(args[0]??0)-this.context.currentTime)).toFixed(3)})
+      }
       return play.apply(this, args)
     }
   })
@@ -232,6 +246,7 @@ try {
   await button('Play').click()
   await page.getByText('Play C3 + E4').waitFor()
   await page.evaluate(() => {
+    window.beginInput('simulated MIDI',performance.now())
     for (const status of [144, 128]) window.midiInput.onmidimessage({ data: [status, 48, 100] })
   })
   await page.getByText('Play E4', { exact: true }).waitFor()
@@ -240,6 +255,7 @@ try {
   await page.waitForFunction(() => Number(document.querySelector('[aria-label="Song position"]').value) > .04)
   await button('Pause').click()
   await button('Wait mode').click()
+  console.log('Input dispatch',JSON.stringify(await page.evaluate(()=>window.dispatchTimes)))
   console.log('MIDI and canvas input passed.')
   const file = page.locator('input[type=file]')
   await file.setInputFiles({ name: 'empty.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(0) })
