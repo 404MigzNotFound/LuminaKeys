@@ -114,3 +114,87 @@ test('spectral detector rejects noise floor and weaker harmonic peaks', () => {
   }
   assert.deepEqual([...detectChord(spectrum, 48000).keys()], [69, 72])
 })
+
+import { arrange, beatOf, clean, keyOf, lessons } from '../src/arrange.ts'
+import { Coach } from '../src/practice.ts'
+
+test('transcription suppresses short artifacts, merges tails, estimates tempo and key', () => {
+  const input = score([[60,0,.01],[60,.2,.4],[60,.23,.64],[64,.7,.3],[67,1.2,.35],[60,1.7,.3]])
+  const result = clean(input.notes)
+  assert.equal(result.length,4)
+  assert.ok(Math.abs(result[0].durationSeconds - .67) < 1e-7)
+  assert.equal(beatOf(result), .5)
+  assert.equal(keyOf(result),'C major')
+  assert.equal(input.notes[1].durationSeconds, .4)
+})
+
+test('arrangements preserve the full score, split chords and suggest fingers', () => {
+  const piece = score([[48,0,.4],[52,0,.3],[63,0,.4],[67,0,.4],[74,.6,.3]])
+  piece.kind = 'Audio'
+  const middle = arrange(piece,'Intermediate','Both')
+  assert.deepEqual(middle.notes.map(n=>n.pitchMidi),[48,67,74])
+  assert.deepEqual(arrange(piece,'Beginner','Right').notes.map(n=>n.pitchMidi),[67,74])
+  assert.equal(arrange(piece,'Original','Left').notes.length,2)
+  assert.equal(piece.notes.length,5)
+  for(const song of lessons) for(const n of arrange(song,'Original','Both').notes) {
+    assert.ok(n.finger >= 1 && n.finger <= 5)
+  }
+})
+
+test('a hit consumes one note, a wrong key or unattended note is a miss', () => {
+  const coach = new Coach()
+  const { notes } = score([[60,.3,.25],[61,.6,.2],[62,1,.5],[63,1.4,.5],[64,1.8,.12]])
+  for (const [pitch,time,label] of [[60,.17,'Early'],[61,.6,'Perfect'],[62,1.09,'Good'],[63,1.6,'Late'],[63,1.61,'Miss']]) {
+    coach.strike(notes,pitch,time,1,100,false)
+    assert.equal(coach.grade,label)
+  }
+  coach.advance(notes,2,1,200,true)
+  assert.deepEqual([coach.correct,coach.errors,coach.accuracy],[4,2,67])
+})
+
+test('A/B loops, score completion, automatic progression and two pedal sources', () => {
+  const t = new Transport()
+  t.load(score([[60,.2,.15],[62,.4,.15],[64,.6,.15],[65,1.2,.1]]))
+  t.pedal('space',true)
+  t.pedal('midi:cc64',true)
+  t.press('kbd:a',55)
+  t.release('kbd:a')
+  assert.ok(t.trails.has(55))
+  t.pedal('space',false)
+  assert.equal(t.sustain,true)
+  t.clearHands('midi:')
+  assert.equal(t.sustain,false)
+  assert.equal(t.trails.size,0)
+  t.setCoach(true)
+  t.setSection([.2,1])
+  t.autoSpeed = true
+  let summary
+  t.onTake = (_,s) => { summary = s }
+  t.play(1000)
+  for (const [m,now] of [[60,1000],[62,1200],[64,1400]]) {
+    t.tick(now)
+    t.press('key',m,.7,now)
+    t.release('key')
+  }
+  t.tick(1900)
+  assert.equal(t.time,.2)
+  assert.equal(t.speed,1.05)
+  assert.equal(summary.accuracy,100)
+  assert.equal(summary.completed,false)
+})
+
+test('microphone coach advances wait mode without echoing detected notes', () => {
+  const {t,events}=instrument()
+  t.load(score([[57,0,.5],[60,0,.5],[65,1,.2]]))
+  t.setWait(true)
+  t.setEar(true)
+  t.play(100)
+  t.press('ear:57',57,.7,400)
+  t.press('ear:60',60,.7,450)
+  t.tick(650)
+  assert.equal(t.time,.2)
+  assert.equal(t.coach.correct,2)
+  assert.equal(events.length,0)
+  t.setEar(false)
+  assert.equal(t.held.size,0)
+})

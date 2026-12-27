@@ -63,10 +63,7 @@ function Timeline({ song, time, seek }: { song: Song, time: number, seek: (s: nu
           <stop offset={progress + '%'} stopColor="#bd9bff"/><stop offset={progress + '%'} stopColor="#4d5064"/>
         </linearGradient></defs>
         <path stroke="url(#played)" strokeLinecap="round" strokeWidth="2.6" fill="none"
-          d={Array.from({ length: 160 }, (_, i) => {
-            const height = 1 + 18 * Math.max(song.peaks[i * 2], song.peaks[i * 2 + 1])
-            return 'M' + (i * 5 + 2.5) + ' ' + (22 - height) + 'v' + height * 2
-          }).join(' ')} />
+          d={bars} />
       </svg>
       <span className="playhead" />
       <input type="range" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

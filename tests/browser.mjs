@@ -38,6 +38,15 @@ const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(9000)
+  // Count actual long stereo PCM voices, independently of UI loading labels.
+  await page.addInitScript(() => {
+    window.c5Strikes = 0
+    const play = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer?.duration > 5 && this.buffer.numberOfChannels === 2) window.c5Strikes++
+      return play.apply(this, args)
+    }
+  })
   const errors = []
   page.on('pageerror', error => { errors.push(error.message); console.error(error) })
   page.on('console', m => { if (m.type() === 'error') console.log(m.text()) })
@@ -75,7 +84,14 @@ try {
     assert.ok(metrics[0] <= width && metrics[1] <= height && metrics[2] > 100 && metrics[3] >= width * .8, JSON.stringify({ width, height, metrics }))
     if (process.env.STUDIO_PREVIEW) await page.screenshot({ path: 'test-results/studio-' + width + '.png' })
   }
+  await button('Audio mixer').click()
+  await page.getByText('Acoustic samples').waitFor({ timeout: 20000 })
+  await button('Soft Piano').click()
+  await button('Grand Piano').click()
+  await button('Close').click()
   await button('Play').click()
+  await page.waitForFunction(() => window.c5Strikes > 0)
+  console.log('Stereo C5 voice played.')
   await page.waitForTimeout(360)
   await button('Pause').click()
   const slider = page.getByRole('slider', { name: 'Song position' })
