@@ -1,3 +1,4 @@
+import { centered } from './evidence.ts'
 import { clamp, endOf } from './music.ts'
 import type { Note } from './music.ts'
 import { pianoLine, type VocalTone } from './pianoLine.ts'
@@ -11,11 +12,9 @@ const width = 248
 export function residual(original:AudioBuffer, bed:AudioBuffer) {
   if ((original.sampleRate && original.sampleRate!==rate*4) || (bed.sampleRate && bed.sampleRate!==rate*4))
     throw new Error('Vocal analysis requires both tracks at 22050 Hz.')
-  const x = new Float32Array(Math.min(original.length,bed.length))
   const l = original.getChannelData(0), r = original.numberOfChannels>1 ? original.getChannelData(1) : l
   const a = bed.getChannelData(0), b = bed.numberOfChannels>1 ? bed.getChannelData(1) : a
-  for(let i=0;i<x.length;i++) x[i]=((l[i]-a[i])+(r[i]-b[i]))*.5
-  return x
+  return centered(l,r,a,b)
 }
 
 // A box average aliases cymbals down into the vocal register. Filter around

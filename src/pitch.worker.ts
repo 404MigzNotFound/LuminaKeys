@@ -72,6 +72,9 @@ self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array, mixe
     model = prepare(event.data.model)
     model.then(() => postMessage({ ready: true }), () => postMessage({ error: 'Could not load Basic Pitch. Retry the upload to reload the model.' }))
   }
-  if (event.data.pcm) void analyze(event.data.pcm,event.data.mixed,event.data.side).catch(() =>
+  if (event.data.pcm) void analyze(event.data.pcm,event.data.mixed,event.data.side).finally(async()=>{
+    const detector=await model.catch(()=>undefined)
+    if(detector) (await detector.model).dispose()
+  }).catch(() =>
     postMessage({ error: 'Transcription failed. Try a shorter, clearer recording.' }))
 }

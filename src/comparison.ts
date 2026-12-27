@@ -1,3 +1,4 @@
+import { centered } from './evidence.ts'
 import { getContext } from 'tone'
 import captureURL from './capture.js?url&no-inline'
 import { Scheduler } from './scheduler.ts'
@@ -57,9 +58,11 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   const original = await decoder.decodeAudioData(await song.source.arrayBuffer())
   const reference = new Float32Array(length)
   const start = Math.round(rate*from)
-  for (let c=0;c<original.numberOfChannels;c++) {
-    const channel = original.getChannelData(c).subarray(start,start+length)
-    for (let i=0;i<channel.length;i++) reference[i]+=channel[i]/original.numberOfChannels
+  const channel=(i:number)=>original.getChannelData(i).subarray(start,start+length)
+  if(original.numberOfChannels===2) reference.set(centered(channel(0),channel(1)))
+  else for(let c=0;c<original.numberOfChannels;c++) {
+    const data=channel(c)
+    for(let i=0;i<data.length;i++) reference[i]+=data[i]/original.numberOfChannels
   }
   signal.throwIfAborted()
   const scheduler = new Scheduler()

@@ -1,3 +1,4 @@
+import { transients, type Pulse } from './evidence.ts'
 import { clamp, endOf } from './music.ts'
 import type { Note } from './music.ts'
 import { clean } from './arrange.ts'
@@ -474,7 +475,8 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?
   return restoreReleases(removeLockedOctaves(confirmed,pcm),pcm,joined)
 }
 
-export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, side?:Float32Array) {
+export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, side?:Float32Array, pulses:Pulse[]=transients(pcm,sampleRate)) {
+  let pulse=0
   const attacks = new Set<Note>()
   const prior = new Map<number, Note>()
   const accepted: Note[] = []
@@ -482,7 +484,10 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, 
     if (n.durationSeconds < .058 || !Number.isFinite(n.amplitude)) continue
     const support = tonalSupport(pcm,n)
     const weak = n.peak < .52 && n.onset < .44
-    if (mixed && unpitched(n,pcm,support)) continue
+    while(pulse<pulses.length && pulses[pulse].time<n.startTimeSeconds-.055) pulse++
+    const transient=pulses[pulse]
+    const noisy=transient?.noise && transient.time<=n.startTimeSeconds+.055
+    if ((mixed || noisy) && unpitched(n,pcm,support)) continue
     // Reject short percussion leaks and weak, synchronous harmonics. Real
     // octave doublings with independent attacks survive these checks.
     if (support === 0 || (weak && support < .009 && (n.durationSeconds < .18 || n.amplitude < .31))) continue

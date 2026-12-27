@@ -1,0 +1,26 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {centered,transients} from '../src/evidence.ts'
+import {refine} from '../src/transcription.ts'
+import {study,synth,evaluate} from './reference.mjs'
+import {extractLead,downsampleVoice,scoreParts} from '../src/lead.ts'
+
+test('a centered backing cancels while a phase-inverted melody survives subtraction',()=>{
+  const ref=study('swing',2,100)
+  const vocal=synth(ref,22050,'voice'), bed=synth(ref,22050,'harmony')
+  const x=centered(vocal.map((v,i)=>bed[i]+v),vocal.map((v,i)=>bed[i]-v),bed,bed)
+  assert.ok(x.every((v,i)=>Math.abs(v-vocal[i])<1e-6))
+  const line=scoreParts([],extractLead(downsampleVoice(x))).vocalLine
+  assert.equal(evaluate(ref.notes.filter(n=>n.role==='voice'),line).f1,1)
+})
+test('broadband hits contribute to the beat but do not trigger the sampler',()=>{
+  let seed=439
+  const x=Float32Array.from({length:22050},(_,i)=>{
+    seed=seed*16807%2147483647
+    return i%11025<850 ? (seed/2147483647-.5)*.4 : 0
+  })
+  const pulses=transients(x,22050)
+  assert.equal(pulses.length,2)
+  assert.ok(pulses.every(p=>p.noise))
+  assert.equal(refine([{pitchMidi:61,durationSeconds:.11,startTimeSeconds:0,amplitude:.8,peak:.92,onset:.9}],x).length,0)
+})
