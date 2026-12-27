@@ -12,6 +12,13 @@ test('reference evaluator penalizes wrong octaves, silence, repeats and ornament
   assert.equal(evaluate([n],[]).recall,0)
   assert.equal(evaluate([n],[n,n]).precision,.5)
 })
+test('signed onset bias and clock drift are distinct from absolute errors',()=>{
+  const expected=[0,10,20,30,40,50].map((startTimeSeconds,i)=>({pitchMidi:60+i,startTimeSeconds,durationSeconds:1}))
+  const actual=expected.map(n=>({...n,startTimeSeconds:n.startTimeSeconds*1.001+.01}))
+  const score=evaluate(expected,actual)
+  assert.deepEqual([score.signedMs,score.medianMs,score.p95Ms,score.driftMsPerMinute],[35,30,60,60])
+  assert.deepEqual(score.thirds,[15,35,55])
+})
 for(const args of [['ballad',0,120],['swing',2,100],['runs',-2,144]]) {
   test('MIDI round trip and isolated vocal benchmark '+args[0],async()=>{
     const ref=study(...args)

@@ -20,6 +20,13 @@ try {
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas style="width:800px;height:400px"></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto('http://127.0.0.1:4198/bench')
+  const bank=await page.evaluate(()=>window.auditBank())
+  assert.equal(bank.length,84)
+  await writeFile('test-results/c5-attacks.json',JSON.stringify(bank))
+  console.log('C5 audit',JSON.stringify(Object.fromEntries(['attack','retained','load'].map(key=>{
+    const v=bank.map(row=>row[key]).sort((a,b)=>a-b)
+    return [key,[v[0],v[41],v[79],v[83]]]
+  }))))
   const regressions=[]
   const cases=[['ballad',0,120,44100],['swing',2,100,48000],['runs',-2,144,32000],['ballad',0,120,44100,true]]
   if(process.env.LONG) cases.push(['ballad',0,120,22050,false,46])

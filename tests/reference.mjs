@@ -74,12 +74,14 @@ const ms=arr=>arr.length ? +(1000*mean(arr)).toFixed(2) : null
 // One detection may satisfy only one reference. Sorted greedy matching per
 // pitch maximizes cardinality with a common symmetric tolerance.
 export function evaluate(expected,actual,tolerance=.09) {
-  const free=new Set(actual), onset=[], duration=[], missing=[]
+  const free=new Set(actual), onset=[], signed=[], times=[], duration=[], missing=[]
   const distance=(n,m)=>Math.abs(n.startTimeSeconds-m.startTimeSeconds)
   for(const n of expected) {
     const m=actual.find(m=>free.has(m) && m.pitchMidi===n.pitchMidi && distance(n,m)<=tolerance)
     if(!m) { missing.push(n); continue }
     free.delete(m)
+    signed.push(m.startTimeSeconds-n.startTimeSeconds)
+    times.push(n.startTimeSeconds)
     onset.push(distance(n,m));duration.push(Math.abs(n.durationSeconds-m.durationSeconds))
   }
   const hits=onset.length
@@ -98,7 +100,15 @@ export function evaluate(expected,actual,tolerance=.09) {
     if(expected.some(n=>m.pitchMidi===n.pitchMidi && distance(n,m)<.23)) repeats++
     if(m.durationSeconds<.18 && inside.some(n=>Math.abs(m.pitchMidi-n.pitchMidi)===1)) ornaments++
   }
-  return {hits,precision:hits/(actual.length||1),recall:hits/(expected.length||1),
+  const quantile=(arr,q)=>arr.length ? +(1000*arr.slice().sort((a,b)=>a-b)[Math.ceil(arr.length*q)-1]).toFixed(2) : null
+  const t=mean(times), offset=mean(signed)
+  const spread=times.reduce((s,x)=>s+(x-t)**2,0)
+  const slope=spread ? times.reduce((s,x,i)=>s+(x-t)*(signed[i]-offset),0)/spread : null
+  const length=expected.reduce((s,n)=>Math.max(s,endOf(n)),0)
+  const thirds=[0,1,2].map(k=>ms(signed.filter((_,j)=>Math.floor(times[j]*3/length)===k)))
+  return {signedMs:ms(signed),medianMs:quantile(onset,.5),p95Ms:quantile(onset,.95),thirds,
+    driftMsPerMinute:slope===null ? null : +(60000*slope).toFixed(2),
+    hits,precision:hits/(actual.length||1),recall:hits/(expected.length||1),
     f1:2*hits/((actual.length+expected.length)||1),missing:missing.length,wrong,extra:unused.size,
     octaves,fragments,repeats,ornaments,onsetMs:ms(onset),durationMs:ms(duration)}
 }
