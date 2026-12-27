@@ -107,3 +107,21 @@ test('density changes preserve the lead and walking bass without changing the so
   assert.deepEqual(notes,before)
   assert.ok(sizes[0]<sizes[1] && sizes[1]<sizes[2])
 })
+
+test('fading partials after a missing transient do not become new piano attacks',()=>{
+  const pcm=Float32Array.from({length:22050*5},(_,i)=>{
+    const t=i/22050
+    return Math.exp(-t*.85)*(.27*Math.sin(t*2*Math.PI*110)+.17*Math.sin(t*2*Math.PI*220))
+  })
+  const keys=[note(45,0),note(57,1.25),note(45,1.6),note(57,2),note(45,2.72),note(57,3.25),note(45,4.4)]
+  const result=settleDecay(keys,pcm,[],compactReference(pcm))
+  assert.equal(result.length,2)
+  assert.ok(result.every(n=>n.startTimeSeconds===0))
+})
+test('balanced piano keeps upper details outside the voice and removes short bright doubles under it',()=>{
+  const melody={...note(60,0),lead:true}
+  const notes=[melody,note(79,.14,.16),note(79,2,.16)]
+  const parts={Melody:[melody],Bass:[],Chords:notes.slice(1)}
+  assert.deepEqual(naturalPiano(notes,parts,.6,'Balanced').map(n=>n.startTimeSeconds),[0,2])
+  assert.equal(naturalPiano(notes,parts,.6,'Detailed').length,3)
+})

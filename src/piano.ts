@@ -59,6 +59,7 @@ export class Piano implements Instrument {
   private rings = new Set<number>()
   private requested = new Set<string>()
   fallbacks = 0
+  missingSamples = 0
   get coverage() {
     let hits = 0
     for (const key of this.requested) if (this.cache.has(key)) hits++
@@ -370,6 +371,7 @@ export class Piano implements Instrument {
         if (d < best) { entry=e; best=d }
       }
     }
+    if(!entry) this.missingSamples++
     const tail = (m < 55 ? .46 : .27) * (this.preset === 'Cinematic Piano' ? 1.6 : 1)
     const voice:Voice = { entries:[], stops:[], pitch:m, channel, manual, lead, down:true, start:when-offset, velocity:v, tail }
     // Leave headroom for coincident accompaniment while the lead stays

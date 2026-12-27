@@ -65,10 +65,17 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   signal.throwIfAborted()
   await ctx.addAudioWorkletModule(captureURL)
   piano.resetPhrase()
-  for (const n of song.notes) {
-    if (n.startTimeSeconds>=from+duration) break
-    if (n.startTimeSeconds+n.durationSeconds>from) piano.prefetch(n.pitchMidi,n.amplitude)
+  // Use the same rolling working set as the transport. Preloading the
+  // entire excerpt can evict its opening notes on a small device.
+  let cursor=0
+  function warm(at:number) {
+    const stop=Math.min(from+duration,at+piano.preloadSeconds(true))
+    while(cursor<song.notes.length && song.notes[cursor].startTimeSeconds<stop) {
+      const n=song.notes[cursor++]
+      if(n.startTimeSeconds+n.durationSeconds>from) piano.prefetch(n.pitchMidi,n.amplitude)
+    }
   }
+  warm(from)
   const original = await originalBuffer(song.source)
   await piano.prepareCapture(signal)
   const reference = new Float32Array(length)
@@ -81,12 +88,13 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   }
   signal.throwIfAborted()
   const scheduler = new Scheduler()
-  const fallbacks=piano.fallbacks
+  const fallbacks=piano.missingSamples
   const epoch=piano.clock()+.05
   const node = ctx.createAudioWorkletNode('lumina-capture',{
     outputChannelCount:[1],processorOptions:{start:epoch,duration}
   })
   const detach = piano.monitor(node)
+  const preload=window.setInterval(()=>warm(from+piano.clock()-epoch),80)
   let timer=0
   let abort=()=>{}
   let samples:Float32Array
@@ -101,12 +109,13 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
     })
   } finally {
     clearTimeout(timer)
+    clearInterval(preload)
     signal.removeEventListener('abort',abort)
     scheduler.cancel()
     detach()
     node.port.close()
   }
-  if(piano.fallbacks!==fallbacks) throw new Error('Sample fallback during capture')
+  if(piano.missingSamples!==fallbacks) throw new Error('Sample fallback during capture')
   const offline = new OfflineAudioContext(1,length,rate)
   const buffer = offline.createBuffer(1,samples.length,ctx.sampleRate)
   buffer.getChannelData(0).set(samples)

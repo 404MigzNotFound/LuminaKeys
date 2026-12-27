@@ -223,7 +223,10 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
     try {
       await piano.unlock()
       const {compare}=await import('./comparison.ts')
+      const fallbacks=piano.fallbacks
       const result=await compare(piano,song,from,to,run.signal)
+      if(!run.signal.aborted && piano.fallbacks!==fallbacks)
+        setError('Some keys used nearby Yamaha samples at the requested pitch. Recapture to check the exact layers.')
       if (!run.signal.aborted) setClip(result)
     } catch (error) {
       if (!run.signal.aborted) setError(error instanceof Error && error.message.includes('fallback') ?
@@ -240,7 +243,7 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
     <button className="secondary w-full" disabled={to-from<.25 || !song.notes.length}
       onClick={()=>{if (busy) {current.current?.abort();setBusy(false)} else void record()}}>
       {busy?'Cancel capture':'Capture piano'}</button>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role={clip?'status':'alert'}>{error}</p>}
     {clip && <>
       <div className="panel-actions">
         <button className="secondary" onClick={()=>switchTake(false)}>Hear original</button>

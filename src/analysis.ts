@@ -74,11 +74,60 @@ function band(x:Signal,pitch:number,at:number,width:number) {
   return {share:sum<1e-10 ? 0 : total*3/((b-a)*sum),power:total/(b-a)**2}
 }
 
+// A long final reverberation can dip below the separator's noise floor
+// and return in pitch windows. Check the unseparated envelope on a slower
+// timescale. Require recurring fragments, a large decay and no new stroke.
+function closingSustain(notes:Note[],mix:Signal,duration:number) {
+  const first=lowerBound(notes,Math.max(0,duration-12))
+  for(let i=first;i<notes.length-4;i++) {
+    const start=notes[i].startTimeSeconds
+    if(duration-start<2.4) break
+    if(i && start-notes[i-1].startTimeSeconds<.14) continue
+    const rest=notes.slice(i).filter(n=>!n.lead && n.durationSeconds>0)
+    const pitches=new Set(rest.map(n=>n.pitchMidi))
+    if(rest.length<6 || pitches.size>6 || rest.length<pitches.size*2) continue
+    const peak=energy(mix,start,.38)
+    if(peak<.00001 || energy(mix,duration-.48,.45)>peak*.045) continue
+    let rising=false,last=peak
+    for(let t=start+.32;t<duration-.1;t+=.14) {
+      const value=energy(mix,t,.21)
+      if(value>peak*1.15 || value>Math.max(peak*.004,last*3.2)) {rising=true;break}
+      last=value
+    }
+    if(rising) continue
+    const sustained=new Map<number,Note>()
+    for(const n of rest) {
+      const p=n.pitchMidi,at=n.startTimeSeconds
+      if(at-start<.24){sustained.set(p,n);continue}
+      const power=energy(mix,at,.15)
+      const here=band(mix,p,at,.15)
+      const attack=band(mix,p,start+.08,.2)
+      const prior=band(mix,p,at-.17,.16)
+      const held=sustained.get(p)
+      if(power>peak*.003 && (here.power>Math.max(attack.power*.05,prior.power*4) ||
+         power>energy(mix,at-.17,.15)*2.4)) {sustained.set(p,n);continue}
+      if(held && (prior.share>.002 || power<peak*.018)) {
+        held.durationSeconds=Math.max(endOf(held),endOf(n))-held.startTimeSeconds
+        held.reason='Merged · ringing final chord'
+        n.durationSeconds=0
+      } else if(!held && at-start>.42 && attack.share>.012 && attack.power>here.power*1.5) {
+        n.durationSeconds=endOf(n)-start
+        n.startTimeSeconds=start
+        n.reason='Corrected · sustained chord tone'
+        sustained.set(p,n)
+      } else if(!held && power<peak*.009 && here.power<attack.power) n.durationSeconds=0
+    }
+    break
+  }
+}
+
 // Find a sustained chord even if the separator creates gaps in the bed.
 // End a run at a real rest, a fresh attack, or a change in harmonic content.
 export function settleDecay(notes:Note[],pcm:Float32Array,pulses:Pulse[],reference:Signal=pcm) {
   const out=notes.map(n=>({...n}))
   const duration=pcm.length/rate
+  closingSustain(out,reference,duration)
+  out.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   let consumed=-1
   for(const {time:t,strength} of pulses) {
     if(strength<4 || t<consumed) continue

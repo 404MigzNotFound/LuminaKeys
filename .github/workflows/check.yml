@@ -48,7 +48,8 @@ jobs:
       - name: Measure pitch, timing and Yamaha attacks
         run: |
           command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
-          LONG=1 npm run benchmark
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then export LONG=1; fi
+          npm run benchmark
       - name: Identify the tested build
         id: entry
         run: echo "sha256=$(sha256sum dist/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

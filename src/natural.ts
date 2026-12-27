@@ -18,6 +18,8 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
     i=j
     while(voice<leads.length && endOf(leads[voice])<at-.04) voice++
     const sung=leads[voice]?.startTimeSeconds<at+.1 ? leads[voice] : undefined
+    const around=sung ?? (leads[voice]?.startTimeSeconds<at+.32 ? leads[voice] :
+      voice && endOf(leads[voice-1])>at-.32 ? leads[voice-1] : undefined)
     const outer=group.filter(n=>tune.has(n) || n.lead)
     const bottom=group.find(n=>bass.has(n) && !n.lead)
     const pitches=new Set(outer.map(n=>n.pitchMidi%12))
@@ -58,6 +60,12 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
       const p=n.pitchMidi,confidence=n.confidence??1
       if(chosen.length>=limit) break
       const prior=recent.get(p)
+      // A brief treble double or a low octave from another instrument
+      // can overpower a centered vocal line on an acoustic keyboard.
+      if(!rich && around && p-around.pitchMidi>=11 &&
+         (n.durationSeconds<.36 || confidence<.76 || p-around.pitchMidi>16)) continue
+      if(!rich && around && p<48 && lastBass && Math.abs(p-lastBass.pitchMidi)===12 &&
+         at-lastBass.startTimeSeconds<.13) continue
       if(!rich && (sung || group.length>3)) {
         if(pitches.has(p%12) && (confidence<.75 || group.length>4)) continue
         if(sung && p>sung.pitchMidi+8 && (confidence<.69 || n.durationSeconds<.2)) continue
