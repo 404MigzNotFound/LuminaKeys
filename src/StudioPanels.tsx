@@ -267,6 +267,10 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
     {song.source && <small>{versionLabel(song)}</small>}
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
+    {song.audit && !song.section && <details className="chord-list"><summary>Instrument verification</summary>
+      <p>{Object.entries(song.audit.counts).map(([label,count])=>label+' '+count).join(' · ')}</p>
+      <small>{song.audit.timing.anchors} onset pairs · estimated shift {Math.round(song.audit.timing.offset*1000)} ms · drift {(song.audit.timing.slope*60000).toFixed(1)} ms/min</small>
+    </details>}
     {song.rhythm && <p>{song.rhythm.meter} · {song.rhythm.subdivision} · {Math.round(song.rhythm.confidence*100)}% of beats supported</p>}
     {!!song.chords?.length && <details className="chord-list"><summary>Chord changes · {song.chords.length}</summary>
       <div>{song.chords.map(c=><button className="secondary" key={c.time} onClick={()=>{
@@ -427,6 +431,7 @@ export function Editor({ song, time, save, audition }: {
       <label>Finger<select value={n.finger ?? ''} onChange={e=>patch({finger:Number(e.target.value)||undefined})}>
         <option value="">Auto</option>{[1,2,3,4,5].map(i=><option key={i}>{i}</option>)}
       </select></label>
+      {n.reason && <p>{n.reason}</p>}
       {n.confidence!==undefined && <label>Detection strength <small>{Math.round(n.confidence*100)}%</small>
         <button className="secondary" disabled={!notes.some(x=>(x.confidence ?? 1)<.5)}
           onClick={()=>{for(let i=1;i<=notes.length;i++){const j=(cursor+i)%notes.length

@@ -1,0 +1,230 @@
+import { clamp, endOf, lowerBound, type Note } from './music.ts'
+import type { Pulse } from './evidence.ts'
+
+const rate=22050
+const median=(v:number[])=>v.sort((a,b)=>a-b)[v.length>>1]??0
+export type Alignment={offset:number,slope:number,anchors:number}
+
+// Match one strong model onset per isolated non-noisy transient. Compare
+// robust offsets in distant parts of the file before trusting a trend.
+export function alignment(notes:Note[],pulses:Pulse[]):Alignment {
+  const pairs:{t:number,d:number}[]=[]
+  let i=0,possible=0
+  for(const p of pulses) {
+    if(p.noise || p.strength<4) continue
+    while(i<notes.length && notes[i].startTimeSeconds<p.time-.085) i++
+    if(!notes[i] || notes[i].startTimeSeconds>p.time+.085) continue
+    const offsets:number[]=[]
+    for(;i<notes.length && notes[i].startTimeSeconds<=p.time+.085;i++){
+      const n=notes[i]
+      if((n.confidence??1)>=.46 && n.durationSeconds>=.11) offsets.push(p.time-n.startTimeSeconds)
+    }
+    if(!offsets.length) continue
+    possible++
+    const d=median(offsets)
+    if(offsets.at(-1)!-offsets[0]<.042) pairs.push({t:p.time,d})
+  }
+  const anchors=pairs.length
+  const empty={anchors,offset:0,slope:0}
+  if(anchors<9 || anchors<possible*.7) return empty
+  const size=Math.floor(anchors/3)
+  const first=pairs.slice(0,size),last=pairs.slice(-size)
+  const mid=(group:typeof pairs)=>median(group.map(p=>p.d))
+  const span=last[size>>1].t-first[size>>1].t
+  const trend=mid(last)-mid(first)
+  const slope=span>40 && Math.abs(trend)>.019 && Math.abs(trend/span)<.001 ? trend/span : 0
+  const offset=median(pairs.map(p=>p.d-p.t*slope))
+  const residuals=pairs.map(p=>Math.abs(p.d-offset-p.t*slope))
+  if(median(residuals)>.009 || residuals.filter(r=>r<.015).length<anchors*.74) return empty
+  if(!slope && Math.abs(offset)<.018) return empty
+  return {anchors,offset,slope}
+}
+
+// The original is decimated with a low-pass box filter for corroboration.
+// Full-rate piano and bass decisions always use the separated signal.
+export function compactReference(x:Float32Array,y:Float32Array=x) {
+  const ref=new Int16Array(Math.floor(x.length/2))
+  for(let i=0;i<ref.length;i++) ref[i]=Math.round(clamp((x[2*i]+x[2*i+1]+y[2*i]+y[2*i+1])*.5,-2,2)*16383)
+  return ref
+}
+type Signal=Float32Array|Int16Array
+function energy(x:Signal,at:number,length:number) {
+  const sr=x instanceof Int16Array ? rate/2 : rate
+  const a=Math.max(0,Math.round(at*sr)),b=Math.min(x.length,Math.round((at+length)*sr))
+  let power=0
+  for(let i=a;i<b;i++) power+=x[i]*x[i]
+  return power/Math.max(1,b-a)/(x instanceof Int16Array ? 32768**2 : 1)
+}
+
+// Short and sustained pitch evidence normalized to local broadband energy.
+// The absolute component distinguishes a newly struck key from decay.
+function band(x:Signal,pitch:number,at:number,width:number) {
+  const sr=x instanceof Int16Array ? rate/2 : rate
+  const a=Math.max(0,Math.round(at*sr)),b=Math.min(x.length,Math.round((at+width)*sr))
+  const f=440*2**((pitch-69)/12)
+  if(b-a<sr*.022 || f>sr*.48) return {share:0,power:0}
+  const c=2*Math.cos(2*Math.PI*f/sr),step=2*Math.PI/(b-a)
+  let p=0,q=0,sum=0
+  for(let i=a;i<b;i++) {
+    const v=x[i]*(.5-.5*Math.cos(step*(i-a)))
+    const s=v+c*p-q
+    q=p;p=s;sum+=v*v
+  }
+  const total=Math.max(0,p*p+q*q-c*p*q)
+  return {share:sum<1e-10 ? 0 : total*3/((b-a)*sum),power:total/(b-a)**2}
+}
+
+// Find a sustained chord even if the separator creates gaps in the bed.
+// End a run at a real rest, a fresh attack, or a change in harmonic content.
+export function settleDecay(notes:Note[],pcm:Float32Array,pulses:Pulse[],reference:Signal=pcm) {
+  const out=notes.map(n=>({...n}))
+  const duration=pcm.length/rate
+  let consumed=-1
+  for(const {time:t,strength} of pulses) {
+    if(strength<4 || t<consumed) continue
+    const a=lowerBound(out,Math.max(0,t-.09)),b=lowerBound(out,t+1.95)
+    if(b-a<3 && (out[b]?.startTimeSeconds??Infinity)>t+4) continue
+    const peak=energy(reference,t,.27)
+    if(peak<.00002) continue
+    let last=peak,until=t+.25
+    for(;until<Math.min(duration-.09,t+12);until+=.09) {
+      const power=energy(reference,until,.09)
+      if(power<peak*.000005 || power>peak*1.5 || (power>last*2.6 && power>peak*.002)) break
+      last=power
+    }
+    if(until-t<1.8 || last>peak*.21) continue
+    const group=out.slice(a,lowerBound(out,until+.02)).filter(n=>!n.lead && n.durationSeconds>0)
+    if(group.length<4 || new Set(group.map(n=>n.pitchMidi)).size>7) continue
+    const held=new Map<number,Note>()
+    for(const n of group) {
+      const p=n.pitchMidi,at=n.startTimeSeconds
+      if(at<t+.19){held.set(p,n);continue}
+      const attack=band(reference,p,t+.04,.16)
+      const before=band(reference,p,at-.12,.115),now=band(reference,p,at,.115)
+      const old=held.get(p)
+      if(attack.share<.007 || now.power>attack.power*2 || now.power>before.power*2.6 ||
+         (now.power>attack.power*.14 && energy(reference,at,.06)>energy(reference,at-.08,.07)*1.7)) {
+        held.set(p,n);continue
+      }
+      if(old && (before.share>.009 || now.power<attack.power*.015)) {
+        old.durationSeconds=Math.max(endOf(old),endOf(n))-old.startTimeSeconds
+        old.reason='Merged · continuous decay'
+        n.durationSeconds=0
+      } else if(!old && at-t>.38 && attack.power>now.power*2 && before.share>.003) {
+        const supported=band(pcm,p,t+.025,.17).share
+        if(attack.share>.035 && supported>.018) {
+          n.durationSeconds=endOf(n)-t
+          n.startTimeSeconds=t
+          n.reason='Corrected · earlier chord attack'
+          held.set(p,n)
+        } else if(now.power<attack.power*.1) n.durationSeconds=0
+      }
+    }
+    consumed=until
+  }
+  return out.filter(n=>n.durationSeconds>0).sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
+}
+
+// Verify candidates against two timescales and the independent mix. Retain
+// every pre-filter observation for the editor, even when the player omits it.
+export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[],reference:Signal=pcm) {
+  const timing=alignment(raw,pulses)
+  const ranked=settleDecay(cleaned,pcm,pulses,reference)
+  const result:Note[]=[]
+  const byPitch=new Map<number,Note[]>()
+  const prior=new Map<number,Note>()
+  let pulse=0
+  for(let i=0;i<ranked.length;i++){
+    const n=ranked[i],at=n.startTimeSeconds,p=n.pitchMidi
+    const width=Math.min(n.durationSeconds,p<50?.17:.11)
+    const body=band(pcm,p,at,width)
+    const after=band(pcm,p,at+Math.min(.12,n.durationSeconds*.38),width*.8)
+    const original=reference===pcm ? body : band(reference,p,at,width)
+    const before=band(pcm,p,at-width,width)
+    const independent=body.power>before.power*2.6 && body.share>.013
+    while(pulse<pulses.length && pulses[pulse].time<at-.045) pulse++
+    const hit=pulses[pulse],near=hit?.time<=at+.045
+    const noise=near && hit.noise
+    const dense=ranked[i+3]?.startTimeSeconds<at+.08 || (i>=3 && ranked[i-3].startTimeSeconds>at-.08)
+    const threshold=(noise?.014:.006)*(dense?.55:1)
+    const stable=body.share>threshold && after.share>threshold*.65
+    const prev=prior.get(p)
+    const confidence=n.confidence??.5
+    if(prev && at-endOf(prev)<.065 && !independent && !near && at-prev.startTimeSeconds>.09 &&
+       n.durationSeconds<.21 && confidence<.64 && before.share>.04 && body.share>.04 &&
+       body.power<before.power*1.18 && energy(pcm,at-.02,.04)>energy(pcm,at-.08,.06)*.55) {
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · sustained partial'
+      continue
+    }
+    // Require an independent center in *both* signals before displacing
+    // a weak semitone. Avoid low-register resolution limits and unisons.
+    if(p>=57 && confidence<.53 && !stable && width>=.09 && original.share<.014) {
+      for(const q of [p-1,p+1]) {
+        if((prior.get(q) && endOf(prior.get(q)!)>at-.06) ||
+           ranked.slice(i+1,i+9).some(k=>k.pitchMidi===q && k.startTimeSeconds<endOf(n)+.06)) continue
+        const other=band(pcm,q,at,width),mix=band(reference,q,at,width)
+        if(other.share>Math.max(.09,body.share*7) && mix.share>Math.max(.025,original.share*4) &&
+           band(pcm,q,at+.04,width).share>.065) {
+          n.pitchMidi=q
+          n.reason='Corrected · adjacent fundamental'
+          break
+        }
+      }
+    }
+    if(!n.reason && !independent && !stable && original.share<threshold && confidence<.53) {
+      const bass=[12,19,24,28,31].some(d=>{
+        const lower=prior.get(p-d)
+        return lower && lower.amplitude>n.amplitude*1.22 && endOf(lower)>=endOf(n)-.08 &&
+          lower.startTimeSeconds>at-.125
+      })
+      if((bass || noise) && n.durationSeconds<.24 && after.share<threshold) continue
+    }
+    const evidence=(stable?.13:0)+(independent?.08:0)+(original.share>threshold?.06:0)
+    n.confidence=clamp(confidence*.77+evidence,0,1)
+    n.reason??=n.confidence<.5 ? 'Uncertain · weak or masked fundamental' :
+      independent ? 'Accepted · independent attack' : 'Accepted · sustained pitch'
+    // Apply only a consensus offset with a matching *local* transient.
+    const shift=timing.offset+at*timing.slope
+    if(Math.abs(shift)>.016 && Math.abs(shift)<.085 && (!near || Math.abs(hit.time-at)>.015)) {
+      const target=at+shift
+      if(target>=0 && target<endOf(n)-.06 && target>=(prev?endOf(prev):0) &&
+         pulses.slice(Math.max(0,pulse-2),pulse+4).some(h=>!h.noise && Math.abs(h.time-target)<.014) &&
+         band(pcm,n.pitchMidi,target,.055).share>.025 &&
+         energy(pcm,target,.035)>energy(pcm,target-.035,.035)*1.6) {
+        n.startTimeSeconds=target
+        n.durationSeconds-=shift
+        n.reason='Corrected · aligned transient'
+      }
+    }
+    prior.set(n.pitchMidi,n)
+    result.push(n)
+  }
+  // Rare, quiet short strikes can be lost at the amplitude gate. Require
+  // an isolated attack, a stable tone and a real release in both views.
+  for(const n of result) {
+    const list=byPitch.get(n.pitchMidi)??[]
+    list.push(n);byPitch.set(n.pitchMidi,list)
+  }
+  const counts:Record<string,number>={}
+  for(const n of raw){
+    const at=n.startTimeSeconds,p=n.pitchMidi
+    const list=byPitch.get(p)??[]
+    const index=lowerBound(list,at-.075)
+    const prev=list[index-1],next=list[index]
+    if(next && next.startTimeSeconds<=at+.075) n.reason=next.reason
+    else if(prev && endOf(prev)>at) n.reason='Merged · held key'
+    else if(p>=55 && p<=87 && n.durationSeconds>=.058 && n.durationSeconds<.12 &&
+      (!next || next.startTimeSeconds>endOf(n)+.04) && (!prev || endOf(prev)<at-.06) &&
+      band(pcm,p,at,n.durationSeconds).share>.56 && band(reference,p,at,n.durationSeconds).share>.26 &&
+      energy(pcm,at,.05)>4*Math.max(1e-8,energy(pcm,at-.05,.05),energy(pcm,endOf(n),.05))) {
+      n.reason='Recovered · isolated short tone'
+      const recovered={...n,confidence:.63}
+      result.push(recovered);list.splice(index,0,recovered);byPitch.set(p,list)
+    } else n.reason='Rejected · insufficient independent support'
+    const reason=n.reason?.split(' · ')[0]??'Accepted'
+    counts[reason]=(counts[reason]??0)+1
+  }
+  result.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
+  return {result,audit:{counts,timing}}
+}

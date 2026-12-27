@@ -1,3 +1,4 @@
+import { compactReference } from './analysis.ts'
 import { engine, revision, type Section } from './versions.ts'
 import { review, type Review } from './review.ts'
 import { songFromNotes } from './music.ts'
@@ -45,9 +46,11 @@ export class AudioTranscriber {
 
   // Track the voice independently. No voice samples leave this worker path
   // or enter the instrumental player. Only timed pitches reach the sampler.
-  private async vocalLine(source:File, bed:AudioBuffer, request:number) {
+  private async vocalLine(source:File, bed:AudioBuffer, request:number,fresh=false) {
     const original=await this.decode(source,sampleRate)
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
+    if(Math.abs(original.length-bed.length)>4) throw new Error('Original and backing durations differ. Reanalyze the original recording.')
+    const reference=fresh ? compactReference(original.getChannelData(0),original.numberOfChannels>1 ? original.getChannelData(1) : undefined) : undefined
     const x=residual(original,bed)
     const side=original.numberOfChannels===2 && (original.duration<=30 || !limitedMemory())
       ? stereoEvidence(original.getChannelData(0),original.getChannelData(1)) : undefined
@@ -59,7 +62,7 @@ export class AudioTranscriber {
         worker.onerror=worker.onmessageerror=()=>reject(new Error('Could not analyze the vocal melody.'))
         worker.postMessage(x,[x.buffer])
       })
-      return {line,side}
+      return {line,side,reference}
     } finally {
       worker.terminate()
       if(worker===this.leadWorker) {
@@ -186,10 +189,12 @@ export class AudioTranscriber {
     song.analysisVersion=engine
     song.backing = backing
     song.bassReviewed = !!backing
+    let reference:Int16Array<ArrayBuffer>|undefined
     let side:Float32Array<ArrayBuffer>|undefined
     if (backing) {
       status('Finding the sung melody')
-      const tracked=await this.vocalLine(file,channels,request)
+      const tracked=await this.vocalLine(file,channels,request,true)
+      reference=tracked.reference
       song.tracked=tracked.line
       song.vocalLine=tracked.line
       side=tracked.side
@@ -207,14 +212,19 @@ export class AudioTranscriber {
           if (request!==this.request) return
           if (data.error) reject(new Error(data.error))
           if (typeof data.progress === 'number') status('Transcribing · ' + Math.round(data.progress * 100) + '%')
+          if (data.stage) status(data.stage)
           if (data.notes) {
+            song.audit=data.audit
             const {beat,detected,chords,grid,rhythm}=data
             Object.assign(song,{beat,detected,chords,grid,rhythm})
             resolve(data.notes)
           }
         }
         worker.postMessage({ model: new URL('model.json', document.baseURI).href })
-        worker.postMessage({ pcm, mixed:removeVocals, side, guide:song.tracked }, side ? [pcm.buffer,side.buffer] : [pcm.buffer])
+        const transfer:Transferable[]=[pcm.buffer]
+        if(side) transfer.push(side.buffer)
+        if(reference) transfer.push(reference.buffer)
+        worker.postMessage({pcm,mixed:removeVocals,side,reference,guide:song.tracked},transfer)
       })
       check()
       notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)

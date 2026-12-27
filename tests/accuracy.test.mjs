@@ -54,3 +54,35 @@ test('section refresh preserves cross-boundary holds, edits and absolute times',
   assert.equal(next.notes[1].durationSeconds,1.6)
   assert.equal(prev.notes[1].pitchMidi,51)
 })
+
+import { alignment, compactReference, settleDecay, verify } from '../src/analysis.ts'
+test('offset and progressive drift need consistent independent anchors',()=>{
+  const notes=Array.from({length:30},(_,i)=>note(60,i*4))
+  const cues=notes.map(n=>({time:n.startTimeSeconds+.024+n.startTimeSeconds*.0003,strength:6}))
+  const fit=alignment(notes,cues)
+  assert.ok(Math.abs(fit.slope-.0003)<.00001)
+  assert.ok(Math.abs(fit.offset-.024)<.001)
+  assert.equal(alignment(notes,cues.slice(0,4)).offset,0)
+  assert.equal(alignment(notes,cues.map((p,i)=>({...p,time:p.time-(i%2)*.07}))).offset,0)
+})
+test('a long fading chord with delayed detector fragments rings once per key',()=>{
+  const x=Float32Array.from({length:22050*6},(_,i)=>{
+    const t=i/22050
+    return .25*Math.exp(-t*.48)*(Math.sin(2*Math.PI*110*t)+Math.sin(2*Math.PI*220*t))
+  })
+  const keys=[note(45,0),note(57,.01),note(45,1),note(57,1.55),note(45,2.5),note(57,4)]
+  const pulses=[{time:0,strength:6,noise:false}]
+  const result=settleDecay(keys,x,pulses,compactReference(x))
+  assert.equal(result.length,2)
+  assert.ok(result[1].durationSeconds>4)
+  for(let i=22050;i<24000;i++) x[i]+=.45*Math.sin(i/22050*2*Math.PI*110)
+  assert.ok(settleDecay(keys,x,pulses).some(n=>n.startTimeSeconds===1))
+})
+test('second pass restores a short isolated strike only with audio support',()=>{
+  const x=Float32Array.from({length:22050},(_,i)=>i>=4410&&i<6174?.05*Math.sin(2*Math.PI*440*i/22050):0)
+  const raw=[note(69,.2,.08,.24),note(65,.6,.08,.24)]
+  const {result,audit}=verify(raw,[],x,[],compactReference(x))
+  assert.deepEqual(result.map(n=>n.pitchMidi),[69])
+  assert.equal(audit.counts.Rejected,1)
+  assert.equal(audit.counts.Recovered,1)
+})

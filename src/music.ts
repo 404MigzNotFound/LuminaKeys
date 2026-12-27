@@ -5,6 +5,7 @@ export type Hand = 'Left' | 'Right'
 export interface Note {
   channel?: number
   confidence?: number
+  reason?:string
   lead?: boolean
   hand?: Hand
   finger?: number
@@ -40,6 +41,7 @@ export interface Song {
   previousId?:string
   revision?:number
   analysisVersion?:number
+  audit?:{counts:Record<string,number>,timing:import('./analysis.ts').Alignment}
   section?:[number,number]
   // Only a model-generated instrumental stem can enter the backing player.
   backing?: Blob

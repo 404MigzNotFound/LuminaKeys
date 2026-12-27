@@ -1,3 +1,4 @@
+import { verify } from './analysis.ts'
 import { chordsOf } from './harmony.ts'
 import * as tf from '@tensorflow/tfjs'
 import { BasicPitch, outputToNotesPoly } from '@spotify/basic-pitch'
@@ -21,7 +22,7 @@ async function prepare(url: string) {
   return detector
 }
 
-async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:Note[]=[]) {
+async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:Note[]=[],reference?:Int16Array) {
   const detector = await model
   type Event = NonNullable<ReturnType<typeof candidate>>
   const notes: Event[] = []
@@ -62,24 +63,27 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
       notes.push(n)
     }
   }
-  const detected=notes.map(({pitchMidi,startTimeSeconds,durationSeconds,amplitude})=>({pitchMidi,startTimeSeconds,durationSeconds,amplitude}))
+  postMessage({stage:'Checking attacks, pitch and sustain'})
+  const detected:Note[]=notes.map(({pitchMidi,startTimeSeconds,durationSeconds,amplitude,peak,onset})=>
+    ({pitchMidi,startTimeSeconds,durationSeconds,amplitude,confidence:.55*peak+.45*onset}))
   const pulses=transients(pcm,rate)
-  const cleaned=refine(notes,pcm,mixed,side,pulses)
+  const {result:cleaned,audit}=verify(detected,refine(notes,pcm,mixed,side,pulses),pcm,pulses,reference)
+  postMessage({stage:'Checking rhythm, bass and chord changes'})
   const timing=rhythmOf([...cleaned,...guide].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm.length/rate,pulses)
   const result=adjustAttacks(cleaned,timing.grid,pulses)
-  postMessage({notes:result,detected,...timing,chords:chordsOf(result,timing.beat)})
+  postMessage({notes:result,detected,audit,...timing,chords:chordsOf(result,timing.beat)})
 }
 
 self.addEventListener('unhandledrejection', () => {
   postMessage({ error: 'Audio analysis stopped unexpectedly. Please retry the file.' })
 })
 
-self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array, mixed?:boolean, side?:Float32Array, guide?:Note[] }>) => {
+self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array, mixed?:boolean, side?:Float32Array, guide?:Note[], reference?:Int16Array }>) => {
   if (event.data.model) {
     model = prepare(event.data.model)
     model.then(() => postMessage({ ready: true }), () => postMessage({ error: 'Could not load Basic Pitch. Retry the upload to reload the model.' }))
   }
-  if (event.data.pcm) void analyze(event.data.pcm,event.data.mixed,event.data.side,event.data.guide).finally(async()=>{
+  if (event.data.pcm) void analyze(event.data.pcm,event.data.mixed,event.data.side,event.data.guide,event.data.reference).finally(async()=>{
     const detector=await model.catch(()=>undefined)
     if(detector) (await detector.model).dispose()
   }).catch(() =>
