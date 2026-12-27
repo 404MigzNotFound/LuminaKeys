@@ -77,7 +77,7 @@ export function evaluate(expected,actual,tolerance=.09) {
   const byTime=(a,b)=>a.startTimeSeconds-b.startTimeSeconds
   expected=expected.slice().sort(byTime)
   actual=actual.map(n=>({...n})).sort(byTime)
-  const offsetErrors=[],velocities=[]
+  const offsetErrors=[],velocities=[],voicing={}
   const free=new Set(actual), onset=[], signed=[], times=[], duration=[], missing=[]
   const distance=(n,m)=>Math.abs(n.startTimeSeconds-m.startTimeSeconds)
   for(const n of expected) {
@@ -89,6 +89,7 @@ export function evaluate(expected,actual,tolerance=.09) {
     offsetErrors.push(Math.abs(endOf(n)-endOf(m)))
     if(Number.isFinite(n.amplitude+m.amplitude)) velocities.push([n.amplitude,m.amplitude])
     onset.push(distance(n,m));duration.push(Math.abs(n.durationSeconds-m.durationSeconds))
+    if(n.role) (voicing[n.role]??=[]).push(m.durationSeconds-n.durationSeconds)
   }
   const hits=onset.length
   let wrong=0,octaves=0,fragments=0,repeats=0,ornaments=0
@@ -117,7 +118,11 @@ export function evaluate(expected,actual,tolerance=.09) {
   for(const [a,b] of velocities){xx+=(a-x)**2;xy+=(a-x)*(b-y);yy+=(b-y)**2}
   const dynamics=xx*yy>1e-16 ? +(xy/Math.sqrt(xx*yy)).toFixed(4) : null
   const velocityMAE=mean(velocities.map(([a,b])=>Math.abs(a-b)))
-  return {offsetMs:ms(offsetErrors),velocityMAE,dynamics,falsePositive:actual.length-hits,falseNegative:missing.length,
+  const releases=Object.fromEntries(Object.entries(voicing).map(([role,errors])=>{
+    const abs=errors.map(Math.abs)
+    return [role,{count:errors.length,biasMs:ms(errors),maeMs:ms(abs),p95Ms:quantile(abs,.95),worstMs:quantile(abs,1)}]
+  }))
+  return {releases,offsetMs:ms(offsetErrors),velocityMAE,dynamics,falsePositive:actual.length-hits,falseNegative:missing.length,
     signedMs:ms(signed),medianMs:quantile(onset,.5),p95Ms:quantile(onset,.95),thirds,
     driftMsPerMinute:slope===null ? null : +(60000*slope).toFixed(2),
     hits,precision:hits/(actual.length||1),recall:hits/(expected.length||1),

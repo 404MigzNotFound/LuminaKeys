@@ -143,6 +143,9 @@ window.runScore=async ({name,mixed})=>{
       audit:song.audit,notes:song.notes,beat:song.beat,grid:song.grid,chords:song.chords,
       natural:arrangement(song,'Original','Both',true,{...defaults,natural:true}).notes,
       residualLine:song.vocalLine,
+      modes:Object.fromEntries(['Natural','Faithful','Simplified'].map(interpretation=>[
+        interpretation,arrangement(song,'Original','Both',true,{...defaults,interpretation}).notes
+      ])),
       line:arrange(song,'Beginner','Both').notes}
   } finally { clearInterval(id) }
 }
@@ -163,7 +166,8 @@ window.sync=async speed=>{
     errors.push(Math.abs(t.time-Math.max(0,piano.clock()-start-.012)*speed)*1000)
   } while(piano.clock()-start<.7)
   t.pause()
-  return {speed,frames:errors.length,graphMs:piano.graphDelay*1000,maxPresentationMs:+Math.max(...presented).toFixed(2),maxClockMs:+Math.max(...errors).toFixed(2)}
+  const percentile=q=>+presented.slice().sort((a,b)=>a-b)[Math.ceil(q*presented.length)-1].toFixed(2)
+  return {speed,frames:errors.length,medianMs:percentile(.5),p95Ms:percentile(.95),graphMs:piano.graphDelay*1000,maxPresentationMs:+Math.max(...presented).toFixed(2),maxClockMs:+Math.max(...errors).toFixed(2)}
 }
 window.capture=async part=>{
   const full=arrange(song,'Original','Both')
