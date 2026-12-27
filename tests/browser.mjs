@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+import { preview } from 'vite'
+
+// Small stereo PCM fixture. It exercises decoding, resampling, graph loading and
+// polyphonic inference without downloading or redistributing a recording.
+function fixture() {
+  const samples = 44100 * 4
+  const buf = Buffer.alloc(44 + samples * 4)
+  buf.write('RIFF')
+  buf.writeUInt32LE(buf.length - 8, 4)
+  buf.write('WAVEfmt ', 8)
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)
+  buf.writeUInt16LE(2, 22)
+  buf.writeUInt32LE(44100, 24)
+  buf.writeUInt32LE(44100 * 4, 28)
+  buf.writeUInt16LE(4, 32)
+  buf.writeUInt16LE(16, 34)
+  buf.write('data', 36)
+  buf.writeUInt32LE(samples * 4, 40)
+  for (let i = 0; i < samples; ++i) {
+    const t = i / 44100 % 1
+    const f = [261.63, 329.63, 392, 440][Math.floor(i / 44100)]
+    const signal = (hz) => Math.sin(2 * Math.PI * t * hz) + .32 * Math.sin(4 * Math.PI * t * hz)
+    const amplitude = Math.exp(-t * 2) * Math.min(1, t * 150) * 15000
+    buf.writeInt16LE(Math.round(amplitude * signal(f)), 44 + i * 4)
+    buf.writeInt16LE(Math.round(amplitude * signal(f * 1.5)), 46 + i * 4)
+  }
+  return buf
+}
+
+const server = await preview({ preview: { host: '127.0.0.1', port: 4181, strictPort: true } })
+const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors = []
+  page.on('pageerror', error => { errors.push(error.message); console.error(error) })
+  page.on('console', m => { if (m.type() === 'error') console.log(m.text()) })
+  page.on('response', r => { if (r.status() >= 400) console.log('HTTP', r.status(), r.url()) })
+  await page.goto('http://127.0.0.1:4181/')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('Play').waitFor()
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [844, 390], [1024, 768], [1280, 800]]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(120)
+    const metrics = await page.evaluate(() => {
+      const c = document.querySelector('canvas')
+      return [document.body.scrollWidth, document.body.scrollHeight, c.height, c.width]
+    })
+    assert.ok(metrics[0] <= width && metrics[1] <= height && metrics[2] > 100 && metrics[3] >= width * .8, JSON.stringify({ width, height, metrics }))
+    if (process.env.STUDIO_PREVIEW && (width === 1440 || width === 390)) {
+      const picture = await page.screenshot({ type: 'jpeg', quality: 82 })
+      for (const line of picture.toString('base64').match(/.{1,6000}/g)) console.log('preview-' + width + ' ' + line)
+    }
+  }
+  await button('Play').click()
+  await page.waitForTimeout(360)
+  await button('Pause').click()
+  const slider = page.getByRole('slider', { name: 'Song position' })
+  assert.ok(Number(await slider.inputValue()) > .18)
+  await button('Restart').click()
+  assert.equal(Number(await slider.inputValue()), 0)
+  await button('Wait mode').click()
+  await button('Play').click()
+  await page.getByText('Play A2 + A3 + E4').waitFor({ timeout: 4000 })
+  await page.keyboard.press('n')
+  await page.keyboard.press('e')
+  await page.keyboard.press('[')
+  await page.keyboard.press('n')
+  await page.waitForTimeout(180)
+  assert.ok(Number(await slider.inputValue()) > .04)
+  await button('Pause').click()
+  await button('Wait mode').click()
+  await button('Labels').click()
+  assert.equal(await button('Labels').getAttribute('aria-pressed'), 'false')
+  await button('Audio mixer').click()
+  await page.getByRole('slider', { name: 'Original track' }).press('ArrowRight')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /Choose a song/ }).click()
+  await page.getByRole('button', { name: /Ode to Joy/ }).click()
+  await page.getByRole('heading', { name: 'Ode to Joy' }).waitFor()
+  const file = page.locator('input[type=file]')
+  await file.setInputFiles({ name: 'empty.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(0) })
+  await page.getByRole('alert').waitFor()
+  await button('Dismiss').click()
+  await file.setInputFiles({ name: 'polyphony.wav', mimeType: 'audio/wav', buffer: fixture() })
+  await page.locator('h2:has-text("polyphony"), [role="alert"]').first().waitFor({ timeout: 120000 })
+  const error = await page.getByRole('alert').allTextContents()
+  assert.deepEqual(error, [])
+  await button('Play').click()
+  await page.waitForTimeout(450)
+  await button('Pause').click()
+  assert.ok(Number(await slider.inputValue()) > .05)
+  console.log('Audio file decoded, transcribed and played.')
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const c = new AudioContext()
+      await c.resume()
+      const out = c.createMediaStreamDestination()
+      for (const f of [440, 523.25]) {
+        const oscillator = c.createOscillator()
+        oscillator.frequency.value = f
+        oscillator.connect(out)
+        oscillator.start()
+      }
+      window.micFixture = { stream: out.stream, ctx: c }
+      return out.stream
+    }
+  })
+  await button('Live mic').click()
+  await page.locator('.live-pitches').filter({ hasText: /A4.*C5/ }).waitFor({ timeout: 6000 })
+  await button('Stop').click()
+  await page.getByRole('heading', { name: 'Mic session' }).waitFor()
+  assert.equal(await page.evaluate(() => window.micFixture.stream.active), false)
+  assert.deepEqual(errors, [])
+  console.log('Layout, controls, microphone chord detection and cleanup passed.')
+} finally {
+  await browser.close()
+  server.httpServer.close()
+}
