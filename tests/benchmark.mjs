@@ -30,6 +30,7 @@ try {
   const cents=bank.map(row=>Math.abs(row.cents)).sort((a,b)=>a-b)
   console.log('Bank tuning',JSON.stringify({median:cents[41],p95:cents[79],max:cents.at(-1),
     review:bank.filter(n=>Math.abs(n.cents)>=35 || n.lowerRatio>=.5)}))
+  for(const n of bank) console.log('Harmonics',n.key,n.cents,JSON.stringify(n.partials))
   const stress=await page.evaluate(()=>window.chordStress())
   console.log('C5 stress',JSON.stringify(stress))
   assert.ok(stress.peak>.01 && stress.peak<1 && stress.clipped===0 && stress.fallbacks===0)
@@ -80,6 +81,11 @@ try {
       check(scores.full.f1>=.9 && scores.full.repeats===0,'attacks')
       check(scores.chordLabel===1 && scores.chordPitchSet===1,'chords')
       check(scores.beatMs!==null && scores.beatMs<60 && scores.bpmError<2,'pulse')
+    } else {
+      assert.equal(scores.melody.recall,1,'Long-study melody')
+      assert.equal(scores.bass.recall,1,'Long-study bass')
+      assert.ok(scores.full.f1>=.98 && scores.full.repeats===0,'Long-study attacks')
+      assert.ok(scores.full.p95Ms<45 && Math.abs(scores.full.driftMsPerMinute)<10,'Long-study timing')
     }
     if(style==='ballad' && !mixed && bars===3) {
       for(const speed of Array.from({length:21},(_,i)=>(i+5)/20)) console.log('Roll',await page.evaluate(v=>window.sync(v),speed))

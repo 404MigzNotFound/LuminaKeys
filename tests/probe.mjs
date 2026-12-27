@@ -26,8 +26,8 @@ function tuning(pcm,root){
   for(let i=0;i<length;i++)
     data[i]=(left[i+offset]+right[i+offset])*
       (.5-.5*Math.cos(2*Math.PI*i/length))
-  function energy(cents){
-    const f=440*2**((root-69+cents/100)/12)
+  function energy(cents,multiple=1){
+    const f=multiple*440*2**((root-69+cents/100)/12)
     const c=2*Math.cos(2*Math.PI*f/rate)
     let a=0,b=0
     for(let i=0;i<data.length;i++){
@@ -48,7 +48,15 @@ function tuning(pcm,root){
     if(p>power) {best=cents;power=p}
   }
   if(!power) throw new Error('Missing fundamental '+root)
-  return {cents:best,lowerRatio:+(energy(best-1200)/power).toFixed(3),upperRatio:+(energy(best+1200)/power).toFixed(3)}
+  const partials=[2,3].map(h=>{
+    let value=0,offset=0
+    for(let i=-70;i<=70;i+=2){
+      const q=energy(i,h)
+      if(q>value) {value=q;offset=i}
+    }
+    return [offset,+(value/power).toFixed(4)]
+  })
+  return {cents:best,partials,lowerRatio:+(energy(best-1200)/power).toFixed(3),upperRatio:+(energy(best+1200)/power).toFixed(3)}
 }
 
 // Exercise the actual output graph, including the limiter and release
