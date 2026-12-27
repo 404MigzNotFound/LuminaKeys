@@ -273,3 +273,43 @@ export function addLead(bed:Note[],line:Note[]) {
   }
   return result
 }
+
+// A separator may assign part of a bass chord to the vocal stem. Keep its
+// real low key in the accompaniment when multiple registers confirm it.
+// Learn the range from this performance rather than assuming a singer type.
+export function scoreParts(instruments:Note[],tracked:Note[]) {
+  const bed=instruments.slice()
+  const vocalLine:Note[]=[]
+  if(tracked.length<12 || !bed.length) return {accompaniment:bed,vocalLine:tracked,notes:addLead(bed,tracked)}
+  const range=tracked.map(n=>n.pitchMidi).sort((a,b)=>a-b)
+  const low=range[Math.floor(.05*range.length)], high=range[Math.floor(.95*range.length)]
+  const middle=range[range.length>>1]
+  let cursor=0
+  const bass=new Map<number,number>()
+  for(const note of tracked) {
+    const m=note.pitchMidi, at=note.startTimeSeconds
+    if(note.durationSeconds<.25 && at-(bass.get(m-12)??-Infinity)<.35) continue
+    if(m>=low-2 && m<=high+2){vocalLine.push(note);continue}
+    while(cursor<instruments.length && instruments[cursor].startTimeSeconds<at-.13) cursor++
+    const octaves=new Set<number>()
+    for(let j=cursor;j<instruments.length && instruments[j].startTimeSeconds<=at+.13;j++){
+      const d=instruments[j].pitchMidi-m
+      if(d%12===0) octaves.add(d)
+    }
+    if(m<low-2 && m<=middle-12 && octaves.has(12) && (octaves.has(24)||octaves.has(0))){
+      if(!octaves.has(0)) {
+        const n={...note,hand:'Left' as const,amplitude:Math.min(.7,note.amplitude)}
+        delete n.lead
+        bed.push(n)
+      }
+      bass.set(m,at)
+      continue
+    }
+    // Short upper partials of the same onset do not belong in the solo.
+    if(note.durationSeconds<.25 && ((m>=middle+10 && octaves.has(-12)) ||
+      (m<low-3 && octaves.has(-12) && octaves.has(0)))) continue
+    vocalLine.push(note)
+  }
+  bed.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
+  return {accompaniment:bed,vocalLine,notes:addLead(bed,vocalLine)}
+}

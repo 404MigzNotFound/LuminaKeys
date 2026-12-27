@@ -1,11 +1,11 @@
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
-import { isolateVoice, addLead } from './lead.ts'
+import { isolateVoice, scoreParts } from './lead.ts'
 import { beatOf } from './arrange.ts'
 import { monoForPitch, sampleRate, stabilizeBass } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
-const leadVersion = 3
+const leadVersion = 4
 export const needsReview = (song:Song) => song.kind==='Audio' && !!song.backing &&
   (!song.bassReviewed || song.leadVersion!==leadVersion)
 
@@ -87,8 +87,9 @@ export class AudioTranscriber {
     const pcm = monoForPitch(buffer.getChannelData(0),buffer.numberOfChannels>1 ? buffer.getChannelData(1) : undefined)
     const accompaniment = song.bassReviewed ? (song.accompaniment ?? song.notes) : stabilizeBass(song.notes,pcm)
     const vocalLine = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : []
-    const notes = addLead(accompaniment,vocalLine)
-    const updated = {...song,notes,beat:beatOf(accompaniment.length ? accompaniment : notes),bassReviewed:true,vocalLine,accompaniment,leadVersion}
+    const parts = scoreParts(accompaniment,vocalLine)
+    const updated = {...song,...parts,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
+      bassReviewed:true,leadVersion}
     this.reviewed.set(song,updated)
     return updated
   }
@@ -168,8 +169,7 @@ export class AudioTranscriber {
       notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
       song.notes = notes
       if (song.vocalLine) {
-        song.accompaniment = notes
-        song.notes = addLead(notes,song.vocalLine)
+        Object.assign(song,scoreParts(notes,song.vocalLine))
         if (!notes.length) song.beat=beatOf(song.notes)
       }
       if (!song.notes.length) throw new Error('No clear notes detected. Try a clearer mix, or turn off vocal removal for an instrumental recording.')

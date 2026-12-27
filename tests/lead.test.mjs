@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addLead, extractLead, isolateVoice } from '../src/lead.ts'
+import { addLead, extractLead, isolateVoice, scoreParts } from '../src/lead.ts'
 import { arrange, withLead } from '../src/arrange.ts'
 import { songFromNotes, endOf } from '../src/music.ts'
 import { trimLeadIn } from '../src/trim.ts'
@@ -100,4 +100,17 @@ test('a real low note and quick chromatic notes with rests stay distinct',()=>{
     return .23*Math.sin(2*Math.PI*440*2**((midi-69)/12)*t)
   })
   assert.deepEqual(extractLead(pcm).map(n=>n.pitchMidi),pitches)
+})
+
+test('a bass octave leaking into the vocal stem stays playable outside the solo line',()=>{
+  const backing=[note(53,2,.45),note(65,2.01,.4),note(61,3,.5)]
+  const tracked=Array.from({length:32},(_,i)=>voice(60+i%6,4+i*.3,.2))
+  tracked.unshift(voice(41,2.08,.22),voice(53,2.35,.19),voice(73,3.05,.14))
+  const parts=scoreParts(backing,tracked)
+  assert.equal(parts.vocalLine.length,32)
+  assert.equal(parts.accompaniment.length,4)
+  assert.equal(parts.notes.filter(n=>n.pitchMidi===41).length,1)
+  assert.equal(parts.accompaniment.find(n=>n.pitchMidi===41).hand,'Left')
+  assert.equal(backing.length,3)
+  assert.equal(tracked[0].hand,'Right')
 })
