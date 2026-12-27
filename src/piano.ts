@@ -58,6 +58,8 @@ export class Piano implements Instrument {
   private ringAt = -1
   private rings = new Set<number>()
   private requested = new Set<string>()
+  // Keep repeats in score order, separate from the recent coverage meter.
+  private phrase:string[]=[]
   private excerpt=new Map<string,Entry>()
   private pinned=new Map<Entry,number>()
   fallbacks = 0
@@ -231,7 +233,12 @@ export class Piano implements Instrument {
     // onended, and evict speculative effects before the approaching chord.
     for (const item of this.scheduled) if (item.entry) used.add(item.entry)
     const now=this.clock()
+    // A later decode can finish just before a chord starts. Evict the
+    // most distant unused layers first, even when the first key is old.
+    const priority=new Map<string,number>()
+    for(let i=this.phrase.length-1;i>=0;i--) priority.set(this.phrase[i],this.phrase.length-i)
     const order=[...this.cache].sort(([a,x],[b,y]) =>
+      (priority.get(a)??0)-(priority.get(b)??0) ||
       Number(this.requested.has(a))-Number(this.requested.has(b)) || x.last-y.last)
     for (const [key,e] of order) {
       if (used.has(e) || this.pinned.has(e) || now < e.busyUntil) continue
@@ -323,6 +330,7 @@ export class Piano implements Instrument {
   }
 
   resetPhrase() {
+    this.phrase.length=0
     this.requested.clear()
     this.upcoming.clear()
   }
@@ -332,6 +340,9 @@ export class Piano implements Instrument {
     const root = rootOf(m)
     const v=this.response(velocity,false)
     const key = root + '-' + layerOf(v)
+    // Bound the queue even when piano output is disabled or in Wait mode.
+    if(this.phrase.length===96) this.phrase.shift()
+    this.phrase.push(key)
     this.requested.delete(key)
     this.requested.add(key)
     if (this.requested.size > 12) this.requested.delete(this.requested.values().next().value!)
@@ -424,6 +435,15 @@ export class Piano implements Instrument {
       this.finish(victim,false,when,true)
     }
     const key=root+'-'+layer
+    if(!manual){
+      const played=this.phrase.indexOf(key)
+      if(played>=0) this.phrase.splice(0,played+1)
+      // Recheck the front of the queue if a small cache could not hold
+      // the full phrase. Active and releasing sources remain protected.
+      for(const next of this.phrase.slice(0,3)) {
+        if(!this.cache.has(next)) this.want(next,'phrase')
+      }
+    }
     let entry = (!manual ? this.excerpt.get(key) : undefined) ?? this.want(key,'strike')
     if (!entry) {
       this.fallbacks++

@@ -20,6 +20,9 @@ try {
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas style="width:800px;height:400px"></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto('http://127.0.0.1:4198/bench')
+  const cached=await page.evaluate(()=>window.cacheOrder())
+  console.log('C5 cache under pressure',cached)
+  assert.deepEqual(cached,{opening:3,withinBudget:true})
   const bank=await page.evaluate(()=>window.auditBank())
   assert.equal(bank.length,84)
   await writeFile('test-results/c5-attacks.json',JSON.stringify(bank))

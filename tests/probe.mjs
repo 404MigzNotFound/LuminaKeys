@@ -209,3 +209,22 @@ window.cancelAnalysis=async()=>{
   }
   if(!cancelled) throw Error('Analysis ignored cancellation')
 }
+
+// Give the real sampler enough room for twelve layers and request fifteen
+// in playing order. Future chords must not evict the next three attacks.
+window.cacheOrder=async()=>{
+  const player=new Piano()
+  try{
+    const pitches=Array.from({length:15},(_,i)=>39+3*i)
+    const keys=pitches.map(p=>p+'-8')
+    player.budget=192*1048576
+    player.resetPhrase()
+    for(const p of pitches) player.prefetch(p,.52)
+    for(let i=0;i<400 && !keys.every(k=>player.cache.has(k));i++) await new Promise(r=>setTimeout(r,50))
+    if(keys.some(k=>!player.cache.has(k))) throw Error('Could not prime the layer order study')
+    player.budget=keys.slice(0,12).reduce((total,k)=>total+player.cache.get(k).bytes,0)
+    player.trim()
+    return {opening:keys.slice(0,3).filter(k=>player.cache.has(k)).length,
+      withinBudget:[...player.cache.values()].reduce((n,e)=>n+e.bytes,0)<=player.budget}
+  }finally{player.dispose()}
+}
