@@ -50,6 +50,7 @@ try {
   const errors = []
   page.on('pageerror', error => { errors.push(error.message); console.error(error) })
   page.on('console', m => { if (m.type() === 'error') console.log(m.text()) })
+  page.on('requestfailed', r => console.log('Request failed', r.url(), r.failure()?.errorText))
   page.on('response', r => { if (r.status() >= 400) console.log('HTTP', r.status(), r.url()) })
   const target = STUDIO_URL || 'http://127.0.0.1:4181/'
   console.log('Testing', target)
@@ -267,8 +268,19 @@ try {
   await button('Save offline').click()
   await page.getByRole('button',{ name: /Saved offline|Could not save/ }).waitFor({timeout:90000})
   await button('Saved offline').waitFor()
+  const stored = await page.evaluate(async () => {
+    const { scope } = await navigator.serviceWorker.ready
+    const bank = await caches.open('lumina:' + scope + ':c5-v1')
+    return { voices: (await bank.keys()).filter(r => r.url.endsWith('.mp3')).length,
+      scripts: await Promise.all([...document.querySelectorAll('script[src],link[rel="stylesheet"]')]
+        .map(async el => !!(await caches.match(el.src || el.href, {ignoreVary:true})))) }
+  })
+  assert.equal(stored.voices,125)
+  assert.ok(stored.scripts.length >= 2 && stored.scripts.every(Boolean))
+  console.log('Complete C5 bank and app assets cached.')
   await page.context().setOffline(true)
-  await page.reload()
+  const offline = await page.reload()
+  assert.ok(offline?.fromServiceWorker())
   await button('Library').click()
   await button('Favorites').click()
   await page.locator('.song-choice').filter({hasText:'Roundtrip'}).click()
@@ -278,9 +290,11 @@ try {
   await button('Close').click()
   await button('Play').click()
   await page.waitForFunction(() => window.c5Strikes > 0)
+  await file.setInputFiles({ name: 'Offline study.wav', mimeType:'audio/wav', buffer:fixture() })
+  await page.getByRole('heading',{ name:'Offline study' }).waitFor({timeout:120000})
   await page.context().setOffline(false)
   assert.deepEqual(errors, [])
-  console.log('Offline reload, stored MIDI, favorites and sample playback passed.')
+  console.log('Offline reload, stored MIDI, favorites, sample playback and transcription passed.')
 
 } finally {
   await browser.close()

@@ -63,7 +63,7 @@ export class Piano implements Instrument {
     getContext().lookAhead = .012
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
-    const warm = lowMemory() ? [45, 57, 63, 69, 72, 60] :
+    const warm = lowMemory() ? [45, 57, 63, 69, 39, 75, 84, 93] :
       [45, 57, 63, 69, 72, 60, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96]
     for (const p of warm)
       this.want(p + '-' + (p === 45 ? 11 : 8))
@@ -186,7 +186,7 @@ export class Piano implements Instrument {
     let entry = this.want(root + '-' + layer, true)
     // Use the closest loaded acoustic sample while the exact layer downloads.
     if (!entry) {
-      let best = 7
+      let best = 9
       for (const e of this.cache.values()) {
         if (!e.layer) continue
         const d = Math.abs(e.root - m) + .65 * Math.abs(dynamics.indexOf(e.layer) - dynamics.indexOf(layer))

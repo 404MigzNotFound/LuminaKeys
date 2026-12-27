@@ -21,14 +21,17 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(r).then(res => {
       if (!res.ok) throw new Error('Site unavailable')
       return res
-    }).catch(async () => (await caches.open(name)).match(new URL('index.html', scope))))
+    }).catch(async () => (await caches.open(name)).match(new URL('index.html', scope), {ignoreVary: true})))
   } else if (file.startsWith('c5-v1/') || shell.includes(file)) {
     e.respondWith((async () => {
       const cache = await caches.open(file.startsWith('c5-v1/') ? audio : name)
-      const found = await cache.match(r)
+      // Crossorigin script/style requests can have a different Origin header
+      // from install-time fetches. These scoped, static files never vary by user.
+      const key = new URL(file, scope)
+      const found = await cache.match(key, {ignoreVary: true})
       if (found) return found
       const res = await fetch(r)
-      if (res.ok) await cache.put(r, res.clone()).catch(() => {})
+      if (res.ok) await cache.put(key, res.clone()).catch(() => {})
       return res
     })())
   }
