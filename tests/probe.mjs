@@ -54,17 +54,19 @@ window.sync=async speed=>{
   t.load(arrange(song,'Original','Both'))
   t.connect(piano)
   t.setSpeed(speed)
-  const errors=[]
+  const errors=[],presented=[]
   const start=piano.clock()
   t.play()
   do {
     const now=await new Promise(requestAnimationFrame)
+    const audible=piano.presentationClock()
     t.tick(now)
+    presented.push(Math.abs(t.time-Math.max(0,audible-start-.012)*speed)*1000)
     view.draw(t,now)
     errors.push(Math.abs(t.time-Math.max(0,piano.clock()-start-.012)*speed)*1000)
   } while(piano.clock()-start<.7)
   t.pause()
-  return {speed,frames:errors.length,maxClockMs:+Math.max(...errors).toFixed(2)}
+  return {speed,frames:errors.length,graphMs:piano.graphDelay*1000,maxPresentationMs:+Math.max(...presented).toFixed(2),maxClockMs:+Math.max(...errors).toFixed(2)}
 }
 window.capture=async part=>{
   const full=arrange(song,'Original','Both')

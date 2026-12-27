@@ -1,6 +1,6 @@
 // Streaming MP3 encoders can leave a different amount of delay in each
 // decoded sample. Measure the leading silence once, retaining a 2 ms ramp.
-export function trimLeadIn(pcm:AudioBuffer) {
+export function hammerStart(pcm:AudioBuffer) {
   const length=Math.min(pcm.length,Math.round(.13*pcm.sampleRate))
   let first=length
   for(let c=0;c<pcm.numberOfChannels;c++){
@@ -13,7 +13,11 @@ export function trimLeadIn(pcm:AudioBuffer) {
     while(i<first && Math.abs(x[i])<threshold) i++
     first=i
   }
-  return first===length ? 0 : Math.max(0,first-Math.round(.002*pcm.sampleRate))
+  return first===length ? 0 : first
+}
+
+export function trimLeadIn(pcm:AudioBuffer) {
+  return Math.max(0,hammerStart(pcm)-Math.round(.002*pcm.sampleRate))
 }
 
 // Transparent through ordinary playing levels. A smooth knee after the

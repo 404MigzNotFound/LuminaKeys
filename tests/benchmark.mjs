@@ -55,7 +55,7 @@ try {
       check(scores.beatMs!==null && scores.beatMs<60 && scores.bpmError<2,'pulse')
     }
     if(style==='ballad' && !mixed && bars===3) {
-      for(const speed of [.25,1,1.25]) console.log('Roll',await page.evaluate(v=>window.sync(v),speed))
+      for(const speed of Array.from({length:21},(_,i)=>(i+5)/20)) console.log('Roll',await page.evaluate(v=>window.sync(v),speed))
       if(process.env.AUDITION) for(const part of ['full','melody','bass','chords']) {
         const data=await page.evaluate(p=>window.capture(p),part)
         await writeFile('test-results/'+part+'.wav',Buffer.from(data.split(',')[1],'base64'))

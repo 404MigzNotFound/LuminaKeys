@@ -26,7 +26,7 @@ export class Scheduler {
   // include the same startup latency as the scheduled hammer strikes.
   get position() {
     if (!this.audio?.clock || this.media) return undefined
-    return this.offset + Math.max(0,this.audio.clock()-this.anchor)*this.speed
+    return this.offset + Math.max(0,(this.audio.presentationClock?.()??this.audio.clock())-this.anchor)*this.speed
   }
   start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement, epoch?:number) {
     this.cancel()
@@ -45,7 +45,8 @@ export class Scheduler {
       for (const pedal of song.pedals ?? []) events.push({time:pedal.time,pedal})
       this.events = events.sort((a,b)=>a.time-b.time)
     }
-    this.restore(from,epoch)
+    if (this.media && (this.media.paused || this.media.seeking || this.media.readyState<3)) this.stalled=true
+    else this.restore(from,epoch)
     this.fill()
     this.timer = setInterval(this.fill,20)
   }
@@ -86,11 +87,13 @@ export class Scheduler {
       const drift = this.media.currentTime - (this.offset+(now-this.anchor)*this.speed)
       if (this.stalled || Math.abs(drift) > .075) {
         if (!this.stalled) audio.silence?.(false)
-        this.restore(this.media.currentTime)
+        this.offset=this.media.currentTime
+        this.restore(this.offset,now)
         this.stalled = false
+      } else {
+        // Filter small media clock quantization errors without retriggering.
+        this.offset += clamp(drift*.22,-.003,.003)
       }
-      this.offset = this.media.currentTime
-      this.anchor = now
     }
     // Queue more of the piano part if the main thread was busy. Shrink the
     // lead by 100 ms per second once polls recover. Backing playback keeps

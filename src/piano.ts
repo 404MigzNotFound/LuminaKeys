@@ -1,5 +1,6 @@
 import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
-import { ceilingCurve, trimLeadIn } from './trim.ts'
+import { advanceAttack, compressorDelay, outputDelay } from './timing.ts'
+import { ceilingCurve, hammerStart, trimLeadIn } from './trim.ts'
 import { limitedMemory } from './device.ts'
 import { clamp } from './music.ts'
 import type { Instrument } from './transport.ts'
@@ -14,6 +15,7 @@ const layerOf = (v: number) => v < .37 ? 4 : v < .59 ? 8 : v < .79 ? 11 : 15
 const hz = (p: number) => Frequency(p, 'midi').toFrequency()
 
 interface Entry {
+  hammer: number
   pcm: AudioBuffer
   root: number
   layer: number
@@ -63,6 +65,13 @@ export class Piano implements Instrument {
     return this.requested.size ? Math.round(100*hits/this.requested.size) : 0
   }
   clock() { return getContext().currentTime ?? getContext().now() }
+  graphDelay = 0
+  private presented = 0
+  presentationClock() {
+    const ctx=getContext().rawContext as unknown as AudioContext
+    if(ctx.state==='running') this.presented=Math.max(this.presented,ctx.currentTime-outputDelay(ctx))
+    return this.presented
+  }
   private queued = new Set<string>()
   private upcoming = new Set<string>()
   private busy = 0
@@ -70,7 +79,7 @@ export class Piano implements Instrument {
   private controller = new AbortController()
   private readonly small = limitedMemory()
   private readonly budget = (this.small ? 38 : 112) * 1048576
-  readonly scheduleAhead = this.small ? { min:.36, max:.7 } : undefined
+  readonly scheduleAhead = this.small ? { min:.36, max:.7 } : { min:.15, max:.42 }
   preloadSeconds(playing:boolean) { return this.small ? (playing ? 1.05 : .4) : 1.8 }
   private fallback = new PolySynth(Synth, {
     oscillator: { type: 'custom', partials: [1, .42, .18, .08, .035] },
@@ -88,6 +97,7 @@ export class Piano implements Instrument {
 
   constructor() {
     getContext().lookAhead = .012
+    void compressorDelay(getContext().sampleRate).then(d=>{this.graphDelay=d}).catch(()=>{})
     this.ceiling.curve=ceilingCurve()
     this.limiter.connect(this.ceiling)
     this.ceiling.connect(getContext().rawContext.destination)
@@ -194,7 +204,8 @@ export class Piano implements Instrument {
     const sample = new Sampler({ urls: { [root]: pcm }, attack: .001, release: root < 55 ? .52 : .33,
         curve: 'exponential' }).connect(pan)
     const first = layer > 0 && !this.ready
-    this.cache.set(key, { pcm, root, layer, bytes: pcm.length * pcm.numberOfChannels * 4,
+    const hammer=layer ? Math.max(0,hammerStart(decoded)-skip)/pcm.sampleRate : 0
+    this.cache.set(key, { pcm, hammer, root, layer, bytes: pcm.length * pcm.numberOfChannels * 4,
       sample, pan, last: performance.now(), busyUntil: 0 })
     this.trim()
     if (first || this.requested.has(key)) this.onStatus()
@@ -267,6 +278,7 @@ export class Piano implements Instrument {
     const ctx = getContext(), gain = ctx.createGain()
     const source = e ? ctx.createBufferSource() : ctx.createOscillator()
     const rate = e ? 2 ** ((pitch-e.root)/12) : 1
+    when=advanceAttack(when,this.clock(),this.graphDelay,offset===0 ? e?.hammer??0 : 0,rate)
     const life = e ? e.pcm.duration/rate-offset : 2.5
     if (life<=0) { gain.disconnect(); source.disconnect(); return }
     // A separate release gain leaves an in-flight attack ramp or synth
@@ -322,7 +334,7 @@ export class Piano implements Instrument {
     else this.queue(e,target,when,gain)
   }
 
-  attack(m:number, velocity:number, manual:boolean, when=getContext().now(), index=m, channel=0, offset=0, lead=false) {
+  attack(m:number, velocity:number, manual:boolean, when=this.clock(), index=m, channel=0, offset=0, lead=false) {
     const id = manual ? -1-m : index
     const v = this.response(velocity, manual)
     const root = rootOf(m), layer = layerOf(v)
@@ -386,7 +398,7 @@ export class Piano implements Instrument {
   private depth(v:Voice) {
     return Math.max(v.manual?0:this.filePedals.get(v.channel) ?? 0, ...this.pedals.values())
   }
-  release(m:number, manual:boolean, when=getContext().now(), index=m, quiet=false) {
+  release(m:number, manual:boolean, when=this.clock(), index=m, quiet=false) {
     const id = manual ? -1-m : index
     const voice = this.voices.get(id)
     if (!voice?.down) return
@@ -405,7 +417,7 @@ export class Piano implements Instrument {
       if (v.manual) e.sample.triggerRelease(hz(v.pitch),when+(steal?0:depth*.14))
     }
     if (v.manual && !v.entries.length) this.fallback.triggerRelease(hz(v.pitch),when)
-    for (const stop of v.stops) stop(when,tail)
+    for (const stop of v.stops) stop(Math.max(this.clock(),when-this.graphDelay),tail)
     const root=rootOf(v.pitch)
     if (resonance && root<=87) {
       if (Math.abs(when-this.ringAt)>.025) { this.rings.clear(); this.ringAt=when }
@@ -418,7 +430,7 @@ export class Piano implements Instrument {
     this.voices.delete(id)
   }
 
-  pedal(source:string,down:boolean,depth=Number(down),when=getContext().now(),quiet=false) {
+  pedal(source:string,down:boolean,depth=Number(down),when=this.clock(),quiet=false) {
     const file=source.startsWith('file:'), channel=Number(source.slice(5))
     const previous=file ? (this.filePedals.get(channel) ?? 0)>=.5 : this.sustained
     if (file) this.filePedals.set(channel,depth)

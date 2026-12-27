@@ -1,10 +1,12 @@
 import { chordEnd, clamp, demos, endOf, lowerBound, pianoPitch } from './music.ts'
+import { calibration, inputAge } from './timing.ts'
 import { Scheduler } from './scheduler.ts'
 import { Coach, targetsFor, type Take } from './practice.ts'
 import type { Note, Song } from './music.ts'
 
 export interface Instrument {
   clock?(): number
+  presentationClock?():number
   readonly scheduleAhead?: { min:number, max:number }
   attack(pitch:number, velocity:number, manual:boolean, when?:number, id?:number, channel?:number, offset?:number, lead?:boolean): void
   release(pitch:number, manual:boolean, when?:number, id?:number, quiet?:boolean): void
@@ -127,6 +129,7 @@ export class Transport {
   }
   time = 0
   playing = false
+  calibrationMs = calibration()
   speed = 1
   auto = true
   loop = false
@@ -210,6 +213,7 @@ export class Transport {
       player.volume = this.instrumentVolume
       this.backing = player
     }
+    this.snapshot()
     const previous = this.mix
     this.mix = mix
     if (mix !== 'Instruments' && !this.wait) this.auto = true
@@ -270,7 +274,15 @@ export class Transport {
     this.tick(now)
   }
 
+  private snapshot() {
+    if(this.playing && !this.pending.size) {
+      const at=this.useBacking ? this.backing!.currentTime : this.scheduler.position
+      if(at!==undefined) this.time=clamp(at,0,this.loop && this.loopRegion ? this.loopRegion[1] : this.song.duration)
+    }
+  }
+
   pause() {
+    this.snapshot()
     ++this.playbackId
     this.playing = false
     this.wake()
@@ -298,6 +310,7 @@ export class Transport {
   }
 
   setSpeed(value: number) {
+    this.snapshot()
     this.passes = 0
     this.speed = clamp(value, .25, 1.25)
     this.anchor = performance.now()
@@ -381,8 +394,10 @@ export class Transport {
     this.trails.delete(pianoPitch(raw))
     this.wake()
     if (!this.playing) return
-    const at = this.useBacking ? this.backing!.currentTime :
-      this.scheduler.position ?? this.offset + Math.max(0,now-this.anchor)*this.speed/1000
+    const clock=this.useBacking ? this.backing!.currentTime : this.scheduler.position
+    const position=clock===undefined ? this.offset+Math.max(0,now-this.anchor)*this.speed/1000 :
+      clock-(this.useBacking || this.voice?.presentationClock ? inputAge(now)*this.speed : 0)
+    const at=position-(id.startsWith('ear:') ? 0 : this.calibrationMs*this.speed/1000)
     if (!this.wait) {
       if (this.coaching) {
         const hits = this.coach.correct

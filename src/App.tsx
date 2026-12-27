@@ -18,6 +18,7 @@ import { PianoCanvas } from './PianoCanvas.tsx'
 import { Transport } from './transport.ts'
 import { arrange, beatOf, lessons, interpreted, defaults, arrangement as arrangePart, type Difficulty, type Hands } from './arrange.ts'
 import { useLibrary } from './library.ts'
+import { Calibration } from './Calibration.tsx'
 import { Effects, Editor, LibraryPanel, Practice, Progress, Sound } from './StudioPanels.tsx'
 import './studio.css'
 
@@ -783,7 +784,7 @@ function App() {
           <p>Instruments plays the separated backing, including the bass and drums. Some vocals may remain. Mic Wait mode silences the backing.</p>
         </> : song.source ? <p>Choose Practice → Remove vocals to create an instrumental backing for this song.</p> :
           <p>Upload an MP3 or WAV with Remove vocals enabled to listen to the instruments.</p>}
-        {instrument && <Sound piano={instrument} update={update}/>}
+        {instrument && <><Sound piano={instrument} update={update}/><Calibration piano={instrument} t={t}/></>}
       </div>}
       {panel === 'Keyboard controls' && <>
         <div className="flex items-center justify-between">
