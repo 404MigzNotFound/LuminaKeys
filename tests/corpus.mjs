@@ -59,7 +59,9 @@ export function score(spec,holdout){
 
 const bank=new Map()
 function hammer(p,v,rate) {
-  const root=3*Math.round(p/3),layer=v>.7?11:v>.48?8:4,key=root+'-'+layer
+  // The bank covers C2 through C7. Repitch its nearest edge sample
+  // for the remaining keys, exactly as in the studio. Preserve the score.
+  const root=Math.max(36,Math.min(96,3*Math.round(p/3))),layer=v>.7?11:v>.48?8:4,key=root+'-'+layer
   if(!bank.has(key)){
     const data=spawnSync('ffmpeg',['-v','error','-i','public/c5-v1/'+key+'.mp3','-ac','1','-ar','44100',
       '-t','5','-f','f32le','-'],{maxBuffer:2e6})

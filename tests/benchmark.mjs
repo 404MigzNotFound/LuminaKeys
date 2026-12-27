@@ -117,5 +117,16 @@ try {
       if(process.env.QUICK) break
     }
   }
+  if(process.env.LONG) {
+    const contacts=[]
+    for(let i=5;i<=25;i++){
+      const sample=await page.evaluate(v=>window.contact(v),i/20)
+      console.log('Contact',JSON.stringify(sample))
+      assert.equal(sample.fallbacks,0)
+      assert.ok(sample.peak<1 && Number.isFinite(sample.contactMs))
+      contacts.push(sample)
+    }
+    await writeFile('test-results/contacts.json',JSON.stringify(contacts))
+  }
   assert.deepEqual(regressions,[],'Musical regression '+JSON.stringify(regressions))
 } finally { await browser?.close();await server.close() }

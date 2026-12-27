@@ -44,3 +44,18 @@ jobs:
             development|held|transfer) SET="$STUDY" npm run benchmark:extended ;;
             *) SECONDS_TO_TEST="$STUDY" npm run benchmark:endurance ;;
           esac
+      - name: Check out the pre-V2 engine for a paired transfer study
+        if: matrix.study == 'transfer'
+        uses: actions/checkout@v5
+        with:
+          ref: 9fae6d33704a42ef2b3093372937cbaca8a88b9a
+          path: comparison
+          persist-credentials: false
+      - name: Run identical transfer material with the pre-V2 engine
+        if: matrix.study == 'transfer'
+        run: |
+          cp tests/{reference,lab,corpus,transfer,probe}.mjs comparison/tests/
+          cp -R public/. comparison/public/
+          ln -s "$GITHUB_WORKSPACE/node_modules" comparison/node_modules
+          cd comparison
+          SET=transfer npm run benchmark:extended

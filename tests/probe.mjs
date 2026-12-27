@@ -232,3 +232,54 @@ window.cacheOrder=async()=>{
       withinBudget:[...player.cache.values()].reduce((n,e)=>n+e.bytes,0)<=player.budget}
   }finally{player.dispose()}
 }
+
+// Observe the first visible key in the real canvas and the first hammer
+// downstream of the limiter. Both stamps are expressed in AudioContext
+// seconds. This excludes the physical panel and speaker response.
+window.contact=async speed=>{
+  const ctx=getContext()
+  await piano.unlock()
+  await ctx.addAudioWorkletModule(captureURL)
+  const note={pitchMidi:64,startTimeSeconds:.145,durationSeconds:.24,amplitude:.8}
+  const single={...song,notes:[note],duration:1.4,pedals:[]}
+  t.load(single)
+  t.connect(piano)
+  t.setSpeed(speed)
+  const release=await piano.prepareCapture(new AbortController().signal,[note],0,1)
+  const duration=.92,start=piano.clock()
+  const node=ctx.createAudioWorkletNode('lumina-capture',{outputChannelCount:[1],processorOptions:{start,duration}})
+  const detach=piano.monitor(node)
+  let timer,drawn
+  try{
+    const buffer=new Promise((resolve,reject)=>{
+      timer=setTimeout(()=>reject(Error('Contact capture timeout')),6000)
+      node.port.onmessage=e=>resolve(e.data)
+      node.onprocessorerror=()=>reject(Error('Contact capture failed'))
+    })
+    const before=piano.fallbacks
+    const epoch=piano.clock()
+    t.play()
+    const target=epoch+.012+note.startTimeSeconds/speed
+    do{
+      const now=await new Promise(requestAnimationFrame)
+      t.tick(now)
+      view.draw(t,now)
+      if(drawn===undefined && view.active.has(note.pitchMidi)) drawn=piano.presentationClock()
+    }while(piano.clock()-start<duration)
+    const pcm=await buffer
+    let peak=0
+    for(const v of pcm) peak=Math.max(peak,Math.abs(v))
+    const first=Math.max(0,Math.round((target-start-.055)*ctx.sampleRate))
+    const attack=pcm.findIndex((v,i)=>i>=first && Math.abs(v)>peak*.025)
+    if(attack<0 || peak<.001 || drawn===undefined)throw Error('Missing rendered contact at '+speed)
+    const at=start+attack/ctx.sampleRate
+    return {speed,attackMs:+((at-target)*1000).toFixed(2),contactMs:+((drawn-at)*1000).toFixed(2),
+      peak,fallbacks:piano.fallbacks-before}
+  }finally{
+    clearTimeout(timer)
+    t.pause()
+    detach()
+    node.port.close()
+    release()
+  }
+}
