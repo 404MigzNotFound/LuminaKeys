@@ -1,11 +1,9 @@
-import { transients } from './evidence.ts'
-import { rhythmOf } from './rhythm.ts'
-import { chordsOf } from './harmony.ts'
+import { review, type Review } from './review.ts'
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
 import { residual, scoreParts } from './lead.ts'
 import { beatOf } from './arrange.ts'
-import { monoForPitch, sampleRate, ringingChords, stabilizeBass, stabilizeChords, stereoEvidence } from './transcription.ts'
+import { monoForPitch, sampleRate, stereoEvidence } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
 const leadVersion = 10
@@ -70,6 +68,25 @@ export class AudioTranscriber {
     }
   }
 
+  private async reviewInWorker(data:Review) {
+    if(typeof Worker==='undefined') return review(data)
+    const worker=this.worker=new Worker(new URL('./review.worker.ts',import.meta.url),{type:'module'})
+    try {
+      return await new Promise<ReturnType<typeof review>>((resolve,reject)=>{
+        this.reject=reject
+        worker.onmessage=event=>resolve(event.data)
+        worker.onerror=worker.onmessageerror=()=>reject(new Error('Could not review this score.'))
+        worker.postMessage(data,data.side ? [data.pcm.buffer,data.side.buffer] : [data.pcm.buffer])
+      })
+    } finally {
+      worker.terminate()
+      if(worker===this.worker) {
+        this.worker=undefined
+        this.reject=undefined
+      }
+    }
+  }
+
   // Legacy scores already have a local stereo stem. Review it once per tab
   // without rerunning either model or overwriting the stored score or edits.
   private reviewed = new WeakMap<Song,Song>()
@@ -85,11 +102,10 @@ export class AudioTranscriber {
     const bed = song.accompaniment ?? song.notes.filter(n=>!n.lead)
     const tracked = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : undefined
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
-    const cues=transients(pcm,sampleRate)
-    const accompaniment=ringingChords(stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true,tracked?.side),pcm,cues)
-    const parts = scoreParts(accompaniment,tracked?.line ?? song.vocalLine ?? song.notes.filter(n=>n.lead))
-    const updated = {...song,...parts,instruments:accompaniment,tracked:tracked?.line ?? song.tracked,...rhythmOf(parts.notes,song.duration,cues),
-      bassReviewed:true,leadVersion,chords:chordsOf(accompaniment,song.beat)}
+    const result=await this.reviewInWorker({pcm,bed,side:tracked?.side,duration:song.duration,
+      bassReviewed:song.bassReviewed,line:tracked?.line ?? song.vocalLine ?? song.notes.filter(n=>n.lead)})
+    if(request!==this.request) throw new DOMException('Cancelled','AbortError')
+    const updated={...song,...result,tracked:tracked?.line ?? song.tracked,bassReviewed:true,leadVersion}
     this.reviewed.set(song,updated)
     return updated
   }
