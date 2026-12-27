@@ -70,16 +70,16 @@ function track(x:Float32Array) {
     }
     for(let lag=5;lag<curve.length-1;lag++){
       const a=curve[lag-1],b=curve[lag],c=curve[lag+1]
-      if(b<a || b<=c || b<.48) continue
+      if(b<a || b<=c || b<.52) continue
       const period=lag+.5*(a-c)/(a-2*b+c)
       const pitch=69+12*Math.log2(rate/period/440)
       if(pitch<39 || pitch>84) continue
       // Fractional periods otherwise make a high, bright vowel look less
       // reliable than its subharmonic at a near-integer lag.
       const clarity=clamp(b-.125*(a-c)**2/(a-2*b+c),0,1)
-      if (!frame.pitch && clarity>=Math.max(.63,.88*best)) {
+      if (!frame.pitch && b>=.63 && clarity>=.88*best) {
         frame.pitch=pitch
-        frame.clarity=clarity
+        frame.clarity=b
       } else if (frame.alternates.length<4) frame.alternates.push({pitch,clarity})
     }
   }
@@ -115,7 +115,7 @@ function follow(frames:Frame[],floor:number) {
     if(begin<0) {begin=i;last=i-1}
     const gap=i-last
     const discount=gap>=3 ? .5 : 1
-    const change=6.5
+    const change=4.6
     let winner=low
     for(let p=low;p<=high;p++) {
       let cost=prev[p],parent=p
@@ -281,6 +281,10 @@ export function extractLead(x:Float32Array) {
   // Sparse speech can be periodic without containing a sustained tune.
   if(line.length<3 || (!line.some(n=>n.durationSeconds>.23) && occupied<.4*x.length/rate)) return []
   if(line.length<8 && occupied<.35*x.length/rate && !line.some(n=>n.durationSeconds>.4)) return []
+  // Strong vowel periodicity alone also describes speech. For sparse
+  // passages, require multiple steady pitch centers before gap recovery.
+  const held=line.filter(n=>n.durationSeconds>=.16 && (n.spread??1)<.75 && (n.confidence??0)>.77)
+  if(occupied<.42*x.length/rate && held.length<Math.max(2,line.length*.15)) return []
   // Once there is clear evidence of singing, revisit gaps in the accepted
   // line. Require a stable sequence of voiced frames and nearby real notes.
   // This recovers quieter syllables without turning speech into a song.
