@@ -1,0 +1,130 @@
+// Original studies only. The two sets use different contours, rhythm,
+// voicings, timbres and keys. Reference events precede all synthesis.
+import {songFromNotes} from '../src/music.ts'
+import {spawnSync} from 'node:child_process'
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+export function corpus(holdout) {
+  return holdout ? [
+    ['concert',-3,91,44100,'c5'],
+    ['soul',1,103,48000,'choir','tagged'],
+    ['chamber',-2,124,32000,'strings'],
+    ['syncopated',-1,151,44100,'synth','stream'],
+  ] : [
+    ['rubato',0,84,48000,'c5'],
+    ['swing-jazz',2,119,44100,'guitar'],
+    ['triplets',-4,138,32000,'synth','tagged'],
+    ['quiet-pop',0,105,22050,'choir'],
+  ]
+}
+
+export function score(spec,holdout){
+  const [style,key,bpm,,instrument]=spec
+  let at=holdout?.347:.23
+  const beat=60/bpm,notes=[],beats=[],chords=[]
+  const event=(role,p,t,len,v)=>notes.push({role,pitchMidi:p+key,startTimeSeconds:t,
+    durationSeconds:len,amplitude:v,channel:['voice','bass','harmony','backing'].indexOf(role)})
+  const melody=holdout?[74,71,73,72,76,77,74,72]:[70,72,75,73,72,71,69,72]
+  const roots=holdout?[38,41]:[36,39]
+  for(let i=0;i<8;i++){
+    const bar=i>>2, root=roots[bar]
+    const pace=beat*(instrument==='c5'?1+.11*Math.sin(i*1.73):bar?.94:1)
+    beats.push(at)
+    if(i%4===0){
+      const jazz=instrument==='guitar'||instrument==='choir'
+      const shape=jazz?[0,3,7,10]:bar?[0,4,7]:[0,3,7]
+      chords.push({at,root:(root+key)%12,quality:jazz?'m7':bar?'':'m',
+        pcs:shape.map(d=>(root+key+d)%12)})
+      for(const [j,interval] of shape.entries())
+        event('harmony',root+12+interval,at+j*(instrument==='guitar'?.014:.003),pace*3.46,.33+.04*j)
+    }
+    const walking=instrument==='guitar'||instrument==='strings'
+    if(walking||i%2===0) event('bass',root+(walking?[0,3,5,2][i%4]:0),at,pace*(walking?.85:1.81),.62)
+    const p=melody[i]
+    const division=instrument==='synth'?3:instrument==='guitar'||i===3?2:1
+    for(let j=0;j<division;j++){
+      const swing=instrument==='guitar'
+      const start=swing?j*2/3:j/division
+      const gap=swing?(j?1/3:2/3):1/division
+      event('voice',p+(j===0?0:j===1?1:-2),at+pace*start,pace*gap*.88,.57+.27*(i%4)/3)
+    }
+    if(instrument==='choir' && i%2===0) event('backing',p-5,at+.035,.77*pace,.31)
+    if(instrument==='strings' && i===3) event('harmony',p-12,at+.061,.68*pace,.45)
+    at+=pace
+  }
+  return {...songFromNotes(style,'Generated',notes,at+.45,beat,'Audio'),chords,beats}
+}
+
+const bank=new Map()
+function hammer(p,v,rate) {
+  const root=3*Math.round(p/3),layer=v>.7?11:v>.48?8:4,key=root+'-'+layer
+  if(!bank.has(key)){
+    const data=spawnSync('ffmpeg',['-v','error','-i','public/c5-v1/'+key+'.mp3','-ac','1','-ar','44100',
+      '-t','5','-f','f32le','-'],{maxBuffer:2e6})
+    if(data.status!==0) throw Error('Missing sample '+key)
+    const a=new Float32Array(data.stdout.buffer,data.stdout.byteOffset,data.stdout.length/4)
+    bank.set(key,a.subarray(Math.max(0,a.findIndex(x=>Math.abs(x)>.005)-44)))
+  }
+  const x=bank.get(key),speed=44100/rate*2**((p-root)/12)
+  return i=>{
+    const pos=i*speed,k=Math.floor(pos)
+    return (x[k]??0)*(1-pos+k)+(x[k+1]??0)*(pos-k)
+  }
+}
+
+export function render(ref,spec) {
+  const [style,,,rate,kind,codec]=spec
+  const channels=kind==='guitar'?1:2
+  const length=Math.ceil(ref.duration*rate)
+  const left=new Float32Array(length),right=left.slice()
+  let seed=17091
+  const noise=()=>((seed=seed*16807%2147483647)/2147483647-.5)
+  for(const n of ref.notes) {
+    const vocal=kind==='choir' && ['voice','backing'].includes(n.role)
+    const hz=440*2**((n.pitchMidi-69+(kind==='strings'?.18:0))/12)
+    const sample=kind==='c5'?hammer(n.pitchMidi,n.amplitude,rate):null
+    let phase=0
+    const pan=vocal?0:n.role==='bass'?-.08:n.pitchMidi%2?.3:-.32
+    for(let j=0;j<n.durationSeconds*rate;j++){
+      const i=j+Math.round(n.startTimeSeconds*rate),t=j/rate
+      const vibrato=vocal?.024*Math.sin(34*t)*Math.min(1,t*8):0
+      phase+=2*Math.PI*hz*(1+vibrato)/rate
+      const a=kind==='strings'?.069:vocal?.023:.006
+      const fade=Math.min(1,t/a,(n.durationSeconds-t)/.019)
+      const envelope=Math.exp(-t*(kind==='guitar'?2.2:kind==='strings'?.14:.55))
+      const signal=sample?sample(j):envelope*(Math.sin(phase)+
+        (vocal?.83:.32)*Math.sin(phase*2)+(kind==='synth'?.47:.16)*Math.sin(phase*3)+
+        (kind==='strings'?.2:.03)*Math.sin(phase*5))
+      const v=.19*n.amplitude*fade*signal
+      left[i]+=v*(1-pan)
+      right[i]+=v*(1+pan)
+    }
+  }
+  if(kind==='synth'||kind==='choir') for(const at of ref.beats) {
+    for(let j=0;j<rate*.18;j++){
+      const i=Math.round(at*rate)+j,t=j/rate
+      const kick=.19*Math.exp(-21*t)*Math.sin(2*Math.PI*t*(115-248*t))
+      left[i]+=kick+.11*noise()*Math.exp(-60*t)
+      right[i]+=kick+.11*noise()*Math.exp(-60*t)
+    }
+  }
+  const data=Buffer.alloc(length*channels*2)
+  for(let i=0;i<length;i++) for(let c=0;c<channels;c++){
+    const x=c?right:left
+    const room=kind==='strings'||kind==='guitar'
+    const v=(style==='quiet-pop'?.067:1)*(x[i]+(room?.19*(x[i-Math.round(.063*rate)]??0)+noise()*.003:0))
+    data.writeInt16LE(Math.round(32767*Math.max(-1,Math.min(1,v))),2*(i*channels+c))
+  }
+  const tmp=mkdtempSync(join(tmpdir(),'lumina-'))
+  try{
+    const out=codec==='tagged'?join(tmp,'tag.mp3'):'-'
+    const format=codec?['-c:a','libmp3lame','-b:a',codec==='stream'?'64k':'160k','-f','mp3']:
+      ['-c:a',kind==='c5'?'pcm_s24le':'pcm_s16le','-f','wav']
+    const r=spawnSync('ffmpeg',['-v','error','-f','s16le','-ar',String(rate),'-ac',String(channels),'-i','-',...format,out],
+      {input:data,maxBuffer:8e6})
+    if(r.status!==0)throw Error(String(r.stderr))
+    return out==='-'?r.stdout:readFileSync(out)
+  }finally{rmSync(tmp,{recursive:true,force:true})}
+}

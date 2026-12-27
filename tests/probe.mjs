@@ -1,6 +1,6 @@
 // Separate test entry, never imported by the studio or included in dist.
 import { AudioTranscriber } from '../src/audioTranscriber.ts'
-import { arrange, voices } from '../src/arrange.ts'
+import { arrange, arrangement, defaults, voices } from '../src/arrange.ts'
 import { Piano } from '../src/piano.ts'
 import { Transport } from '../src/transport.ts'
 import { Roll } from '../src/roll.ts'
@@ -114,7 +114,18 @@ window.auditBank=async ()=>{
     while(first<count && Math.max(Math.abs(x[first]),Math.abs(y[first]))<peak*.015)first++
     if(peak<.0001 || first===count || trim>first)throw new Error('Invalid attack '+key)
     const ms=n=>+(1000*n/pcm.sampleRate).toFixed(3)
-    rows.push({key,attack:ms(first),retained:ms(first-trim),load:Math.round(performance.now()-start),...tuning(pcm,root)})
+    let l=0,r=0,lr=0,tail=0,last=0
+    for(let i=0;i<x.length;i++) {
+      l+=x[i]**2
+      r+=y[i]**2
+      lr+=x[i]*y[i]
+      if(Math.max(Math.abs(x[i]),Math.abs(y[i]))>peak*.001) last=i
+      if(i>pcm.length-pcm.sampleRate*.1) tail+=x[i]**2+y[i]**2
+    }
+    if(!l || !r) throw new Error('Silent channel '+key)
+    rows.push({key,balanceDb:10*Math.log10(l/r),correlation:lr/Math.sqrt(l*r),
+      sustainMs:ms(last-first),crestDb:20*Math.log10(peak/Math.sqrt((l+r)/(2*x.length))),
+      tailPower:tail/(l+r),attack:ms(first),retained:ms(first-trim),load:Math.round(performance.now()-start),...tuning(pcm,root)})
   }
   return rows
 }
@@ -130,6 +141,8 @@ window.runScore=async ({name,mixed})=>{
     poll()
     return {ms:Math.round(performance.now()-start),heapMiB:heap?+(heap/1048576).toFixed(1):null,
       audit:song.audit,notes:song.notes,beat:song.beat,grid:song.grid,chords:song.chords,
+      natural:arrangement(song,'Original','Both',true,{...defaults,natural:true}).notes,
+      residualLine:song.vocalLine,
       line:arrange(song,'Beginner','Both').notes}
   } finally { clearInterval(id) }
 }
@@ -159,4 +172,40 @@ window.capture=async part=>{
   for(const n of notes) piano.prefetch(n.pitchMidi,n.amplitude)
   for(let i=0;i<100 && (!piano.ready || piano.coverage<100);i++) await new Promise(r=>setTimeout(r,50))
   return compare(piano,{...full,notes},0,song.duration,new AbortController().signal)
+}
+
+// Measure auxiliaries independently of the pitched layer survey. Discard
+// each buffer after the scan so the full sample bank never has to fit in RAM.
+window.auditEffects=async()=>{
+  const ctx=new OfflineAudioContext(2,1,44100)
+  const {files}=await (await fetch('./c5-v1/bank.json')).json()
+  const result=[]
+  for(const name of files.filter(f=>/^(up|pedal|ring)-/.test(f))){
+    const response=await fetch('./c5-v1/'+name)
+    if(!response.ok) throw Error('Missing '+name)
+    const audio=await ctx.decodeAudioData(await response.arrayBuffer())
+    const [a,b]=[audio.getChannelData(0),audio.getChannelData(1)]
+    let l=0,r=0,cross=0,peak=0
+    for(let i=0;i<a.length;i++){
+      l+=a[i]*a[i];r+=b[i]*b[i];cross+=a[i]*b[i]
+      peak=Math.max(peak,Math.abs(a[i]),Math.abs(b[i]))
+    }
+    if(!(l>0 && r>0 && peak<1)) throw Error('Invalid stereo effect '+name)
+    result.push({name,peak,length:audio.duration,trim:trimLeadIn(audio),
+      balanceDb:10*Math.log10(l/r),correlation:cross/Math.sqrt(l*r)})
+  }
+  return result
+}
+window.cancelAnalysis=async()=>{
+  const file=new File([await (await fetch('/fixture')).blob()],'cancel.wav')
+  let cancelled=false
+  try {
+    await detector.transcribe(file,stage=>{
+      if(stage==='Loading Basic Pitch') queueMicrotask(()=>detector.cancel())
+    },false)
+  }catch(error){
+    if(error.name!=='AbortError') throw error
+    cancelled=true
+  }
+  if(!cancelled) throw Error('Analysis ignored cancellation')
 }

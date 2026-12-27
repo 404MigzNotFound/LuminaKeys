@@ -41,6 +41,10 @@ try {
     return Math.abs(value)
   }).sort((a,b)=>a-b)
   console.log('C5 absolute cents',deviations[41],deviations[79],deviations.at(-1))
+  const effects=await page.evaluate(()=>window.auditEffects())
+  assert.equal(effects.length,41)
+  await writeFile('test-results/c5-effects.json',JSON.stringify(effects))
+  console.log('C5 effects',effects.length,'max peak',Math.max(...effects.map(row=>row.peak)))
   const stress=await page.evaluate(()=>window.chordStress())
   console.log('C5 stress',JSON.stringify(stress))
   assert.ok(stress.peak>.01 && stress.peak<1 && stress.clipped===0 && stress.fallbacks===0)
@@ -80,7 +84,8 @@ try {
       }
       console.log('Study beat',result.beat)
     }
-    console.log(JSON.stringify({style,mixed,bars,ms:result.ms,heapMiB:result.heapMiB,...scores}))
+    const natural=measure(ref,{...result,notes:result.natural},[],[]).full
+    console.log(JSON.stringify({style,mixed,bars,ms:result.ms,heapMiB:result.heapMiB,...scores,natural}))
     await writeFile('test-results/'+style+(mixed?'-mix':'')+(bars>3?'-long':'')+'.json',JSON.stringify(result))
     // Keep collecting diagnostics for the other cases on a musical
     // regression. Runtime and heap numbers remain device-dependent.

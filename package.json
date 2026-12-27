@@ -15,7 +15,9 @@
     "predev": "node scripts/samples.mjs",
     "prebuild": "node scripts/samples.mjs",
     "postbuild": "node scripts/offline.mjs",
-    "benchmark": "node tests/benchmark.mjs"
+    "benchmark": "node tests/benchmark.mjs",
+    "benchmark:extended": "node tests/lab.mjs",
+    "benchmark:endurance": "node tests/endurance.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.5",
