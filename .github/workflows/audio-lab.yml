@@ -58,4 +58,4 @@ jobs:
           cp -R public/. comparison/public/
           ln -s "$GITHUB_WORKSPACE/node_modules" comparison/node_modules
           cd comparison
-          SET=transfer npm run benchmark:extended
+          CANDIDATE_RESULTS=../test-results/transfer.json SET=transfer npm run benchmark:extended

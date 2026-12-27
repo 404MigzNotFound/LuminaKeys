@@ -103,6 +103,11 @@ try {
       check(scores.chordLabel===1 && scores.chordPitchSet===1,'chords')
       check(scores.beatMs!==null && scores.beatMs<60 && scores.bpmError<2,'pulse')
     } else {
+      assert.ok(Number.isFinite(scores.full.durationMs) && scores.full.durationMs<40,'Long-study key durations')
+      for(const role of ['voice','bass','harmony']){
+        const part=scores.full.releases[role]
+        assert.ok(part?.count>0 && part.maeMs<40,role+' duration error')
+      }
       assert.equal(scores.melody.recall,1,'Long-study melody')
       assert.equal(scores.bass.recall,1,'Long-study bass')
       assert.ok(scores.full.f1>=.98 && scores.full.repeats===0,'Long-study attacks')

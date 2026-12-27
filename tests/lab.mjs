@@ -1,6 +1,6 @@
 import {build,preview} from 'vite'
 import {chromium} from 'playwright'
-import {writeFile} from 'node:fs/promises'
+import {readFile,writeFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {measure,evaluate,verifyMidi} from './reference.mjs'
 import {exercise,transfer} from './transfer.mjs'
@@ -60,6 +60,23 @@ try{
       assert.ok(report.full.medianMs<30 && report.full.p95Ms<80,style+' timing')
       if(report.vocal) assert.ok(report.vocal.f1>=.8,style+' isolated lead')
       results.push(report)
+    }
+    // The paired job runs the historical engine second using this same
+    // harness and model bank. Keep detection and reduction scores separate.
+    if(blind && process.env.CANDIDATE_RESULTS){
+      const candidate=JSON.parse(await readFile(process.env.CANDIDATE_RESULTS,'utf8'))
+      assert.deepEqual(candidate.map(r=>r.style),results.map(r=>r.style),'paired material')
+      const sum=(rows,fn)=>rows.reduce((a,r)=>a+fn(r),0)
+      for(const part of ['full','melody','bass','natural']){
+        const f1=r=>r[part].f1
+        assert.ok(sum(candidate,f1)>=sum(results,f1)-1e-8,part+' mean F1 regression')
+      }
+      const count=r=>r.full.hits
+      const duration=r=>count(r)*r.full.durationMs
+      const mean=rows=>sum(rows,duration)/sum(rows,count)
+      assert.ok(sum(candidate,count)>=sum(results,count),'aggregate transfer recall')
+      assert.ok(mean(candidate)<=mean(results),'matched transfer duration error')
+      console.log('Paired transfer checks passed. Weighted duration MAE, ms',mean(results),mean(candidate))
     }
     await writeFile('test-results/'+(blind?'transfer':holdout?'held':'development')+'.json',JSON.stringify(results,null,2))
   }
