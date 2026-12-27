@@ -18,7 +18,7 @@ async function prepare(url: string) {
   return detector
 }
 
-async function analyze(pcm: Float32Array, mixed=false) {
+async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array) {
   const detector = await model
   type Event = NonNullable<ReturnType<typeof candidate>>
   const notes: Event[] = []
@@ -59,7 +59,7 @@ async function analyze(pcm: Float32Array, mixed=false) {
       notes.push(n)
     }
   }
-  const result = refine(notes,pcm,mixed)
+  const result = refine(notes,pcm,mixed,side)
   postMessage({ notes: result, beat: beatOf(result) })
 }
 
@@ -67,11 +67,11 @@ self.addEventListener('unhandledrejection', () => {
   postMessage({ error: 'Audio analysis stopped unexpectedly. Please retry the file.' })
 })
 
-self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array, mixed?:boolean }>) => {
+self.onmessage = (event: MessageEvent<{ model?: string, pcm?: Float32Array, mixed?:boolean, side?:Float32Array }>) => {
   if (event.data.model) {
     model = prepare(event.data.model)
     model.then(() => postMessage({ ready: true }), () => postMessage({ error: 'Could not load Basic Pitch. Retry the upload to reload the model.' }))
   }
-  if (event.data.pcm) void analyze(event.data.pcm,event.data.mixed).catch(() =>
+  if (event.data.pcm) void analyze(event.data.pcm,event.data.mixed,event.data.side).catch(() =>
     postMessage({ error: 'Transcription failed. Try a shorter, clearer recording.' }))
 }

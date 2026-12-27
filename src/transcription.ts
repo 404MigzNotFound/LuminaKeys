@@ -339,7 +339,20 @@ function removeLockedOctaves(notes:Note[],pcm:Float32Array) {
   })
 }
 
-export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false) {
+// A center vocal can attenuate a held instrument in the separated mix.
+// Use the original stereo difference only as a second continuity check.
+// It cannot add a pitch or suppress an attack on a mono recording.
+export function stereoEvidence(left:Float32Array, right:Float32Array) {
+  let energy=0, difference=0
+  for(let i=0;i<left.length;i+=8){
+    energy+=left[i]**2+right[i]**2
+    difference+=(left[i]-right[i])**2
+  }
+  if (difference<.0005*energy+1e-9) return
+  return Float32Array.from(left,(x,i)=>x-right[i])
+}
+
+export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?:Float32Array) {
   const result:Note[]=[]
   const last=new Map<number,{note:Note, at:number}>()
   for(const n of notes) {
@@ -357,7 +370,10 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false) {
       prev.note.durationSeconds=0
     } else if(prev && at-prev.at<.7 && gap<=.1 &&
        (at-prev.at<.27 || gap>.025 || n.durationSeconds<.14) &&
-       !newAttack(pcm,p,at,gap)) {
+       (!newAttack(pcm,p,at,gap) ||
+         (side && prev.note.durationSeconds>=.14 && n.durationSeconds>=.14 &&
+          tonalSupport(side,prev.note)>.055 && tonalSupport(side,n)>.055 &&
+          !newAttack(side,p,at,gap)))) {
       const held=prev.note
       held.durationSeconds=Math.max(endOf(held),endOf(n))-held.startTimeSeconds
       held.amplitude=Math.max(held.amplitude,n.amplitude)
@@ -372,7 +388,7 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false) {
   return removeLockedOctaves(result.filter(n=>n.durationSeconds>0),pcm)
 }
 
-export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) {
+export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, side?:Float32Array) {
   const attacks = new Set<Note>()
   const prior = new Map<number, Note>()
   const accepted: Note[] = []
@@ -407,5 +423,5 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) 
     prior.set(note.pitchMidi,note)
   }
   const notes = removePartialTails(clean(accepted,attacks),pcm)
-  return mixed ? stabilizeChords(stabilizeBass(notes,pcm),pcm) : notes
+  return mixed ? stabilizeChords(stabilizeBass(notes,pcm),pcm,false,side) : notes
 }

@@ -2,7 +2,7 @@ import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
 import { residual, scoreParts } from './lead.ts'
 import { beatOf } from './arrange.ts'
-import { monoForPitch, sampleRate, stabilizeBass, stabilizeChords } from './transcription.ts'
+import { monoForPitch, sampleRate, stabilizeBass, stabilizeChords, stereoEvidence } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
 const leadVersion = 6
@@ -47,14 +47,17 @@ export class AudioTranscriber {
     const original=await this.decode(source,sampleRate)
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const x=residual(original,bed)
+    const side=original.numberOfChannels===2 && (original.duration<=30 || !limitedMemory())
+      ? stereoEvidence(original.getChannelData(0),original.getChannelData(1)) : undefined
     const worker=this.leadWorker=new Worker(new URL('./lead.worker.ts',import.meta.url),{type:'module'})
     try {
-      return await new Promise<Note[]>((resolve,reject)=>{
+      const line=await new Promise<Note[]>((resolve,reject)=>{
         this.reject=reject
         worker.onmessage=({data})=>resolve(data)
         worker.onerror=worker.onmessageerror=()=>reject(new Error('Could not analyze the vocal melody.'))
         worker.postMessage(x,[x.buffer])
       })
+      return {line,side}
     } finally {
       worker.terminate()
       if(worker===this.leadWorker) {
@@ -77,11 +80,10 @@ export class AudioTranscriber {
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const pcm = monoForPitch(buffer.getChannelData(0),buffer.numberOfChannels>1 ? buffer.getChannelData(1) : undefined)
     const bed = song.accompaniment ?? song.notes.filter(n=>!n.lead)
-    const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true)
-    const vocalLine = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) :
-      song.vocalLine ?? song.notes.filter(n=>n.lead)
+    const tracked = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : undefined
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
-    const parts = scoreParts(accompaniment,vocalLine)
+    const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true,tracked?.side)
+    const parts = scoreParts(accompaniment,tracked?.line ?? song.vocalLine ?? song.notes.filter(n=>n.lead))
     const updated = {...song,...parts,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
       bassReviewed:true,leadVersion}
     this.reviewed.set(song,updated)
@@ -141,9 +143,12 @@ export class AudioTranscriber {
       [],channels.duration,.6,'Audio',file,pcm)
     song.backing = backing
     song.bassReviewed = !!backing
+    let side:Float32Array<ArrayBuffer>|undefined
     if (backing) {
       status('Finding the sung melody')
-      song.vocalLine=await this.vocalLine(file,channels,request)
+      const tracked=await this.vocalLine(file,channels,request)
+      song.vocalLine=tracked.line
+      side=tracked.side
       song.leadVersion=leadVersion
       check()
     }
@@ -161,7 +166,7 @@ export class AudioTranscriber {
           if (data.notes) { song.beat = data.beat; resolve(data.notes) }
         }
         worker.postMessage({ model: new URL('model.json', document.baseURI).href })
-        worker.postMessage({ pcm, mixed:removeVocals }, [pcm.buffer])
+        worker.postMessage({ pcm, mixed:removeVocals, side }, side ? [pcm.buffer,side.buffer] : [pcm.buffer])
       })
       check()
       notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)

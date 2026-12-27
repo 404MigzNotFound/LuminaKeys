@@ -18,7 +18,7 @@ The baseline was [d693445](https://github.com/404MigzNotFound/LuminaKeys/commit/
 
 ## Additional separation check
 
-The first browser run passed its existing acceptance checks but returned 17 events for 12 synthesized notes under speech. It contained two additional octave partials, two split sustains and an early bass fragment. The revised check requires every known onset within 90 ms and exactly 12 events. Chord cleanup tests for continuity across a brief model dropout, removes a weak pre-echo only before a much clearer same-pitch attack and checks phase and relative decay before discarding a bass harmonic. The original recording stays private. This fixture measures onset detection, not release-time accuracy.
+The first browser run passed its existing acceptance checks but returned 17 events for 12 synthesized notes under speech. It contained two additional octave partials, two split sustains and an early bass fragment. The revised check requires every known onset within 90 ms and exactly 12 events. Chord cleanup tests for continuity across a brief model dropout, removes a weak pre-echo only before a much clearer same-pitch attack and checks phase and relative decay before discarding a bass harmonic. Two splits survived the first cleanup because the separator changed the level of a continuous tone. When memory permits, a stereo difference check now corroborates sustained instruments through these dips. The extra check is skipped for mono input and for tracks longer than 30 seconds on low-memory devices. The original recording stays private. This fixture measures onset detection, not release-time accuracy.
 
 ## Listening check
 

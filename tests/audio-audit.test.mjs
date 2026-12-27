@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { AudioTranscriber } from '../src/audioTranscriber.ts'
 import { downsampleVoice, residual, addLead } from '../src/lead.ts'
 import { separate } from '../src/stems.ts'
-import { joinWindow, refine, stabilizeChords, sampleRate as rate } from '../src/transcription.ts'
+import { joinWindow, refine, stabilizeChords, stereoEvidence, sampleRate as rate } from '../src/transcription.ts'
 import { arrange, beatOf, keyOf, withLead } from '../src/arrange.ts'
 import { endOf, songFromNotes } from '../src/music.ts'
 import { targetsFor } from '../src/practice.ts'
@@ -228,4 +228,17 @@ test('review retains previously recovered lead when the original file is missing
   const updated=await converter.reviewSaved(song)
   assert.deepEqual(updated.vocalLine,[voice])
   assert.equal(updated.notes.length,2)
+})
+
+test('stereo difference corroborates a held side tone through a separator dip',()=>{
+  const pair=[note(60,0,.22),note(60,.22,.23)]
+  const bed=Float32Array.from({length:rate},(_,i)=>.19*wave(261.63,i/rate))
+  const mask=Float32Array.from(bed,(s,i)=>i<.22*rate ? s*.2 : s)
+  const center=Float32Array.from(bed,(_,i)=>.36*wave(320,i/rate))
+  const left=Float32Array.from(bed,(s,i)=>s+center[i])
+  const side=stereoEvidence(left,center)
+  assert.equal(stereoEvidence(left,left),undefined)
+  assert.equal(stabilizeChords(pair,mask).length,2)
+  assert.equal(stabilizeChords(pair,mask,false,side).length,1)
+  assert.equal(stabilizeChords(pair,mask,false,mask).length,2)
 })
