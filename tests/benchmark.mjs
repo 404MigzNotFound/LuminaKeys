@@ -1,0 +1,48 @@
+import {build,preview} from 'vite'
+import {chromium} from 'playwright'
+import {writeFile} from 'node:fs/promises'
+import {spawnSync} from 'node:child_process'
+import {study,synth,measure,verifyMidi} from './reference.mjs'
+import assert from 'node:assert/strict'
+
+const outDir='test-results/benchmark'
+await build({logLevel:'error',build:{outDir,rollupOptions:{input:'tests/probe.mjs',output:{entryFileNames:'probe.js'}}}})
+const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:4198,strictPort:true}})
+let browser
+try {
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
+    args:[process.env.CPU?'--disable-webgl':'--enable-unsafe-swiftshader','--enable-precise-memory-info','--autoplay-policy=no-user-gesture-required']})
+  const page=await browser.newPage()
+  page.on('pageerror',error=>console.error(error))
+  page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
+  let body
+  await page.route('**/fixture',route=>route.fulfill({body}))
+  await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
+    body:'<canvas style="width:800px;height:400px"></canvas><script type="module" src="./probe.js"></script>'}))
+  await page.goto('http://127.0.0.1:4198/bench')
+  const cases=[['ballad',0,120,44100],['swing',2,100,48000],['runs',-2,144,32000],['ballad',0,120,44100,true]]
+  if(process.env.LONG) cases.push(['ballad',0,120,22050,false,46])
+  for(const [style,key,bpm,rate,mixed=false,bars=3] of cases) {
+    const ref=study(style,key,bpm,bars)
+    await verifyMidi(ref)
+    body=synth(ref,rate,null,style==='runs'?1:2,style==='swing')
+    const mp3=style==='runs'
+    if(mp3) {
+      const proc=spawnSync('ffmpeg',['-loglevel','error','-i','pipe:0','-b:a','48k','-f','mp3','pipe:1'],{input:body})
+      assert.equal(proc.status,0,'ffmpeg is required for the 48 kbps case')
+      body=proc.stdout
+    }
+    const result=await page.evaluate(args=>window.runScore(args),{name:style+(mp3?'.mp3':'.wav'),mixed})
+    const scores=measure(ref,result,result.line,result.chords)
+    console.log(JSON.stringify({style,mixed,bars,ms:result.ms,heapMiB:result.heapMiB,...scores}))
+    await writeFile('test-results/'+style+(mixed?'-mix':'')+'.json',JSON.stringify(result))
+    if(style==='ballad' && !mixed && bars===3) {
+      for(const speed of [.25,1,1.25]) console.log('Roll',await page.evaluate(v=>window.sync(v),speed))
+      if(process.env.AUDITION) for(const part of ['full','melody','bass','chords']) {
+        const data=await page.evaluate(p=>window.capture(p),part)
+        await writeFile('test-results/'+part+'.wav',Buffer.from(data.split(',')[1],'base64'))
+      }
+      if(process.env.QUICK) break
+    }
+  }
+} finally { await browser?.close();await server.close() }

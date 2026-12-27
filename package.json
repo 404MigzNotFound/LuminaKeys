@@ -14,17 +14,18 @@
     "test:browser": "node tests/browser.mjs",
     "predev": "node scripts/samples.mjs",
     "prebuild": "node scripts/samples.mjs",
-    "postbuild": "node scripts/offline.mjs"
+    "postbuild": "node scripts/offline.mjs",
+    "benchmark": "node tests/benchmark.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.5",
     "@spotify/basic-pitch": "1.0.1",
     "@tensorflow/tfjs": "3.21.0",
+    "@tonejs/midi": "2.0.28",
     "lucide-react": "0.544.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "tone": "15.1.22",
-    "@tonejs/midi": "2.0.28"
+    "tone": "15.1.22"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.13",
