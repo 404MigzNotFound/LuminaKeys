@@ -211,3 +211,57 @@ test('a rolled chord at quarter speed earns credit for each wait-mode key', () =
   assert.equal(t.coach.correct,2)
   assert.equal(t.coach.errors,0)
 })
+
+import { melody } from '../src/arrange.ts'
+import { candidate, frameTime, monoForPitch, refine } from '../src/transcription.ts'
+
+test('stereo phase cancellation, silence and window timing are handled before transcription', () => {
+  const samples = Float32Array.from({length:16000},(_,i)=>Math.sin(i*.1)*.25)
+  const opposing = samples.map(v=>-v)
+  const mono = monoForPitch(samples,opposing)
+  assert.ok(mono.some(v=>Math.abs(v)>.5))
+  assert.equal(monoForPitch(new Float32Array(4096)).every(v=>!v),true)
+  assert.equal(frameTime(142*15),36164*15/22050)
+  const frames = Array.from({length:10},()=>new Array(88).fill(.7))
+  const first = candidate({startFrame:0,durationFrames:9,amplitude:.7,pitchMidi:60},frames,frames,-.01,.08)
+  assert.equal(first.startTimeSeconds,0)
+  assert.equal(first.durationSeconds,.08)
+})
+
+test('overtones and weak tails are filtered without deleting strong octave doublings or reattacks', () => {
+  const pcm = Float32Array.from({length:22050},(_,i)=>Math.sin(2*Math.PI*220*i/22050))
+  const note = (pitchMidi,startTimeSeconds,durationSeconds,amplitude,onset) =>
+    ({pitchMidi,startTimeSeconds,durationSeconds,amplitude,peak:amplitude+.03,onset})
+  const found = refine([note(57,0,.32,.85,.8),note(69,0,.19,.32,.18),note(57,.34,.24,.48,.1),
+    note(57,.6,.3,.7,.9),note(69,.6,.25,.65,.85)],pcm)
+  assert.deepEqual(found.map(n=>n.pitchMidi),[57,57,69])
+  assert.ok(found[0].durationSeconds > .55)
+  assert.deepEqual(refine([note(60,.2,.28,.7,.7)],new Float32Array(22050)),[])
+})
+
+test('melody follows the moving line past bass pulses and stray high notes, without altering the source', () => {
+  const n = (pitchMidi,startTimeSeconds,durationSeconds,amplitude) =>
+    ({pitchMidi,startTimeSeconds,durationSeconds,amplitude})
+  const notes = [60,62,64,65,67].flatMap((m,i)=>[
+    n(42,i*.5,.23,.76),n(m,i*.5,.7,.69),n(92,.015+i*.5,.09,.35),n(42,i*.5+.22,.12,.54)])
+  const before = structuredClone(notes)
+  const lead = melody(notes,.5,'Both')
+  assert.deepEqual(lead.map(n=>n.pitchMidi),[60,62,64,65,67])
+  assert.ok(lead.every((n,i)=>!i || endOf(lead[i-1])<=n.startTimeSeconds))
+  assert.deepEqual(notes,before)
+  const audio = {...score([]),kind:'Audio',notes,beat:.5}
+  assert.deepEqual(arrange(audio,'Beginner','Both').notes.map(n=>n.pitchMidi),[60,62,64,65,67])
+  assert.equal(arrange(audio,'Original','Both').notes.length,notes.length)
+})
+
+test('old uploads and edits play piano notes at the original octave without opening the source file', () => {
+  const { t, events } = instrument()
+  for (const kind of ['Audio','Edit']) {
+    const audio = {...score([[28,0,.35],[40,0,.35],[100,.4,.2]]),kind,source:new Blob(['original'])}
+    t.load(audio)
+    t.play(100)
+    t.tick(500)
+    t.pause()
+    assert.deepEqual(events.splice(0).filter(row=>row[0]==='auto').map(row=>row[1]),[28,40,100])
+  }
+})

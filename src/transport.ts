@@ -12,8 +12,8 @@ export interface Instrument {
   level?(): number
 }
 
-// One transport owns both sound and animation. A continuous audio clock avoids
-// accumulating animation-frame jitter, including after speed changes and seeks.
+// Only the piano instrument is connected to playback. A saved File is analysis
+// input, never a media source. Score time is anchored to the monotonic clock.
 export class Transport {
   song = demos[0]
   coach = new Coach()
@@ -44,7 +44,6 @@ export class Transport {
   }
   setEar(value: boolean) {
     this.ear = value
-    if (this.track) this.track.muted = value
     this.clearHands('ear:')
   }
   setSection(range?: [number,number]) {
@@ -74,7 +73,6 @@ export class Transport {
   loop = false
   wait = false
   pianoVolume = .78
-  trackVolume = .55
   pending = new Set<number>()
   held = new Map<string, number>()
   live = new Map<number, number>()
@@ -86,62 +84,35 @@ export class Transport {
   private waitingUntil = 0
   private sounding = new Map<number, number>()
   private recent = new Map<number, number>()
-  private track?: HTMLAudioElement
   private voice?: Instrument
-  onError = (_message: string) => {}
 
   connect(voice: Instrument) {
     this.voice = voice
     voice.volume(this.pianoVolume)
   }
 
-  setVolume(piano: number, original: number) {
+  setVolume(piano: number) {
     this.pianoVolume = piano
-    this.trackVolume = original
     this.voice?.volume(piano)
-    if (this.track) this.track.volume = original
   }
 
   load(song: Song) {
     this.pause()
     this.clearHands()
-    this.detach()
     this.song = song
     this.loopRegion = undefined
-    if (song.source) {
-      const audio = new Audio(URL.createObjectURL(song.source))
-      audio.preservesPitch = true
-      audio.muted = this.ear
-      audio.volume = this.trackVolume
-      audio.preload = 'auto'
-      this.track = audio
-    }
     this.seek(0)
   }
 
-  private detach() {
-    if (!this.track) return
-    this.track.pause()
-    URL.revokeObjectURL(this.track.src)
-    this.track.removeAttribute('src')
-    this.track.load()
-    this.track = undefined
+  // Octave folding is a display aid on the 61-key controller. Preserve the
+  // recorded piano octave on playback, including the low A and highest C.
+  private pitch(n: Note) {
+    return this.song.source || this.song.kind === 'Audio' ? clamp(n.pitchMidi, 21, 108) : pianoPitch(n.pitchMidi)
   }
 
   private resumeClock(now: number) {
     this.anchor = now
     this.offset = this.time
-    const audio = this.track
-    if (!audio || !this.playing || this.pending.size) return
-    audio.playbackRate = this.speed
-    audio.currentTime = this.time
-    void audio.play().catch((err: DOMException) => {
-      if (audio !== this.track || err.name === 'AbortError') return
-      this.detach()
-      this.anchor = performance.now()
-      this.offset = this.time
-      this.onError('Original audio unavailable. You can still practice with the piano.')
-    })
   }
 
   play(now = performance.now()) {
@@ -156,7 +127,6 @@ export class Transport {
 
   pause() {
     this.playing = false
-    this.track?.pause()
     this.silence()
   }
 
@@ -178,7 +148,6 @@ export class Transport {
     this.speed = clamp(value, .25, 1.25)
     this.anchor = performance.now()
     this.offset = this.time
-    if (this.track) this.track.playbackRate = this.speed
   }
 
   setAuto(on: boolean) {
@@ -198,7 +167,7 @@ export class Transport {
 
   private sound(n: Note) {
     if (!this.auto || endOf(n) <= this.time) return
-    const p = pianoPitch(n.pitchMidi)
+    const p = this.pitch(n)
     const lastEnd = this.sounding.get(p)
     if (lastEnd !== undefined) this.voice?.release(p, false)
     this.voice?.attack(p, n.amplitude, false)
@@ -268,11 +237,9 @@ export class Transport {
     this.previousTick = now
     while (this.preload < notes.length && notes[this.preload].startTimeSeconds < this.time + 1.4) {
       const n = notes[this.preload++]
-      this.voice?.prefetch?.(pianoPitch(n.pitchMidi),n.amplitude)
+      this.voice?.prefetch?.(this.pitch(n),n.amplitude)
     }
-    // The HTML media clock supplies pitch-preserving playback at practice speeds.
-    const target = this.track ? (this.track.ended ? duration : this.track.currentTime)
-      : this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
+    const target = this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
     this.time = Math.min(target, stop)
     const limit = this.time >= stop ? stop - 1e-7 : this.time
     while (this.cursor < notes.length && notes[this.cursor].startTimeSeconds <= limit) {
@@ -287,7 +254,6 @@ export class Transport {
         this.recent.clear()
         if (this.pending.size) {
           this.time = n.startTimeSeconds
-          this.track?.pause()
           this.silence()
           return
         }
@@ -300,7 +266,7 @@ export class Transport {
     for (const [p, end] of this.sounding) {
       if (end <= this.time) {
         this.voice?.release(p, false)
-        if (this.sustain) this.trails.add(p)
+        if (this.sustain) this.trails.add(pianoPitch(p))
         this.sounding.delete(p)
       }
     }
@@ -315,6 +281,5 @@ export class Transport {
   dispose() {
     this.pause()
     this.clearHands()
-    this.detach()
   }
 }

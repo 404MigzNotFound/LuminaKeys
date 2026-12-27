@@ -127,3 +127,25 @@ progress { width:100%; height:8px; margin:10px 0 0; accent-color:var(--lilac); }
   .header-tools { gap:3px; }
   .stage-tools .legend { font-size:9px; }
 }
+
+.roll-options { display:flex; align-items:center; gap:18px; }
+.part-switch {
+  display:flex; pointer-events:auto; padding:3px; background:#12131cef;
+  border:1px solid #38394c; border-radius:10px; box-shadow:0 2px 10px #06061330;
+}
+.part-switch button {
+  padding:6px 12px; color:#c6c6d7; font-size:13px; font-weight:550; border-radius:7px;
+}
+.part-switch button[aria-pressed=true] { color:#fff; background:#6346b6; }
+.part-switch button:hover { color:white; }
+@media(max-width:880px), (max-height:560px) {
+  .part-switch + .legend { display:none; }
+  .part-switch button { padding:5px 8px; font-size:12px; }
+}
+@media(max-width:420px) {
+  .stage-tools:has([aria-label="Show lower keys"]) .part-switch { display:none; }
+  .part-switch button { padding:5px 6px; font-size:11px; }
+}
+@media(orientation:landscape) and (max-height:560px) {
+  .instrument:has(.part-switch) .waiting { top:43px; }
+}

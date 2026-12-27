@@ -5,7 +5,9 @@ import type { Instrument } from './transport.ts'
 export const presets = ['Grand Piano', 'Soft Piano', 'Bright Piano', 'Cinematic Piano'] as const
 export type Preset = typeof presets[number]
 const dynamics = [4, 8, 11, 15]
-const rootOf = (m: number) => Math.round(m / 3) * 3
+// Samples span the on-screen keys. Tone repitches the end samples for the
+// remaining piano octaves instead of inventing out-of-bank URLs.
+const rootOf = (m: number) => clamp(Math.round(m / 3) * 3, 36, 96)
 const layerOf = (v: number) => v < .37 ? 4 : v < .59 ? 8 : v < .79 ? 11 : 15
 const hz = (p: number) => Frequency(p, 'midi').toFrequency()
 const lowMemory = () => ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4
@@ -186,7 +188,7 @@ export class Piano implements Instrument {
     let entry = this.want(root + '-' + layer, true)
     // Use the closest loaded acoustic sample while the exact layer downloads.
     if (!entry) {
-      let best = 9
+      let best = 9 + Math.abs(m - root)
       for (const e of this.cache.values()) {
         if (!e.layer) continue
         const d = Math.abs(e.root - m) + .65 * Math.abs(dynamics.indexOf(e.layer) - dynamics.indexOf(layer))

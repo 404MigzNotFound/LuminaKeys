@@ -1,7 +1,7 @@
 import * as tf from '@tensorflow/tfjs'
-import { BasicPitch, noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch'
-import { clean, beatOf } from './arrange.ts'
-import type { Note } from './music.ts'
+import { BasicPitch, outputToNotesPoly } from '@spotify/basic-pitch'
+import { beatOf } from './arrange.ts'
+import { sampleRate as rate, candidate, refine } from './transcription.ts'
 
 // The worker is dedicated to one file. Terminating it also cancels any in-flight
 // model operations and frees the backend, even during a long CPU inference.
@@ -20,19 +20,24 @@ async function prepare(url: string) {
 
 async function analyze(pcm: Float32Array) {
   const detector = await model
-  const rate = 22050
-  const notes: Note[] = []
+  type Event = NonNullable<ReturnType<typeof candidate>>
+  const notes: Event[] = []
   // Overlap windows to keep both the model and onset detector away from seams.
   // Only accept attacks in the central interval, extending held notes at seams.
   const stride = rate * 30
-  const previous = new Map<number, Note>()
+  const previous = new Map<number, Event>()
   for (let i = 0; i < pcm.length; i += stride) {
     const start = Math.max(0, i - rate * 2)
     const end = Math.min(pcm.length, i + stride + rate * 2)
+    // Pad both edges to catch the first attack and avoid truncating the last
+    // notes when the model limits the number of returned frames.
+    const pad = 4096
+    const window = new Float32Array(end-start+pad+8192)
+    window.set(pcm.subarray(start,end),pad)
     const frames: number[][] = [], onsets: number[][] = []
     tf.engine().startScope()
     try {
-      await detector.evaluateModel(pcm.subarray(start, end), (f, o) => {
+      await detector.evaluateModel(window, (f, o) => {
         frames.push(...f)
         onsets.push(...o)
       }, progress => postMessage({ progress: (i + Math.min(stride, pcm.length - i) * progress) / pcm.length }))
@@ -40,26 +45,25 @@ async function analyze(pcm: Float32Array) {
       tf.engine().endScope()
     }
     if (!frames.length) continue
-    const batch = noteFramesToTime(outputToNotesPoly(frames, onsets, .35, .27, 5))
-    batch.sort((a, b) => a.startTimeSeconds - b.startTimeSeconds)
-    for (const n of batch) {
-      const at = start / rate + n.startTimeSeconds
-      const until = Math.min(at + n.durationSeconds, pcm.length / rate)
-      if (at >= (i + stride) / rate || until <= i / rate || until <= at) continue
+    const batch = outputToNotesPoly(frames, onsets, .41, .28, 4, true, null, null, true, 6)
+    batch.sort((a,b) => a.startFrame-b.startFrame)
+    for (const raw of batch) {
+      const n = candidate(raw,frames,onsets,(start-pad)/rate,pcm.length/rate)
+      if (!n) continue
+      const at = n.startTimeSeconds, until = at + n.durationSeconds
+      if (at >= (i+stride)/rate || until <= i/rate) continue
       const last = previous.get(n.pitchMidi)
-      if (last && (at < i / rate || Math.abs(at - last.startTimeSeconds) < .045)
-          && last.startTimeSeconds + last.durationSeconds >= at - .04) {
-        last.durationSeconds = Math.max(last.durationSeconds, until - last.startTimeSeconds)
+      if (last && (at < i/rate || Math.abs(at-last.startTimeSeconds)<.045)
+          && last.startTimeSeconds+last.durationSeconds >= at-.04) {
+        last.durationSeconds = Math.max(last.durationSeconds,until-last.startTimeSeconds)
         continue
       }
-      if (at < i / rate) continue
-      const note = { pitchMidi: n.pitchMidi, startTimeSeconds: at, durationSeconds: until - at,
-        amplitude: Math.min(1, Math.max(.25, n.amplitude)) }
-      previous.set(n.pitchMidi, note)
-      notes.push(note)
+      if (at < i/rate-.04) continue
+      previous.set(n.pitchMidi,n)
+      notes.push(n)
     }
   }
-  const result = clean(notes)
+  const result = refine(notes,pcm)
   postMessage({ notes: result, beat: beatOf(result) })
 }
 

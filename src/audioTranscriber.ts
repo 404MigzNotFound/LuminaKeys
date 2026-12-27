@@ -1,4 +1,5 @@
 import { songFromNotes } from './music.ts'
+import { monoForPitch, sampleRate } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
 export class AudioTranscriber {
@@ -29,21 +30,23 @@ export class AudioTranscriber {
     if (!file.size) throw new Error('The file is empty.')
     const request = ++this.request
     status('Decoding audio')
-    // Decoding into this context resamples every channel. The one-channel
-    // destination then applies the Web Audio downmix before analysis.
-    const decoder = new OfflineAudioContext(1, 1, 22050)
+    // Decode at the model rate. The recording never connects to a speaker.
+    const decoder = new OfflineAudioContext(1, 1, sampleRate)
     const buffer = await decoder.decodeAudioData(await file.arrayBuffer())
       .catch(() => { throw new Error('Cannot decode this audio. Try a different MP3 or WAV.') })
     if (request !== this.request) throw new DOMException('Cancelled', 'AbortError')
-    const context = new OfflineAudioContext(1, buffer.length, 22050)
-    const src = context.createBufferSource()
-    src.buffer = buffer
-    src.connect(context.destination)
-    src.start()
-    const mono = await context.startRendering()
+    let channels = buffer
+    if (buffer.numberOfChannels > 2) {
+      const context = new OfflineAudioContext(2, buffer.length, sampleRate)
+      const src = context.createBufferSource()
+      src.buffer = buffer
+      src.connect(context.destination)
+      src.start()
+      channels = await context.startRendering()
+    }
     if (request !== this.request) throw new DOMException('Cancelled', 'AbortError')
-    const pcm = mono.getChannelData(0).slice()
-    const song = songFromNotes(file.name.replace(/\.[^.]+$/, ''), 'Your recording', [], mono.duration, .6, 'Audio', file, pcm)
+    const pcm = monoForPitch(channels.getChannelData(0), channels.numberOfChannels > 1 ? channels.getChannelData(1) : undefined)
+    const song = songFromNotes(file.name.replace(/\.[^.]+$/, ''), 'Piano only', [], buffer.duration, .6, 'Audio', file, pcm)
     status('Loading Basic Pitch')
     this.warm()
     const worker = this.worker!

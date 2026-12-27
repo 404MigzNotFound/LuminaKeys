@@ -153,7 +153,6 @@ function App() {
   const midi = useInputs(t, currentOctave, shift, unlock, toggle, !!panel)
 
   useEffect(() => {
-    t.onError = setError
     // Prime the first acoustic notes without starting speaker playback.
     try {
       instrument ??= new Piano()
@@ -202,11 +201,12 @@ function App() {
     if (!fromList) queue.current = []
     stopEar()
     t.loop = false
-    t.load(arrange(next, 'Original', 'Both'))
+    const level = next.kind === 'Audio' ? 'Beginner' : 'Original'
+    t.load(arrange(next, level, 'Both'))
     t.setWait(next.kind === 'Lesson')
     t.setCoach(next.kind === 'Lesson')
     setHands('Both')
-    setDifficulty('Original')
+    setDifficulty(level)
     setSong(next)
     setResult('')
     setError('')
@@ -232,15 +232,17 @@ function App() {
     t.onEnd = () => { if (queue.current.length) runList(queue.current) }
   })
 
-  function apply(level:Difficulty, side:Hands) {
+  function apply(level:Difficulty, side:Hands, inPlace=false) {
+    const position = t.time, resume = inPlace && t.playing, coaching = t.coaching
     const range = t.loopRegion, active = t.loop
     const arrangement = arrange(song,level,side)
     if (!arrangement.notes.length) return
     t.load(arrangement)
     t.loopRegion = range
     t.loop = active
-    t.seek(range && active ? range[0] : 0)
-    t.setCoach(true)
+    t.seek(inPlace ? position : range && active ? range[0] : 0)
+    t.setCoach(inPlace ? coaching : true)
+    if (resume) t.play()
     setDifficulty(level)
     setHands(side)
     setPanel(null)
@@ -340,9 +342,9 @@ function App() {
     }
   }
 
-  function setVolume(piano: number, original = t.trackVolume) {
+  function setVolume(piano: number) {
     if (piano > 0) previousVolume.current = piano
-    t.setVolume(piano, original)
+    t.setVolume(piano)
     update()
   }
   async function fullscreen() {
@@ -422,7 +424,7 @@ function App() {
             <Art song={song}/>
             <div className="min-w-0">
               <div className="flex items-center gap-2"><h2 className="truncate">{song.title}</h2><ChevronDown size={17} /></div>
-              <div className="song-meta flex items-center"><span className="truncate">{song.artist}</span><span className="tag">{song.kind}</span></div>
+              <div className="song-meta flex items-center"><span className="truncate">{song.kind === 'Audio' ? 'Piano only' : song.artist}</span><span className="tag">{song.kind}</span></div>
             </div>
           </button>
           <Timeline time={t.time} song={song} seek={s => { t.seek(s); update() }} />
@@ -444,8 +446,14 @@ function App() {
           <PianoCanvas transport={t} labels={labels} unlock={unlock} onUpdate={update} />
         </div>
         <div className="stage-tools flex items-center justify-between">
-          <div className="legend flex items-center">
-            <span><i/>Left hand</span><span><i/>Right hand</span>
+          <div className="roll-options">
+            {!live && song.kind === 'Audio' && <div className="part-switch" role="group" aria-label="Piano arrangement">
+              <button aria-pressed={difficulty==='Beginner' && hands==='Both'} onClick={()=>apply('Beginner','Both',true)}>Melody</button>
+              <button aria-pressed={difficulty==='Original' && hands==='Both'} onClick={()=>apply('Original','Both',true)}>Full score</button>
+            </div>}
+            <div className="legend flex items-center">
+              <span><i/>Left hand</span><span><i/>Right hand</span>
+            </div>
           </div>
           <div className="flex gap-2">
             <button className="stage-button" title="Visuals" aria-label="Visuals" onClick={()=>show('Visuals')}><Sparkles/></button>
@@ -468,7 +476,7 @@ function App() {
           <button className="score-strip" onClick={()=>show('Practice')} aria-label="Practice settings">
             {t.ear && <span>Mic on</span>}{t.sustain && <span>Pedal</span>}
             {t.loopRegion && t.loop && <span>{clock(t.loopRegion[0])}–{clock(t.loopRegion[1])}</span>}
-            {t.coaching && <><span>{hands} · {difficulty}</span>
+            {t.coaching && <><span>{hands} · {song.kind === 'Audio' && difficulty === 'Beginner' ? 'Melody' : difficulty}</span>
               <strong>{feedback || (t.coach.correct + t.coach.errors ? t.coach.accuracy + '%' : 'Ready')}</strong></>}
           </button>}
         {result && !t.playing && t.time >= t.song.duration && !live &&
@@ -508,11 +516,11 @@ function App() {
           <Upload size={28}/><strong>Drop an MP3, WAV or MIDI file here</strong>
           <span>or choose a file from your device</span>
         </button>
-        <p>Basic Pitch finds the notes in your browser. Clear recordings of one instrument work best. Imported lessons and original audio are saved on this device.</p>
+        <p>MP3 and WAV files open as a single piano melody. Choose Full score for chords. Only the piano plays. Files stay in this browser. Solo recordings give the clearest notes.</p>
       </>}
       {panel === 'Choose a song' && <LibraryPanel song={song} lib={lib} art={s=><Art song={s}/>} select={s=>select(s)}
         playlist={runList} busy={!!task} upload={()=>setPanel('Upload audio')}/>}
-      {panel === 'Practice' && <Practice song={song} t={t} hands={hands} difficulty={difficulty} apply={apply}
+      {panel === 'Practice' && <Practice reanalyze={()=>void upload(song.source)} song={song} t={t} hands={hands} difficulty={difficulty} apply={apply}
         update={update} listen={v=>void listen(v)} select={s=>select(s)} edit={()=>setPanel('Edit notes')}
         download={()=>void import('./midi.ts').then(m=>m.exportMidi(t.song))}/>}
       {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}
@@ -520,14 +528,11 @@ function App() {
         audition={m=>{unlock();t.press('preview',pianoPitch(m));window.setTimeout(()=>t.release('preview'),500)}}/>}
       {panel === 'Visuals' && <Effects t={t} update={update}/>}
       {panel === 'Audio mixer' && <div className="mixer">
-        {['Piano', 'Original track'].map((label, i) => {
-          const value = i ? t.trackVolume : t.pianoVolume
-          return <div key={label}>
-            <div className="flex justify-between"><span>{label}</span><span>{Math.round(value * 100)}%</span></div>
-            <Slider name={label} value={value} change={v => i ? setVolume(t.pianoVolume, v) : setVolume(v)} />
-          </div>
-        })}
-        {!song.source && <p>The original track plays when you load an audio file.</p>}
+        <div>
+          <div className="flex justify-between"><span>Piano</span><span>{Math.round(t.pianoVolume * 100)}%</span></div>
+          <Slider name="Piano" value={t.pianoVolume} change={v => setVolume(v)} />
+        </div>
+        <p>Piano only. Uploaded audio is used to detect notes and never plays through the mixer.</p>
         {instrument && <Sound piano={instrument} update={update}/>}
       </div>}
       {panel === 'Keyboard controls' && <>
@@ -547,7 +552,7 @@ function App() {
       {panel === 'How to play' && <div className="guide">
         <h3>Choose your music</h3><p>Select the song title for demos or upload an MP3 or WAV. Live mic captures detected notes until you press Stop.</p>
         <h3>Follow the falling notes</h3><p>Play as each bar meets the piano and hold for its length. The legend shows each hand’s color. Use Practice to isolate one hand. Tap the keys or use a keyboard.</p>
-        <h3>Practice at your pace</h3><p>Turn on Wait mode to stop for every chord. You play the piano part while this is on. Auto-play takes over when Wait mode is off. Use the mixer to lower the original recording.</p>
+        <h3>Practice at your pace</h3><p>Turn on Wait mode to stop for every chord. You play the piano part while this is on. Auto-play takes over when Wait mode is off. For uploads, try Melody for one note at a time or Full score for the complete transcription.</p>
         <button className="secondary mt-5 w-full" onClick={() => setPanel('Keyboard controls')}><Keyboard />Keyboard controls</button>
       </div>}
     </Dialog>}

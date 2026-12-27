@@ -41,6 +41,12 @@ try {
   // Count actual long stereo PCM voices, independently of UI loading labels.
   await page.addInitScript(() => {
     window.c5Strikes = 0
+    window.recordingPlays = 0
+    const playMedia = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function (...args) {
+      if (this.src.startsWith('blob:')) window.recordingPlays++
+      return playMedia.apply(this,args)
+    }
     const play = AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
       if (this.buffer?.duration > 5 && this.buffer.numberOfChannels === 2) window.c5Strikes++
@@ -130,7 +136,8 @@ try {
   await button('Labels').click()
   assert.equal(await button('Labels').getAttribute('aria-pressed'), 'false')
   await button('Audio mixer').click()
-  await page.getByRole('slider', { name: 'Original track' }).press('ArrowRight')
+  assert.equal(await page.getByRole('slider', { name: 'Original track' }).count(),0)
+  await page.getByRole('slider', { name:'Piano',exact:true }).press('ArrowRight')
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: /Choose a song/ }).click()
   await page.locator('.song-choice').filter({hasText:'Ode to Joy'}).click()
@@ -172,11 +179,46 @@ try {
   await page.locator('h2:has-text("polyphony"), [role="alert"]').first().waitFor({ timeout: 120000 })
   const error = await page.getByRole('alert').allTextContents()
   assert.deepEqual(error, [])
+  const { readFile } = await import('node:fs/promises')
+  const midiPackage = await import('@tonejs/midi')
+  const Midi = midiPackage.Midi ?? midiPackage.default.Midi
+  const exportNotes = async () => {
+    await button('Practice').click()
+    const downloaded = page.waitForEvent('download')
+    await button('Export MIDI').click()
+    const data = await readFile(await (await downloaded).path())
+    await button('Close').click()
+    return new Midi(data).tracks.flatMap(track=>track.notes).sort((a,b)=>a.time-b.time)
+  }
+  assert.equal(await button('Melody').getAttribute('aria-pressed'),'true')
+  const simple = await exportNotes()
+  const describe = notes => notes.map(n=>[n.midi, +n.time.toFixed(3), +n.duration.toFixed(3)])
+  console.log('Melody',JSON.stringify(describe(simple)))
+  const before = await page.evaluate(() => window.c5Strikes)
   await button('Play').click()
   await page.waitForTimeout(450)
   await button('Pause').click()
   assert.ok(Number(await slider.inputValue()) > .05)
-  console.log('Audio file decoded, transcribed and played.')
+  assert.ok(await page.evaluate(() => window.c5Strikes) > before)
+  const pausedTime = Number(await slider.inputValue())
+  await button('Full score').click()
+  assert.equal(Number(await slider.inputValue()),pausedTime)
+  const full = await exportNotes()
+  console.log('Detected stereo pairs', JSON.stringify(describe(full)))
+  assert.ok(simple.length > 0 && simple.length < full.length)
+  for (const [i,n] of simple.entries()) {
+    assert.ok(!i || simple[i-1].time + simple[i-1].duration <= n.time + .003)
+    assert.ok(full.some(f=>f.midi===n.midi && Math.abs(f.time-n.time)<.004))
+  }
+  const expected = [[60,67],[64,71],[67,74],[69,76]]
+  const hits = expected.reduce((count,chord,i)=>count+chord.filter(m=>full.some(n=>n.midi===m && Math.abs(n.time-i)<.09)).length,0)
+  console.log('Pitch and onset matches',hits,'/ 8')
+  assert.ok(hits >= 7 && full.length <= 10)
+  await button('Play').click()
+  await page.waitForTimeout(360)
+  await button('Pause').click()
+  assert.equal(await page.evaluate(() => window.recordingPlays),0)
+  console.log('Piano-only playback, transcription timing and melody selection passed.')
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = async () => {
       const c = new AudioContext()
@@ -226,7 +268,6 @@ try {
   assert.ok(download.suggestedFilename().endsWith('.mid'))
   await button('Close').click()
   const midiPath = await download.path()
-  const { readFile } = await import('node:fs/promises')
   const midiBytes = await readFile(midiPath)
   assert.equal(midiBytes.toString('ascii',0,4),'MThd')
   await file.setInputFiles({ name:'Roundtrip.mid', mimeType:'audio/midi', buffer:midiBytes })
@@ -293,6 +334,7 @@ try {
   await file.setInputFiles({ name: 'Offline study.wav', mimeType:'audio/wav', buffer:fixture() })
   await page.getByRole('heading',{ name:'Offline study' }).waitFor({timeout:120000})
   await page.context().setOffline(false)
+  assert.equal(await page.evaluate(() => window.recordingPlays),0)
   assert.deepEqual(errors, [])
   console.log('Offline reload, stored MIDI, favorites, sample playback and transcription passed.')
 

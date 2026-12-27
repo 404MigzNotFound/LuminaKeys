@@ -59,10 +59,63 @@ export function keyOf(notes: Note[]) {
   return key
 }
 
+// Find a continuous line through the whole phrase. Taking the highest note
+// of each chord is easily distracted by a single bright overtone or bass fill.
+// Each path uses only actual detections, retaining pitch and attack time.
+export function melody(notes: Note[], beat: number, hands: Hands) {
+  if (!notes.length) return []
+  const spacing = clamp(beat * .43,.205,.32)
+  const cost = new Float64Array(notes.length)
+  const back = new Int32Array(notes.length).fill(-1)
+  let best = 0, first = 0, earlier = -1
+  for (let i=0; i<notes.length; i++) {
+    const n = notes[i], p = n.pitchMidi
+    // Beyond a phrase break the best previous path can be reused directly.
+    while (first < i && notes[first].startTimeSeconds < n.startTimeSeconds-1.45) {
+      if (earlier < 0 || cost[first] > cost[earlier]) earlier = first
+      first++
+    }
+    let link = earlier < 0 ? 0 : cost[earlier]
+    back[i] = earlier
+    for (let j=first; j<i; j++) {
+      const prev = notes[j]
+      const gap = n.startTimeSeconds-prev.startTimeSeconds
+      if (gap < spacing) break
+      const jump = Math.abs(p-prev.pitchMidi)
+      const distance = Math.max(0,jump-2)*.09 + Math.max(0,jump-7)*.15
+      const cut = clamp((prev.durationSeconds-gap)*1.7,0,.8)
+      const repeat = !jump && gap < beat * .72 ? .42 : 0
+      const score = cost[j] - (distance+cut+repeat)*clamp((1.45-gap)/.75,0,1)
+      if (score > link) { link = score; back[i] = j }
+    }
+    const lead = hands === 'Both' ? clamp((p-56)/16,-.65,.65) : 0
+    const edge = p < 36 || p > 96 ? .8 : 0
+    const brief = n.durationSeconds < .13 ? .55 : 0
+    const strength = .38 + n.amplitude*1.75 + Math.min(.55,n.durationSeconds)*1.45
+    cost[i] = link + strength + lead - edge - brief
+    if (cost[i] > cost[best]) best = i
+  }
+  const line: Note[] = []
+  for (let i=best; i>=0; i=back[i]) {
+    const n = notes[i], next = line.at(-1)
+    const durationSeconds = next ? Math.min(n.durationSeconds,next.startTimeSeconds-n.startTimeSeconds-.012) : n.durationSeconds
+    line.push({ ...n, durationSeconds })
+  }
+  line.reverse()
+  // Use one hand for a phrase, even where the melody crosses middle C.
+  for (let i=0; i<line.length;) {
+    let j=i+1, total=line[i].pitchMidi
+    while (j<line.length && line[j].startTimeSeconds-endOf(line[j-1]) < 1.1) total+=line[j++].pitchMidi
+    const hand = hands !== 'Both' ? hands : total/(j-i) < 55 ? 'Left' : 'Right'
+    while (i<j) line[i++].hand=hand
+  }
+  return line
+}
+
 // Keep contiguous voices together while allowing wide intervals to move the split.
 // Finger hints use the local reach of each hand and are editable by changing notes.
 export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
-  const selected: Note[] = []
+  let selected: Note[] = []
   let boundary = 60, previous = -10
   const adaptive = song.kind !== 'Demo' && song.kind !== 'Lesson'
   for (let i = 0; i < song.notes.length;) {
@@ -84,7 +137,7 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
       ...n, hand: n.hand ?? (n.pitchMidi < boundary ? 'Left' : 'Right') as Hand,
     })).filter(n => hands === 'Both' || n.hand === hands)
     if (!candidates.length) continue
-    if (difficulty === 'Beginner') {
+    if (difficulty === 'Beginner' && song.kind !== 'Audio') {
       if (at - previous < Math.min(.3, song.beat * .48)) continue
       selected.push(candidates.findLast(n => n.hand === 'Right') ?? candidates[0])
     } else if (difficulty === 'Intermediate') {
@@ -96,6 +149,7 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
     previous = at
   }
   selected.sort((a,b) => a.startTimeSeconds - b.startTimeSeconds || a.pitchMidi - b.pitchMidi)
+  if (song.kind === 'Audio' && difficulty === 'Beginner') selected = melody(selected,song.beat,hands)
   for (const hand of ['Right','Left']) {
     const part = selected.filter(n => n.hand === hand)
     for (let i = 0; i < part.length; i++) {

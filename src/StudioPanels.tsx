@@ -12,11 +12,11 @@ import { presets } from './piano.ts'
 import type { Piano } from './piano.ts'
 import type { Transport } from './transport.ts'
 
-function Segments<T extends string>({ options, value, pick }: {
-  options: readonly T[], value:T, pick:(v:T) => void
+function Segments<T extends string>({ options, value, pick, labels }: {
+  options: readonly T[], value:T, pick:(v:T) => void, labels?: Partial<Record<T,string>>
 }) {
   return <div className="segments">{options.map(option => <button key={option}
-    aria-pressed={option === value} onClick={() => pick(option)}>{option}</button>)}</div>
+    aria-pressed={option === value} onClick={() => pick(option)}>{labels?.[option] ?? option}</button>)}</div>
 }
 
 function Toggle({ name, value, change, detail }: {
@@ -172,10 +172,10 @@ export function Progress({ lib, song, select }: { lib:Library, song:Song, select
   </>
 }
 
-export function Practice({ song, t, difficulty, hands, apply, listen, update, select, edit, download }: {
+export function Practice({ song, t, difficulty, hands, apply, listen, update, select, edit, download, reanalyze }: {
   song:Song, t:Transport, difficulty:Difficulty, hands:Hands,
   apply:(level:Difficulty, hands:Hands)=>void, listen:(on:boolean)=>void, update:()=>void,
-  select: SelectSong, edit:()=>void, download:()=>void
+  select: SelectSong, edit:()=>void, download:()=>void, reanalyze:()=>void
 }) {
   const [level, setLevel] = useState(difficulty)
   const [side, setSide] = useState(hands)
@@ -186,18 +186,21 @@ export function Practice({ song, t, difficulty, hands, apply, listen, update, se
   return <>
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
-    <Segments options={['Original','Intermediate','Beginner'] as const} value={level} pick={setLevel}/>
+    <Segments options={['Original','Intermediate','Beginner'] as const} value={level} pick={setLevel}
+      labels={song.kind === 'Audio' ? {Original:'Full score',Intermediate:'Bass + lead',Beginner:'Melody'} : undefined}/>
     <Segments options={['Both','Left','Right'] as const} value={side} pick={setSide}/>
     <button className="primary w-full" disabled={!preview.notes.length} onClick={()=>apply(level,side)}>
       {preview.notes.length ? 'Practice ' + preview.notes.length + ' notes' : 'No notes for this hand'}
     </button>
-    <p>Beginner keeps one line. Intermediate keeps a bass and melody. Hand and finger assignments are suggestions.</p>
+    {song.kind === 'Audio' ?
+      <p>Melody follows one line, with space between strikes. Full score keeps all detected notes. Check uncertain pitches in Edit notes.</p> :
+      <p>Beginner keeps one line. Intermediate keeps a bass and melody. Hand and finger assignments are suggestions.</p>}
     <div className="panel-unit">
       <Toggle name="Score my playing" value={t.coaching} detail="Perfect, Good, Early, Late or Miss" change={v=>{t.setCoach(v);update()}}/>
       <Toggle name="Increase speed" value={t.autoSpeed} detail="Add 0.05× after a 90% take with at least 3 hits"
         change={v=>{ t.autoSpeed=v; if(v)t.setCoach(true);update() }}/>
       <Toggle name="Finger numbers" value={t.fingers} detail="1 is your thumb, 5 is your little finger" change={v=>{ t.fingers=v;t.visualRevision++;update() }}/>
-      <Toggle name="Mic Wait mode" value={t.ear} detail="Play a real piano to advance. Original audio is muted." change={listen}/>
+      <Toggle name="Mic Wait mode" value={t.ear} detail="Play the matching keys on a real piano to advance." change={listen}/>
     </div>
     <h3 className="row-title">Loop section <small>{clock(a)} – {clock(b)}</small></h3>
     <div className="section-fields">
@@ -217,6 +220,8 @@ export function Practice({ song, t, difficulty, hands, apply, listen, update, se
       <button className="secondary" onClick={download}><Download/>Export MIDI</button>
     </div>
     <p>Editing uses the full score. MIDI exports the active arrangement.</p>
+    {song.kind === 'Audio' && song.source && <button className="secondary w-full mt-4" onClick={reanalyze}>
+      <Sparkles/>Reanalyze audio as a new score</button>}
     <button className="secondary w-full mt-4" onClick={()=>select(lessons[0])}><Sparkles/>Start beginner lessons</button>
   </>
 }

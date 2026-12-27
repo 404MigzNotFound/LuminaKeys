@@ -25,7 +25,7 @@ Play when a bar reaches its matching key. The default colors are purple for left
 
 ## Yamaha C5 acoustic piano
 
-Open **Audio mixer** for Grand Piano, Soft Piano, Bright Piano or Cinematic Piano. The presets change how touch selects recorded dynamics and how much room reverb you hear. Adjust piano and original audio independently. MIDI velocity, pen pressure and where you touch a key affect how hard it plays. The upper end of a white key gives a softer strike.
+Open **Audio mixer** for Grand Piano, Soft Piano, Bright Piano or Cinematic Piano. The presets change how touch selects recorded dynamics and how much room reverb you hear. The mixer controls piano volume. Source audio stays out of the playback path, including when you reopen older uploads or play a playlist. MIDI velocity, pen pressure and where you touch a key affect how hard it plays. The upper end of a white key gives a softer strike.
 
 The [Salamander Grand Piano v3](https://archive.org/details/SalamanderGrandPianoV3) was recorded by Alexander Holm. We use the [FLAC edition remapped by kinwie](https://github.com/sfzinstruments/SalamanderGrandPiano) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Lumina Keys selects pitches and dynamic layers, trims silence and tails, fades and peak-matches them and encodes stereo MP3s. See [recording credits](public/credits.txt).
 
@@ -33,11 +33,12 @@ The bank has 84 sustained recordings (21 roots at four strengths), 21 key releas
 
 ## Learn and correct music
 
-- **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It combines overlapping analysis windows and filters short, weak detections and duplicate attacks. MIDI import skips percussion channel 10.
-- **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode instead listens for your playing during an existing lesson, muting the original track to reduce feedback. Use headphones and play each note again for repeated pitches.
+- **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It checks for stereo cancellation, combines overlapping analysis windows, refines attacks from local energy and filters weak harmonics and duplicate tails. MIDI import skips percussion channel 10.
+- **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode listens for your playing during an existing lesson without echoing the detected keys. Use headphones and play each note again for repeated pitches.
+- **Melody** opens by default for MP3 and WAV uploads. It follows one continuous part and spaces the attacks for practice. **Full score** restores the detected chords and accompaniment at the same playback position. Both modes play only piano notes. The recording itself is silent. Pitched singing or instruments can still contribute notes to the piano arrangement. These are estimates, not isolated studio stems or a verified score. For an older upload choose **Practice → Reanalyze audio as a new score** to run the updated detector without overwriting your saved version.
 - **Practice** shows estimated BPM and key. Choose both hands or one hand. Original keeps the score, Intermediate keeps the outer voices and Beginner selects a slower single line. Finger numbers are suggestions. The thumb is 1, the little finger is 5.
 - **Edit notes** edits the full score. Change pitch, hand, onset, length and velocity, audition a pitch, add or delete notes and save a new song. Export MIDI uses the currently applied arrangement with one track per hand. Export preserves timing in seconds at a single tempo. It does not recreate controller automation or pitch bends.
-- Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. Out-of-range notes are folded by octaves for playback. Original pitches remain available for editing and export.
+- Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. For audio uploads the piano plays the original pitches from A0 to C8. The visual keyboard and practice targets fold notes outside C2 to C7 by octaves. Original pitches remain available for editing and export.
 
 ## Practice and progress
 
@@ -66,7 +67,7 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | `src/PianoCanvas.tsx`, `src/roll.ts` | Touch controls, cached keyboard and animation |
 | `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-GitHub Actions runs unit and browser tests, publishes the tested `dist` directory from `main` to GitHub Pages, checks the deployed HTML against the build and runs browser checks again on the public URL. Browser checks use real sampled voices, a generated stereo WAV, the real AI model, and simulated microphone and MIDI inputs. Physical devices and room acoustics can vary.
+GitHub Actions runs unit and browser tests, publishes the tested `dist` directory from `main` to GitHub Pages, checks the deployed HTML against the build and runs browser checks again on the public URL. Browser checks use real sampled voices, a generated stereo WAV with known pitches and onsets, the real AI model, and simulated microphone and MIDI inputs. Physical devices and room acoustics can vary.
 
 ### Verification
 
