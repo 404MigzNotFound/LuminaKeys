@@ -6,14 +6,24 @@ const audio = prefix + ':c5-v1'
 const stems = prefix + ':stems-v1'
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(name)
-  await cache.addAll(shell.map(file => new Request(new URL(file, scope), {cache: 'reload'})))
+  const existed = (await cache.match(new URL('index.html', scope), {ignoreVary: true})) != null
+  try {
+    await cache.addAll(shell.map(file => new Request(new URL(file, scope), {cache: 'reload'})))
+  } catch (error) {
+    if (!existed) await caches.delete(name)
+    throw error
+  }
+  await self.skipWaiting()
 })()))
 self.addEventListener('activate', e => e.waitUntil((async () => {
-  for (const key of await caches.keys()) {
-    if (key.startsWith(prefix + ':shell:') && key !== name) await caches.delete(key)
-  }
+  // Open tabs can still request the previous build's lazy imports after claim().
+  const previous = await previousShells()
+  for (const key of previous.slice(0, -1)) await caches.delete(key)
   await self.clients.claim()
 })()))
+async function previousShells() {
+  return (await caches.keys()).filter(key => key.startsWith(prefix + ':shell:') && key !== name)
+}
 self.addEventListener('fetch', e => {
   const r = e.request
   if (!r.url.startsWith(scope) || r.method !== 'GET' || r.headers.has('range')) return
@@ -23,6 +33,12 @@ self.addEventListener('fetch', e => {
       if (!res.ok) throw new Error('Site unavailable')
       return res
     }).catch(async () => (await caches.open(name)).match(new URL('index.html', scope), {ignoreVary: true})))
+  } else if (file.startsWith('assets/') && !shell.includes(file)) {
+    e.respondWith((async () => {
+      const key = (await previousShells()).at(-1)
+      const found = key && await (await caches.open(key)).match(new URL(file, scope), {ignoreVary: true})
+      return found || fetch(r)
+    })())
   } else if (file.startsWith('c5-v1/') || file.startsWith('stems-v1/') || shell.includes(file)) {
     e.respondWith((async () => {
       const cache = await caches.open(file.startsWith('c5-v1/') ? audio : file.startsWith('stems-v1/') ? stems : name)

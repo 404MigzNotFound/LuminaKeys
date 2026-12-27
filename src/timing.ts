@@ -43,3 +43,24 @@ export async function compressorDelay(rate:number) {
   const first=(await ctx.startRendering()).getChannelData(0).findIndex(x=>Math.abs(x)>.00001)
   return first<0 ? 0 : first/rate
 }
+
+// A frame remains visible until the next refresh. Sample the middle of
+// that interval so a crossing is rounded to the nearest frame instead of
+// always being drawn one frame late. Never advance the playback clock.
+export class DisplayClock {
+  private frame=-Infinity
+  private positionAtDraw=0
+  private score?:object
+  position(t:import('./transport.ts').Transport,now:number) {
+    const interval=now-this.frame
+    const delta=t.time-this.positionAtDraw
+    const continuous=this.score===t.song && interval>=3 && interval<=26 &&
+      delta>0 && delta<=t.speed*(interval+12)/1000
+    this.frame=now
+    this.score=t.song
+    this.positionAtDraw=t.time
+    if(!continuous || !t.playing || !t.auto || t.wait || t.listening || t.mix!=='Piano') return t.time
+    const stop=t.loop && t.loopRegion ? t.loopRegion[1] : t.song.duration
+    return Math.max(t.time,Math.min(stop-1e-7,t.time+t.speed*Math.min(interval,17)/2000))
+  }
+}

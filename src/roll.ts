@@ -1,3 +1,4 @@
+import { DisplayClock } from './timing.ts'
 import { HIGH, LOW, MIDDLE, clamp, endOf, isBlack, lowerBound, nameOf, pianoPitch } from './music.ts'
 import { limitedMemory } from './device.ts'
 import type { Transport } from './transport.ts'
@@ -47,6 +48,7 @@ function glow(c: Ctx, x: number, y: number, w: number, h: number, color: string)
 
 // Bake the nonmoving lane grid, ambient light and key bed at device resolution.
 export class Roll {
+  private display=new DisplayClock()
   private canvas: HTMLCanvasElement
   private ctx: Ctx
   private backdrop = document.createElement('canvas')
@@ -312,7 +314,8 @@ export class Roll {
   draw(t: Transport, now: number) {
     const { ctx: c, line, w, h, ratio } = this
     if (w <= 0 || h <= 0 || !this.fade) return
-    const { song, time, listening } = t
+    const { song, listening } = t
+    const time=this.display.position(t,now)
     if (this.colorKey !== t.colors.join()) {
       this.colorKey = t.colors.join()
       this.shades = t.colors.map(colors)

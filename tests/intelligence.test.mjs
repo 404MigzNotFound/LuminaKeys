@@ -6,6 +6,12 @@ import {pianoLine} from '../src/pianoLine.ts'
 import {engine,versionLabel} from '../src/versions.ts'
 import {arrangement,defaults} from '../src/arrange.ts'
 import {Scheduler} from '../src/scheduler.ts'
+import {Transport} from '../src/transport.ts'
+import {exercise,transfer} from './transfer.mjs'
+import {verifyMidi} from './reference.mjs'
+import * as timing from '../src/timing.ts'
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
 
 const rate=22050
 const key=(pitchMidi,startTimeSeconds,durationSeconds,confidence=.76)=>({
@@ -115,7 +121,6 @@ test('a held inner voice continues under a changed bass harmonic until its measu
   const out=check([key(57,.14,.8)],x)
   assert.ok(endOf(out[0])>1.93)
 })
-import {Transport} from '../src/transport.ts'
 test('a seek into pedal sustain prefetches the actual Yamaha layer for its channel only',()=>{
   const warm=[],t=new Transport()
   const notes=[{...key(63,.1,.24),channel:1},key(43,.1,.25),{...key(68,.07,.06),channel:1}].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
@@ -132,8 +137,6 @@ test('a seek into pedal sustain prefetches the actual Yamaha layer for its chann
   }finally{t.dispose()}
 })
 
-import {exercise,transfer} from './transfer.mjs'
-import {verifyMidi} from './reference.mjs'
 test('transfer fixtures round-trip every simultaneous channel and pitch within two milliseconds',async()=>{
   for(const spec of transfer){
     const score=exercise(spec)
@@ -141,4 +144,56 @@ test('transfer fixtures round-trip every simultaneous channel and pitch within t
     await verifyMidi(score)
     assert.deepEqual(score.notes,original)
   }
+})
+
+test('frame midpoint follows cadence only while the automatic audio clock advances',()=>{
+  const f=new timing.DisplayClock()
+  const t={song:{duration:8},playing:true,auto:true,speed:.5,time:1,mix:'Piano'}
+  assert.equal(f.position(t,0),1)
+  t.time+=.008
+  assert.ok(Math.abs(f.position(t,16)-1.012)<1e-8)
+  assert.equal(f.position(t,32),t.time)
+  t.time+=.004
+  assert.ok(Math.abs(f.position(t,40)-1.014)<1e-8)
+  t.time=3
+  assert.equal(f.position(t,1300),3)
+  t.time=3.008;t.wait=true
+  assert.equal(f.position(t,1316),t.time)
+  t.time=3.016;t.wait=false;t.loop=true;t.loopRegion=[1,3.018]
+  assert.ok(f.position(t,1332)<3.018)
+  t.playing=false
+  assert.equal(f.position(t,1348),t.time)
+})
+
+test('offline upgrades activate only after a complete shell and retain the previous lazy workers',async()=>{
+  const scope='https://example.test/studio/',prefix='lumina:'+scope+':shell:'
+  const files=new Map([[prefix+'expired',new Map()],[prefix+'old',new Map([[scope+'assets/old.js','old code']])],
+    ['other-app',new Map()]])
+  const listeners={},history=[]
+  let broken=true
+  const caches={
+    keys:async()=>[...files.keys()],
+    delete:async k=>files.delete(k),
+    open:async k=>{
+      if(!files.has(k))files.set(k,new Map())
+      return {
+        addAll:async()=>{if(broken)throw Error('interrupted');history.push('filled')},
+        match:async key=>files.get(k).get(String(key))
+      }
+    }
+  }
+  const self={registration:{scope},addEventListener:(name,fn)=>listeners[name]=fn,
+    skipWaiting:async()=>history.push('activate'),clients:{claim:async()=>history.push('claimed')}}
+  runInNewContext(readFileSync('scripts/sw.js','utf8'),{self,caches,revision:'new',shell:['index.html'],URL,Request})
+  const run=name=>new Promise((resolve,reject)=>listeners[name]({waitUntil:p=>p.then(resolve,reject)}))
+  await assert.rejects(run('install'),/interrupted/)
+  assert.deepEqual(history,[])
+  broken=false
+  await run('install')
+  await run('activate')
+  assert.deepEqual(history,['filled','activate','claimed'])
+  assert.ok(!files.has(prefix+'expired') && files.has('other-app'))
+  let response
+  listeners.fetch({request:new Request(scope+'assets/old.js'),respondWith:p=>response=p})
+  assert.equal(await response,'old code')
 })
