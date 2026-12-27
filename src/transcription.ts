@@ -545,7 +545,13 @@ export function ringingChords(notes:Note[],pcm:Float32Array,pulses:Pulse[]) {
       const value=energy(n,start)
       if(start-at>.1 && value>attack*4) continue
       const held=voices.get(n.pitchMidi)
-      if(held && start-endOf(held)<.34 && value<attack*3.5) {
+      // A new bass stroke may be masked in the full-band envelope by
+      // sustained upper keys. Check the low partial independently before
+      // merging two substantial notes, allowing for uncertain onset times.
+      const bassStroke=held && n.pitchMidi<48 && held.durationSeconds>.28 &&
+        n.durationSeconds>.24 && value>attack*.1 &&
+        [-.025,0,.025].some(delta=>newAttack(pcm,n.pitchMidi,start+delta,start-endOf(held)))
+      if(held && !bassStroke && start-endOf(held)<.34 && value<attack*3.5) {
         held.durationSeconds=Math.max(endOf(n),endOf(held))-held.startTimeSeconds
         n.durationSeconds=0
       } else {

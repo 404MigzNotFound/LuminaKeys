@@ -34,3 +34,15 @@ test('beating chord tails do not retrigger, while separately struck chords remai
   assert.equal(ringingChords(notes,sustained,transients(sustained,22050)).length,3)
   assert.equal(ringingChords(notes,struck,transients(struck,22050)).length,24)
 })
+
+test('independent bass attacks survive a decaying chord with no broadband onset',()=>{
+  const held=chord([48,52,55]).map(n=>({...n,durationSeconds:1.96}))
+  const low=[0,1].map(at=>({...chord([36])[0],startTimeSeconds:at,durationSeconds:.96}))
+  const pcm=Float32Array.from({length:44100},(_,i)=>{
+    const t=i/22050
+    return held.reduce((v,n)=>v+.18*Math.sin(2*Math.PI*440*2**((n.pitchMidi-69)/12)*t)*Math.exp(-t),0)
+      + (t%1>.96 ? 0 : (t<1?.15:.09)*Math.sin(2*Math.PI*440*2**(-33/12)*(t%1))*Math.exp(-(t%1)))
+  })
+  const result=ringingChords([...held,...low],pcm,[{time:0,strength:9,noise:false}])
+  assert.deepEqual(result.filter(n=>n.pitchMidi===36),low)
+})
