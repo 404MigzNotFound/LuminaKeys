@@ -4,9 +4,9 @@ import { separate } from './stems.ts'
 // host, audio upload or native application is required on GitHub Pages.
 interface Ort {
   env: { wasm: { wasmPaths:string, numThreads:number } }
-  Tensor: new (type:'float32', data:Float32Array, shape:number[]) => unknown
+  Tensor: new (type:'float32', data:Float32Array, shape:number[]) => { dispose():void }
   InferenceSession: { create(url:string, options:object):Promise<{
-    run(input:{mix:unknown}):Promise<{mask:{data:Float32Array}}>
+    run(input:{mix:unknown}):Promise<{mask:{data:Float32Array, dispose():void}}>
     release():Promise<void>
   }> }
 }
@@ -20,17 +20,21 @@ async function run({left,right,root,small}: Job) {
   const session = await ort.InferenceSession.create(root+'music.onnx', {
     executionProviders:['wasm'], graphOptimizationLevel:'all', logSeverityLevel:3,
   })
+  let stereo:ArrayBuffer
   try {
     postMessage({ progress:0 })
-    const stereo = await separate(left,right ?? left,async (data,frames)=>{
+    stereo = await separate(left,right ?? left,async (data,frames)=>{
       const mix = new ort.Tensor('float32',data,[1,2,frames,1024])
-      const result = await session.run({mix})
-      return result.mask.data
+      try {
+        const {mask} = await session.run({mix})
+        // Keep an owned copy for overlap-add after releasing ORT's tensor.
+        try { return mask.data.slice() } finally { mask.dispose() }
+      } finally { mix.dispose() }
     }, progress=>postMessage({progress}),small ? 128 : 256)
-    postMessage({stereo},{transfer:[stereo]})
   } finally {
     await session.release()
   }
+  postMessage({stereo},{transfer:[stereo]})
 }
 
 self.onmessage = (e:MessageEvent<Job>) => {

@@ -6,8 +6,8 @@ import { preview } from 'vite'
 
 // Small stereo PCM fixture. It exercises decoding, resampling, graph loading and
 // polyphonic inference without downloading or redistributing a recording.
-function fixture() {
-  const samples = 44100 * 4
+function fixture(rate=44100) {
+  const samples = rate * 4
   const buf = Buffer.alloc(44 + samples * 4)
   buf.write('RIFF')
   buf.writeUInt32LE(buf.length - 8, 4)
@@ -15,15 +15,15 @@ function fixture() {
   buf.writeUInt32LE(16, 16)
   buf.writeUInt16LE(1, 20)
   buf.writeUInt16LE(2, 22)
-  buf.writeUInt32LE(44100, 24)
-  buf.writeUInt32LE(44100 * 4, 28)
+  buf.writeUInt32LE(rate, 24)
+  buf.writeUInt32LE(rate * 4, 28)
   buf.writeUInt16LE(4, 32)
   buf.writeUInt16LE(16, 34)
   buf.write('data', 36)
   buf.writeUInt32LE(samples * 4, 40)
   for (let i = 0; i < samples; ++i) {
-    const t = i / 44100 % 1
-    const f = [261.63, 329.63, 392, 440][Math.floor(i / 44100)]
+    const t = i / rate % 1
+    const f = [261.63, 329.63, 392, 440][Math.floor(i / rate)]
     const signal = (hz) => Math.sin(2 * Math.PI * t * hz) + .32 * Math.sin(4 * Math.PI * t * hz)
     const amplitude = Math.exp(-t * 2) * Math.min(1, t * 150) * 15000
     buf.writeInt16LE(Math.round(amplitude * signal(f)), 44 + i * 4)
@@ -245,7 +245,7 @@ try {
     const files = new DataTransfer()
     files.items.add(new File([new Uint8Array(bytes)], 'polyphony.wav', { type: 'audio/wav' }))
     return files
-  }, [...fixture()])
+  }, [...fixture(48000)])
   await page.locator('main').dispatchEvent('drop', { dataTransfer: transfer })
   await transfer.dispose()
   await page.locator('h2:has-text("polyphony"), [role="alert"]').first().waitFor({ timeout: 120000 })
@@ -323,6 +323,9 @@ try {
   await button('Close').click()
   const backingNotes = await exportNotes()
   console.log('Accompaniment score',JSON.stringify(describe(backingNotes)))
+  // Reproduce a silent Both route after manual practice.
+  assert.equal(await button('Auto-play').getAttribute('aria-pressed'),'true')
+  await button('Auto-play').click()
   await button('Instrumental playback').click()
   assert.equal(await button('Auto-play').getAttribute('aria-pressed'),'false')
   assert.equal(await button('Auto-play').isDisabled(),true)
@@ -352,6 +355,7 @@ try {
   await button('Both').click()
   await page.getByRole('dialog').getByRole('slider',{name:'Instrumental volume'}).press('ArrowLeft')
   await button('Close').click()
+  assert.equal(await button('Auto-play').getAttribute('aria-pressed'),'true')
   await button('Restart').click()
   await button('Play').click()
   await page.waitForFunction(count=>window.c5Strikes>count,plays)

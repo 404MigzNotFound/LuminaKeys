@@ -73,6 +73,20 @@ export function candidate(raw: Detection, frames: number[][], onsets: number[][]
     amplitude:clamp(raw.amplitude,0,1), onset, peak }
 }
 
+// One estimate can drift just across a 30-second block boundary in the
+// second pass. Accept a new, well-supported onset even if the prior tail rings.
+export function joinWindow(last:Candidate, next:Candidate, boundary:number, contextStart:number) {
+  const at=next.startTimeSeconds
+  if (next.pitchMidi!==last.pitchMidi || endOf(last)<at-.04) return false
+  const duplicate=Math.abs(at-last.startTimeSeconds)<.045
+  const cropped=at<boundary && (at<=contextStart+.08 || at<=last.startTimeSeconds)
+  const continuation=at<boundary+.04 && next.onset<.44
+  if (!duplicate && !cropped && !continuation) return false
+  last.durationSeconds=Math.max(endOf(last),endOf(next))-last.startTimeSeconds
+  last.peak=Math.max(last.peak,next.peak)
+  return true
+}
+
 // Compare narrow-band energy at the detected fundamental with the broadband
 // signal. A Hann window prevents nearby overtones leaking into the estimate.
 function tonalSupport(pcm: Float32Array, n: Note) {
@@ -165,11 +179,11 @@ function removePartialTails(notes: Note[], pcm: Float32Array) {
 // A low string can cross the model threshold many times during one sustain.
 // Compare its complex amplitude on both sides of the split. The phase reference
 // is the proposed attack, so a sustained tone should agree across both windows.
-function bassAttack(pcm: Float32Array, midi: number, time: number, gap:number) {
+function newAttack(pcm: Float32Array, midi: number, time: number, gap:number) {
   const hz = 440 * 2 ** ((midi-69)/12)
   const center = Math.round(time*sampleRate)
   // Longer windows smear consecutive hammer strikes in the lowest octave.
-  const size = Math.round(clamp(3/hz,.047,.066)*sampleRate)
+  const size = Math.round((midi>=48 ? .08 : clamp(3/hz,.047,.066))*sampleRate)
   if (center < size || center+size > pcm.length) return true
   function measure(multiple:number, offset:number) {
     const step = 2*Math.PI*hz*multiple/sampleRate
@@ -188,6 +202,17 @@ function bassAttack(pcm: Float32Array, midi: number, time: number, gap:number) {
     return { re, im, power, energy:re*re+im*im }
   }
   const before = measure(1,-size), after = measure(1,0)
+  if (midi>=48) {
+    // Midrange chord tones need positive continuity evidence. The windows
+    // span several periods of nearby pitches to limit cross-talk.
+    const aligned=before.re*after.re+before.im*after.im
+    const middle=measure(1,-Math.floor(size/2))
+    return before.energy < .005*size*before.power+1e-9 ||
+      after.energy < .005*size*after.power+1e-9 ||
+      after.energy > 1.7*before.energy || after.energy < .4*before.energy ||
+      middle.energy < .52*Math.min(before.energy,after.energy) ||
+      aligned < .88*Math.sqrt(before.energy*after.energy)
+  }
   if (gap > .035) {
     // Bridge a detector dropout only if the same partial is audible and
     // phase-coherent across the entire gap. A quiet rest must stay a rest.
@@ -230,7 +255,7 @@ export function stabilizeBass(notes: Note[], pcm: Float32Array) {
     const gap = last ? at-endOf(last.note) : Infinity
     if (last && gap <= .18 &&
         (at-last.onset < .205 || n.durationSeconds < .14 || (gap > .035 && n.durationSeconds < .2)) &&
-        !bassAttack(pcm,pitch,at,gap)) {
+        !newAttack(pcm,pitch,at,gap)) {
       const held = last.note
       held.durationSeconds = Math.max(endOf(held),endOf(n))-held.startTimeSeconds
       held.amplitude = Math.max(held.amplitude,n.amplitude)
@@ -245,6 +270,39 @@ export function stabilizeBass(notes: Note[], pcm: Float32Array) {
   return result
 }
 
+// Work only on separated audio. MIDI files and manual edits retain every
+// attack. A short, broadband onset alone is insufficient evidence of a key.
+function unpitched(n:Note, pcm:Float32Array, support:number) {
+  return n.durationSeconds<.16 && support<.012 &&
+    tonalSupport(pcm,{...n,pitchMidi:n.pitchMidi+12})<.015
+}
+
+export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false) {
+  const result:Note[]=[]
+  const last=new Map<number,{note:Note, at:number}>()
+  for(const n of notes) {
+    const p=n.pitchMidi, at=n.startTimeSeconds
+    if(review && !n.lead && n.confidence!==undefined && n.durationSeconds<.16 &&
+       unpitched(n,pcm,tonalSupport(pcm,n))) continue
+    if(p<48 || p>84 || n.lead) { result.push(n); continue }
+    const prev=last.get(p)
+    const gap=prev ? at-endOf(prev.note) : Infinity
+    if(prev && at-prev.at<.205 && gap<=.025 &&
+       !newAttack(pcm,p,at,gap)) {
+      const held=prev.note
+      held.durationSeconds=Math.max(endOf(held),endOf(n))-held.startTimeSeconds
+      held.amplitude=Math.max(held.amplitude,n.amplitude)
+      if(n.confidence!==undefined) held.confidence=Math.max(held.confidence??0,n.confidence)
+      prev.at=at
+      continue
+    }
+    const note={...n}
+    last.set(p,{note,at})
+    result.push(note)
+  }
+  return result
+}
+
 export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) {
   const attacks = new Set<Note>()
   const prior = new Map<number, Note>()
@@ -253,8 +311,7 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) 
     if (n.durationSeconds < .058 || !Number.isFinite(n.amplitude)) continue
     const support = tonalSupport(pcm,n)
     const weak = n.peak < .52 && n.onset < .44
-    if (mixed && support<.012 && n.durationSeconds<.16 &&
-        tonalSupport(pcm,{...n,pitchMidi:n.pitchMidi+12})<.015 && n.onset<.58) continue
+    if (mixed && unpitched(n,pcm,support)) continue
     // Reject short percussion leaks and weak, synchronous harmonics. Real
     // octave doublings with independent attacks survive these checks.
     if (support === 0 || (weak && support < .009 && (n.durationSeconds < .18 || n.amplitude < .31))) continue
@@ -281,5 +338,5 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false) 
     prior.set(note.pitchMidi,note)
   }
   const notes = removePartialTails(clean(accepted,attacks),pcm)
-  return mixed ? stabilizeBass(notes,pcm) : notes
+  return mixed ? stabilizeChords(stabilizeBass(notes,pcm),pcm) : notes
 }

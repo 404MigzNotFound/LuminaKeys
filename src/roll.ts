@@ -236,15 +236,23 @@ export class Roll {
     c.restore()
   }
 
-  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number, raw = m) {
+  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number, raw = m, registers?:number[]) {
     const k = this.keys[m - LOW], col = side === undefined ? this.palette(m) : this.shades[side]
     const centerX=k.x+k.w/2
     if (centerX<0 || centerX>this.w) return
     const half=k.w*(k.black ? .48 : .405)
     const edges=this.bands.get(m)
-    const x=Math.max(centerX-half,edges?.[0] ?? 0)
-    const w=Math.max(2,Math.min(centerX+half,edges?.[1] ?? this.w)-x)
-    const h = Math.max(4, bottom - top - 3)
+    const left=Math.max(centerX-half,edges?.[0] ?? 0)
+    const width=Math.max(2,Math.min(centerX+half,edges?.[1] ?? this.w)-left)
+    const split=registers && registers.length>1
+    const w=split ? width/registers.length : width
+    const x=split ? left+w*registers.indexOf(raw) : left
+    const h = Math.max(1, bottom - top - 3)
+    if (h<=2 || w<=2) {
+      c.fillStyle=col[1]
+      c.fillRect(x,bottom-h,Math.max(.5,w-.4),h)
+      return
+    }
     top = bottom - h
     const g = c.createLinearGradient(0, top, 0, bottom)
     g.addColorStop(0, col[1])
@@ -291,9 +299,9 @@ export class Roll {
         c.save()
         c.translate(x + w / 2, center)
         c.rotate(-Math.PI / 2)
-        c.fillText(nameOf(m), 0, 0, Math.min(h - 3, 23))
+        c.fillText(nameOf(split ? raw : m), 0, 0, Math.min(h - 3, 23))
         c.restore()
-      } else c.fillText(nameOf(m), x + w / 2, center, w - 2)
+      } else c.fillText(nameOf(split ? raw : m), x + w / 2, center, w - 2)
     }
   }
 
@@ -375,6 +383,9 @@ export class Roll {
       let first=0,last=this.ends.length
       while(first<last) { const j=(first+last)>>1; if(this.ends[j]<=time) first=j+1; else last=j }
       const until=lowerBound(notes,time+ahead+.00001)
+      // External keyboards can require two octaves in one visible lane.
+      // Keep both pitches inspectable without changing their grading or sound.
+      const registers=t.fullRange ? new Map<number,number[]>() : undefined
       this.marker.clear()
       // Only adjacent semitone lanes can overlap. Compare the vertical intervals
       // in onset order and leave the uncontested edges at full width.
@@ -383,6 +394,14 @@ export class Roll {
         if (endOf(n)<=time) continue
         const lane=this.keys[p-LOW]
         if (lane.x+lane.w<0 || lane.x>w) continue
+        if (registers) {
+          const list=registers.get(p)
+          if (!list) registers.set(p,[n.pitchMidi])
+          else if (!list.includes(n.pitchMidi)) {
+            list.push(n.pitchMidi)
+            list.sort((a,b)=>a-b)
+          }
+        }
         for (const near of [p-1,p+1]) {
           if ((this.marker.get(near) ?? -1)<=n.startTimeSeconds || isBlack(near)===isBlack(p)) continue
           const left=Math.min(p,near), right=left+1
@@ -404,7 +423,7 @@ export class Roll {
         const side = (n.hand ?? (n.pitchMidi < MIDDLE ? 'Left':'Right')) === 'Left' ? 0 : 1
         if (start <= time && !waiting && !t.wait && (!t.coaching || t.auto)) active.add(p)
         if (start <= time || waiting) this.byNote.set(p,side)
-        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi)
+        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi, registers?.get(p))
       }
 
     }

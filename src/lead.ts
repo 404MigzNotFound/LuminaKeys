@@ -7,21 +7,39 @@ const rate = 22050/4
 const hop = 55
 const step = hop/rate
 const width = 248
-export function isolateVoice(original:AudioBuffer, bed:AudioBuffer) {
-  const length = Math.min(original.length,bed.length)
-  const x = new Float32Array(Math.floor(length/4))
+export function residual(original:AudioBuffer, bed:AudioBuffer) {
+  if ((original.sampleRate && original.sampleRate!==rate*4) || (bed.sampleRate && bed.sampleRate!==rate*4))
+    throw new Error('Vocal analysis requires both tracks at 22050 Hz.')
+  const x = new Float32Array(Math.min(original.length,bed.length))
   const l = original.getChannelData(0), r = original.numberOfChannels>1 ? original.getChannelData(1) : l
   const a = bed.getChannelData(0), b = bed.numberOfChannels>1 ? bed.getChannelData(1) : a
+  for(let i=0;i<x.length;i++) x[i]=((l[i]-a[i])+(r[i]-b[i]))*.5
+  return x
+}
+
+// A box average aliases cymbals down into the vocal register. Filter around
+// the input timestamp so the FIR introduces no delay relative to the bed.
+export function downsampleVoice(input:Float32Array) {
+  const radius=32, cutoff=1950/(rate*4)
+  const kernel=Float64Array.from({length:radius+1},(_,k)=>k===0 ? 2*cutoff :
+    Math.sin(2*Math.PI*cutoff*k)/(Math.PI*k)*(.5+.5*Math.cos(Math.PI*k/radius)))
+  const norm=2*kernel.reduce((a,b)=>a+b,0)-kernel[0]
+  const x=new Float32Array(Math.floor(input.length/4))
   let last=0, hp=0
   for(let i=0;i<x.length;i++){
-    let sum=0
-    for(let j=4*i;j<4*i+4;j++) sum+=l[j]+r[j]-a[j]-b[j]
-    const now=sum/8
+    const j=i*4
+    let sum=input[j]*kernel[0]
+    for(let k=1;k<=radius;k++) sum+=kernel[k]*((input[j-k]??0)+(input[j+k]??0))
+    const now=sum/norm
     hp=now-last+.945*hp
     last=now
     x[i]=hp
   }
   return x
+}
+
+export function isolateVoice(original:AudioBuffer, bed:AudioBuffer) {
+  return downsampleVoice(residual(original,bed))
 }
 
 interface Peak { pitch:number, clarity:number }
@@ -254,24 +272,50 @@ export function extractLead(x:Float32Array) {
 // A shared pitch needs only one hammer. Preserve real accompaniment attacks
 // and their original timing, while making coincident lead tones audible.
 export function addLead(bed:Note[],line:Note[]) {
-  const all=[...bed,...line].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
-  const last=new Map<number,Note>(), result:Note[]=[]
+  const absorbed=new Set<Note>()
+  const merged:Note[]=[]
+  let first=0
+  for(const sung of line) {
+    const at=sung.startTimeSeconds
+    while(first<bed.length && bed[first].startTimeSeconds<at-.115) first++
+    let unison:Note|undefined, distance=Infinity
+    for(let j=first;j<bed.length && bed[j].startTimeSeconds<=at+.115;j++){
+      const n=bed[j]
+      if(absorbed.has(n)) continue
+      const delta=Math.abs(n.startTimeSeconds-at)
+      const overlap=Math.min(endOf(n),endOf(sung))-Math.max(n.startTimeSeconds,at)
+      if(n.pitchMidi===sung.pitchMidi && delta<distance &&
+         (delta<=.065 || overlap>=.04)){
+        unison=n
+        distance=delta
+      }
+      // Only suppress a short, uncertain adjacent trace embedded in a
+      // clearer vocal onset. A sustained semitone can be a real chord.
+      if(Math.abs(n.pitchMidi-sung.pitchMidi)===1 && delta<.045 &&
+         n.durationSeconds<.115 && overlap>.7*n.durationSeconds &&
+         (n.confidence??1)<.5 && (sung.confidence??0)>.84 && n.amplitude<.6*sung.amplitude)
+        absorbed.add(n)
+    }
+    const note={...sung,lead:true,hand:'Right' as const}
+    if(unison) {
+      absorbed.add(unison)
+      note.startTimeSeconds=Math.min(at,unison.startTimeSeconds)
+      note.durationSeconds=Math.max(endOf(sung),endOf(unison))-note.startTimeSeconds
+      note.amplitude=Math.max(sung.amplitude,unison.amplitude)
+    }
+    merged.push(note)
+  }
+  // Match only once across sources. Repeated syllables and deliberate
+  // backing re-attacks remain independent even after a unison.
+  const all=bed.filter(n=>!absorbed.has(n)).map(n=>({...n})).concat(merged)
+  all.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
+  const last=new Map<number,Note>()
   for(const n of all) {
     const prev=last.get(n.pitchMidi)
-    if(prev && (prev.lead||n.lead) && prev.lead!==n.lead &&
-      n.startTimeSeconds-prev.startTimeSeconds<=.065){
-      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
-      prev.amplitude=Math.max(prev.amplitude,n.amplitude)
-      prev.lead=true
-      prev.hand='Right'
-      continue
-    }
     if(prev && endOf(prev)>n.startTimeSeconds) prev.durationSeconds=n.startTimeSeconds-prev.startTimeSeconds
-    const copy={...n}
-    result.push(copy)
-    last.set(copy.pitchMidi,copy)
+    last.set(n.pitchMidi,n)
   }
-  return result
+  return all.filter(n=>n.durationSeconds>0)
 }
 
 // A separator may assign part of a bass chord to the vocal stem. Keep its

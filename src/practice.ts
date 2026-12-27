@@ -13,21 +13,28 @@ type Target = Note & { sourcePitch?:number }
 export function targetsFor(notes: Note[], fullRange = false): Target[] {
   const result: Target[] = []
   const last = new Map<number,Target>()
+  const folded = new Map<number,Set<number>>()
   for (const n of notes) {
     const p = fullRange ? n.pitchMidi : pianoPitch(n.pitchMidi)
     const prior = last.get(p)
     if (prior) {
       const distance = n.startTimeSeconds-prior.startTimeSeconds
-      const foldedPair = (prior.sourcePitch ?? p) !== n.pitchMidi
+      const sources=folded.get(p)
+      const foldedPair=(prior.sourcePitch ?? p)!==n.pitchMidi && !sources?.has(n.pitchMidi)
       if (!distance || (foldedPair && distance <= .06)) {
         // Two registers share a physical key. Draw one bar through the
         // longer release and require just one strike on compact controllers.
+        if (foldedPair) {
+          if (sources) sources.add(n.pitchMidi)
+          else folded.set(p,new Set([n.pitchMidi]))
+        }
         prior.durationSeconds = Math.max(endOf(n),endOf(prior))-prior.startTimeSeconds
         continue
       }
       // A later strike in the same lane must have a visible leading edge.
       if (endOf(prior)>n.startTimeSeconds) prior.durationSeconds = distance
     }
+    folded.delete(p)
     const target:Target = {...n,pitchMidi:p}
     if (p !== n.pitchMidi) target.sourcePitch = n.pitchMidi
     result.push(target)

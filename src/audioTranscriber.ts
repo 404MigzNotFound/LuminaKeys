@@ -1,11 +1,11 @@
 import { songFromNotes } from './music.ts'
 import { limitedMemory } from './device.ts'
-import { isolateVoice, scoreParts } from './lead.ts'
+import { residual, scoreParts } from './lead.ts'
 import { beatOf } from './arrange.ts'
-import { monoForPitch, sampleRate, stabilizeBass } from './transcription.ts'
+import { monoForPitch, sampleRate, stabilizeBass, stabilizeChords } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
-const leadVersion = 4
+const leadVersion = 5
 export const needsReview = (song:Song) => song.kind==='Audio' && !!song.backing &&
   (!song.bassReviewed || song.leadVersion!==leadVersion)
 
@@ -15,16 +15,6 @@ export class AudioTranscriber {
   private leadWorker?: Worker
   private reject?: (error: Error) => void
   private request = 0
-
-  warm() {
-    if (this.worker) return
-    const worker = new Worker(new URL('./pitch.worker.ts', import.meta.url), { type: 'module' })
-    this.worker = worker
-    const failed = () => { if (worker === this.worker) this.cancel(new Error('Could not start the AI model. Retry the upload.')) }
-    worker.onerror = failed
-    worker.onmessage = event => { if (event.data.error) failed() }
-    worker.postMessage({ model: new URL('model.json', document.baseURI).href })
-  }
 
   cancel(error: Error = new DOMException('Cancelled', 'AbortError')) {
     ++this.request
@@ -56,7 +46,7 @@ export class AudioTranscriber {
   private async vocalLine(source:File, bed:AudioBuffer, request:number) {
     const original=await this.decode(source,sampleRate)
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
-    const x=isolateVoice(original,bed)
+    const x=residual(original,bed)
     const worker=this.leadWorker=new Worker(new URL('./lead.worker.ts',import.meta.url),{type:'module'})
     try {
       return await new Promise<Note[]>((resolve,reject)=>{
@@ -81,12 +71,15 @@ export class AudioTranscriber {
     if (!needsReview(song) || !song.backing) return song
     const cached = this.reviewed.get(song)
     if (cached) return cached
-    const request=++this.request
+    this.cancel()
+    const request=this.request
     const buffer = await this.decode(song.backing,sampleRate)
     if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const pcm = monoForPitch(buffer.getChannelData(0),buffer.numberOfChannels>1 ? buffer.getChannelData(1) : undefined)
-    const accompaniment = song.bassReviewed ? (song.accompaniment ?? song.notes) : stabilizeBass(song.notes,pcm)
+    const bed = song.accompaniment ?? song.notes.filter(n=>!n.lead)
+    const accompaniment = stabilizeChords(song.bassReviewed ? bed : stabilizeBass(bed,pcm),pcm,true)
     const vocalLine = song.source instanceof File ? await this.vocalLine(song.source,buffer,request) : []
+    if (request!==this.request) throw new DOMException('Cancelled','AbortError')
     const parts = scoreParts(accompaniment,vocalLine)
     const updated = {...song,...parts,beat:beatOf(accompaniment.length ? accompaniment : parts.notes),
       bassReviewed:true,leadVersion}
@@ -94,7 +87,14 @@ export class AudioTranscriber {
     return updated
   }
 
-  private async withoutVoice(buffer: AudioBuffer, status: (message:string)=>void) {
+  private async withoutVoice(file: File, request:number, status: (message:string)=>void) {
+    // The AudioBuffer stays in this short-lived stage only. Web Audio can
+    // own non-detachable channel arrays, so transfer copies to the worker.
+    let buffer:AudioBuffer|undefined = await this.decode(file,44100)
+    if (request!==this.request) throw new DOMException('Cancelled','AbortError')
+    const left = buffer.getChannelData(0).slice()
+    const right = buffer.numberOfChannels>1 ? buffer.getChannelData(1).slice() : undefined
+    buffer = undefined
     status('Loading vocal separator')
     const worker = this.separator = new Worker(new URL('./stems.worker.ts',import.meta.url),{type:'module'})
     try {
@@ -110,8 +110,6 @@ export class AudioTranscriber {
         }
         const root = new URL('stems-v1/',document.baseURI).href
         const small = limitedMemory()
-        const left = buffer.getChannelData(0).slice()
-        const right = buffer.numberOfChannels>1 ? buffer.getChannelData(1).slice() : undefined
         worker.postMessage({root,small,left,right},right ? [left.buffer,right.buffer] : [left.buffer])
       })
     } finally {
@@ -126,22 +124,16 @@ export class AudioTranscriber {
   async transcribe(file: File, status: (message: string) => void, removeVocals=true): Promise<Song> {
     if (!/\.(mp3|wav)$/i.test(file.name)) throw new Error('Choose an MP3 or WAV file.')
     if (!file.size) throw new Error('The file is empty.')
-    const request = ++this.request
+    this.cancel()
+    const request = this.request
     const check = () => {
       if (request !== this.request) throw new DOMException('Cancelled','AbortError')
     }
     status('Decoding audio')
-    let channels = await this.decode(file,removeVocals ? 44100 : sampleRate)
+    const backing = removeVocals ? await this.withoutVoice(file,request,status) : undefined
     check()
-    let backing: Blob | undefined
-    if (removeVocals) {
-      // Preserve the full stereo backing for listening. Only the note detector
-      // gets a downmixed, band-limited copy of that instrumental audio.
-      backing = await this.withoutVoice(channels,status)
-      check()
-      channels = await this.decode(backing,sampleRate)
-      check()
-    }
+    const channels = await this.decode(backing ?? file,sampleRate)
+    check()
     const pcm = monoForPitch(channels.getChannelData(0), channels.numberOfChannels > 1 ? channels.getChannelData(1) : undefined)
     const song = songFromNotes(file.name.replace(/\.[^.]+$/, ''), backing ? 'Vocals removed' : 'Instrumental score',
       [],channels.duration,.6,'Audio',file,pcm)
@@ -154,18 +146,22 @@ export class AudioTranscriber {
       check()
     }
     status('Loading Basic Pitch')
-    this.warm()
-    const worker = this.worker!
+    // Allocate TF only after the separator and vocal worker have exited.
+    const worker = this.worker = new Worker(new URL('./pitch.worker.ts',import.meta.url),{type:'module'})
     try {
       const notes = await new Promise<Note[]>((resolve, reject) => {
         this.reject = reject
+        worker.onerror = worker.onmessageerror = () => reject(new Error('Could not start Basic Pitch. Retry the upload.'))
         worker.onmessage = ({ data }) => {
+          if (request!==this.request) return
           if (data.error) reject(new Error(data.error))
           if (typeof data.progress === 'number') status('Transcribing · ' + Math.round(data.progress * 100) + '%')
           if (data.notes) { song.beat = data.beat; resolve(data.notes) }
         }
+        worker.postMessage({ model: new URL('model.json', document.baseURI).href })
         worker.postMessage({ pcm, mixed:removeVocals }, [pcm.buffer])
       })
+      check()
       notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
       song.notes = notes
       if (song.vocalLine) {

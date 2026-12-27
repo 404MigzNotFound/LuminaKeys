@@ -6,7 +6,7 @@ import type { Note, Song } from './music.ts'
 export interface Instrument {
   clock?(): number
   readonly scheduleAhead?: { min:number, max:number }
-  attack(pitch:number, velocity:number, manual:boolean, when?:number, id?:number, channel?:number, offset?:number): void
+  attack(pitch:number, velocity:number, manual:boolean, when?:number, id?:number, channel?:number, offset?:number, lead?:boolean): void
   release(pitch:number, manual:boolean, when?:number, id?:number, quiet?:boolean): void
   volume(value: number): void
   pedal?(source:string, down:boolean, depth?:number, when?:number, quiet?:boolean): void
@@ -138,6 +138,7 @@ export class Transport {
   private sounding = new Map<number, number>()
   private recent = new Set<number>()
   private voice?: Instrument
+  private playbackId = 0
   private backing?: HTMLAudioElement
   mix: Mix = 'Piano'
   instrumentVolume = .7
@@ -149,13 +150,28 @@ export class Transport {
   private releaseBacking() {
     const player = this.backing
     if (!player) return
+    ++this.playbackId
+    player.onerror = null
     this.backing = undefined
     player.pause()
     URL.revokeObjectURL(player.src)
     player.removeAttribute('src')
     player.load()
   }
+  private backingFailed(player:HTMLAudioElement) {
+    if (player !== this.backing) return
+    const audible = this.useBacking
+    this.releaseBacking()
+    this.mix = 'Piano'
+    if (audible) {
+      this.auto = true
+      this.resumeClock(performance.now())
+      this.restoreSustains()
+    }
+    this.onError('Instrumental audio is unavailable. Switched to piano playback.')
+  }
   private syncBacking() {
+    const id = ++this.playbackId
     const player = this.backing
     if (!player) return
     if (!this.useBacking || !this.playing || this.pending.size) {
@@ -165,12 +181,7 @@ export class Transport {
     player.playbackRate = this.speed
     player.currentTime = this.time
     void player.play().catch((error:DOMException)=>{
-      if (this.backing !== player || error.name==='AbortError') return
-      this.releaseBacking()
-      this.mix = 'Piano'
-      this.resumeClock(performance.now())
-      this.restoreSustains()
-      this.onError('Instrumental audio is unavailable. Switched to piano playback.')
+      if (id === this.playbackId && error.name !== 'AbortError') this.backingFailed(player)
     })
   }
   setInstrumentVolume(value:number) {
@@ -178,22 +189,29 @@ export class Transport {
     if (this.backing) this.backing.volume = this.instrumentVolume
   }
   setMix(mix:Mix) {
-    if (mix === this.mix) return
+    // An explicit piano route must be audible even after silent practice.
+    // Wait mode still owns the keys until the player leaves it.
+    if (mix === this.mix) {
+      if (mix !== 'Instruments' && !this.auto && !this.wait) this.setAuto(true)
+      return
+    }
     if (mix !== 'Piano' && !this.backing) {
       const blob = this.song.backing
       if (!blob) return
       const player = new Audio(URL.createObjectURL(blob))
+      player.onerror = () => this.backingFailed(player)
       player.preservesPitch = true
       player.volume = this.instrumentVolume
       this.backing = player
     }
     const previous = this.mix
     this.mix = mix
+    if (mix !== 'Instruments' && !this.wait) this.auto = true
     // Switching between Instruments and Both should leave the running stem
     // alone. Seek it only when entering from piano, and schedule exactly once.
     if (mix === 'Instruments') this.silence()
     if (mix === 'Piano' || previous === 'Piano') this.resumeClock(performance.now())
-    if (previous === 'Instruments') this.restoreSustains()
+    if (previous === 'Instruments' || (!this.voice?.clock && mix !== 'Instruments')) this.restoreSustains()
     else if (mix !== 'Instruments') this.schedule()
   }
 
@@ -247,6 +265,7 @@ export class Transport {
   }
 
   pause() {
+    ++this.playbackId
     this.playing = false
     this.wake()
     this.backing?.pause()
@@ -289,6 +308,10 @@ export class Transport {
   }
 
   setAuto(on: boolean) {
+    if (this.scheduler.active) {
+      this.anchor = performance.now()
+      this.offset = this.time
+    }
     this.auto = on
     this.wake()
     if (!on) this.silence()
@@ -320,10 +343,11 @@ export class Transport {
   }
 
   private silence() {
+    const scheduled = this.scheduler.active
     this.scheduler.cancel()
     for (const pitch of this.sounding.keys()) this.voice?.release(pitch, false)
     this.sounding.clear()
-    this.voice?.silence?.(false)
+    if (!scheduled) this.voice?.silence?.(false)
     this.trails.clear()
   }
 
@@ -352,7 +376,7 @@ export class Transport {
     this.wake()
     if (!this.playing) return
     const at = this.useBacking ? this.backing!.currentTime :
-      this.offset + Math.max(0,now-this.anchor)*this.speed/1000
+      this.scheduler.position ?? this.offset + Math.max(0,now-this.anchor)*this.speed/1000
     if (!this.wait) {
       if (this.coaching) {
         const hits = this.coach.correct
@@ -415,7 +439,7 @@ export class Transport {
     this.previousTick = now
     const player = this.useBacking ? this.backing : undefined
     const target = player ? (player.ended ? duration : player.currentTime)
-      : this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
+      : this.scheduler.position ?? this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
     this.time = Math.min(target, stop)
     const limit = this.time >= stop ? stop - 1e-7 : this.time
     if (this.wait) {

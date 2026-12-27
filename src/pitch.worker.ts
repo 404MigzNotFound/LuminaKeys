@@ -1,7 +1,7 @@
 import * as tf from '@tensorflow/tfjs'
 import { BasicPitch, outputToNotesPoly } from '@spotify/basic-pitch'
 import { beatOf } from './arrange.ts'
-import { sampleRate as rate, candidate, refine } from './transcription.ts'
+import { sampleRate as rate, candidate, joinWindow, refine } from './transcription.ts'
 
 // The worker is dedicated to one file. Terminating it also cancels any in-flight
 // model operations and frees the backend, even during a long CPU inference.
@@ -53,19 +53,7 @@ async function analyze(pcm: Float32Array, mixed=false) {
       const at = n.startTimeSeconds, until = at + n.durationSeconds
       if (at >= (i+stride)/rate || until <= i/rate) continue
       const match = previous.get(n.pitchMidi)
-      if (match && match.window !== i) {
-        const last = match.note
-        const close = Math.abs(at-last.startTimeSeconds)<.045
-        const overlaps = last.startTimeSeconds+last.durationSeconds>=at-.04
-        // A held note crossing the left context edge can appear as a new
-        // onset there. Only coalesce reports from different analysis runs.
-        if (overlaps && (close || (at<i/rate && (n.onset<.44 || at<=start/rate+.08 ||
-            at<=last.startTimeSeconds)))) {
-          last.durationSeconds = Math.max(last.durationSeconds,until-last.startTimeSeconds)
-          last.peak = Math.max(last.peak,n.peak)
-          continue
-        }
-      }
+      if (match && match.window !== i && joinWindow(match.note,n,i/rate,start/rate)) continue
       if (at < i/rate-.04) continue
       previous.set(n.pitchMidi,{note:n,window:i})
       notes.push(n)

@@ -1,5 +1,5 @@
-import { extractLead } from './lead.ts'
+import { downsampleVoice, extractLead } from './lead.ts'
 
 self.onmessage = ({data}:MessageEvent<Float32Array>) => {
-  postMessage(extractLead(data))
+  postMessage(extractLead(downsampleVoice(data)))
 }

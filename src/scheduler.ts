@@ -22,6 +22,12 @@ export class Scheduler {
   private lead = .15
 
   get active() { return !!this.audio }
+  // The roll and the grader must stop with a suspended AudioContext and
+  // include the same startup latency as the scheduled hammer strikes.
+  get position() {
+    if (!this.audio?.clock || this.media) return undefined
+    return this.offset + Math.max(0,this.audio.clock()-this.anchor)*this.speed
+  }
   start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement) {
     this.cancel()
     if (!audio.clock) return
@@ -61,8 +67,9 @@ export class Scheduler {
     }
     for (const [channel,depth] of pedals) audio.pedal?.('file:'+channel,depth>=.5,depth,this.anchor,true)
     for (const [id,n] of sustained) {
+      if (endOf(n) === from && (pedals.get(n.channel ?? 0) ?? 0)<.5) continue
       const pitch = clamp(n.pitchMidi,21,108)
-      audio.attack(pitch,n.amplitude,false,this.anchor,id,n.channel,(from-n.startTimeSeconds)/this.speed)
+      audio.attack(pitch,n.amplitude,false,this.anchor,id,n.channel,(from-n.startTimeSeconds)/this.speed,n.lead)
       if (endOf(n)<from) audio.release(pitch,false,this.anchor,id,true)
     }
   }
@@ -78,7 +85,7 @@ export class Scheduler {
     if (this.media) {
       const drift = this.media.currentTime - (this.offset+(now-this.anchor)*this.speed)
       if (this.stalled || Math.abs(drift) > .075) {
-        audio.silence?.(false)
+        if (!this.stalled) audio.silence?.(false)
         this.restore(this.media.currentTime)
         this.stalled = false
       }
@@ -108,7 +115,7 @@ export class Scheduler {
         const pitch = clamp(e.note.pitchMidi,21,108)
         if (e.up) audio.release(pitch,false,at,e.id)
         else if (when+e.note.durationSeconds/this.speed>now)
-          audio.attack(pitch,e.note.amplitude,false,at,e.id,e.note.channel,at-when)
+          audio.attack(pitch,e.note.amplitude,false,at,e.id,e.note.channel,at-when,e.note.lead)
       }
     }
   }

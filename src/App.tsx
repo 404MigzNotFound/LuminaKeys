@@ -8,7 +8,6 @@ import '@fontsource-variable/geist'
 import './styles.css'
 import logo from './mark.svg'
 import moon from './moon.svg'
-import { limitedMemory } from './device.ts'
 import { AudioTranscriber, needsReview } from './audioTranscriber.ts'
 import { useInputs } from './inputs.ts'
 import { Listener } from './listener.ts'
@@ -545,9 +544,6 @@ function App() {
   const openUpload=(file?:File)=>{
     setDropped(file)
     show('Upload audio')
-    if (!limitedMemory()) {
-      try { converter.warm() } catch { /* retry on import */ }
-    }
   }
   const switchButton = (text: string, icon: ReactNode, active: boolean, action: () => void, title: string) =>
     <button type="button" className="mode" title={title} aria-pressed={active}
@@ -647,6 +643,7 @@ function App() {
               title="Listen to the instruments with vocals removed" disabled={t.ear}
               aria-pressed={t.mix!=='Piano'} onClick={()=>{
                 unlock()
+                if (t.mix!=='Piano' && !t.wait) savedAuto.current=undefined
                 t.setMix(t.mix==='Piano' ? 'Instruments' : 'Piano')
                 update()
               }}><AudioLines size={16}/><span>Instruments</span></button>}
@@ -769,7 +766,12 @@ function App() {
           <div className="segments" aria-label="Playback sound" role="group">
             {(['Piano','Instruments','Both'] as const).map(m=>
               <button key={m} disabled={t.ear && m!=='Piano'} aria-pressed={t.mix===m}
-                onClick={()=>{ unlock(); t.setMix(m); update() }}>{m}</button>)}
+                onClick={()=>{
+                  unlock()
+                  if (m!=='Instruments' && !t.wait) savedAuto.current=undefined
+                  t.setMix(m)
+                  update()
+                }}>{m}</button>)}
           </div>
           <div>
             <div className="flex justify-between"><span>Instrumental volume</span><span>{Math.round(t.instrumentVolume*100)}%</span></div>

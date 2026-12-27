@@ -100,6 +100,11 @@ export async function separate(left:Float32Array,right:Float32Array, predict:Mas
     }
     const mask = await predict(magnitudes,frames)
     if (mask.length!==magnitudes.length) throw new Error('Unexpected separator output')
+    // A mask is a proportion. Bound it before extrapolating the high band.
+    for (let j=0;j<mask.length;j++) {
+      if (!Number.isFinite(mask[j])) throw new Error('Invalid instrument mask')
+      mask[j]=Math.min(1,Math.max(0,mask[j]))
+    }
     for (let c=0;c<2;c++) {
       const tail=tails[c]
       for (let f=0;f<count;f++) {
@@ -117,7 +122,6 @@ export async function separate(left:Float32Array,right:Float32Array, predict:Mas
         high/=weight
         for (let k=0;k<=size/2;k++) {
           const gain=k<bins ? mask[pos+k] : high
-          if (!Number.isFinite(gain)) throw new Error('Invalid instrument mask')
           real[k]*=gain
           imag[k]*=gain
           if (k && k<size/2) {

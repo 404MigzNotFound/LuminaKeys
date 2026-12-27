@@ -32,6 +32,7 @@ interface Voice {
   pitch: number
   manual: boolean
   down: boolean
+  lead: boolean
   velocity: number
   start: number
 }
@@ -48,7 +49,7 @@ export class Piano implements Instrument {
   private voices = new Map<number, Voice>()
   private pedals = new Map<string,number>()
   private filePedals = new Map<number,number>()
-  private scheduled = new Set<{ stop:(at:number,tail:number)=>void, end:number }>()
+  private scheduled = new Set<{ entry?:Entry, stop:(at:number,tail:number)=>void, end:number }>()
   private aux = new Panner(0).connect(this.room)
   private ringAt = -1
   private rings = new Set<number>()
@@ -179,17 +180,32 @@ export class Piano implements Instrument {
     if (first || this.requested.has(key)) this.onStatus()
   }
 
+  private trimTimer?:ReturnType<typeof setTimeout>
   private trim() {
     let size = 0
     for (const e of this.cache.values()) size += e.bytes
     if (size <= this.budget) return
     const used = new Set([...this.voices.values()].flatMap(v => v.entries))
-    for (const [key, e] of [...this.cache].sort((a,b) => a[1].last - b[1].last)) {
-      if (used.has(e) || getContext().now() < e.busyUntil) continue
+    // A cancelled voice can still be fading through its panner. Wait for
+    // onended, and evict speculative effects before the approaching chord.
+    for (const item of this.scheduled) if (item.entry) used.add(item.entry)
+    const now=this.clock()
+    const order=[...this.cache].sort(([a,x],[b,y]) =>
+      Number(this.requested.has(a))-Number(this.requested.has(b)) || x.last-y.last)
+    for (const [key,e] of order) {
+      if (used.has(e) || now < e.busyUntil) continue
       this.free(e)
       this.cache.delete(key)
       size -= e.bytes
-      if (size <= this.budget) break
+      if (size <= this.budget) return
+    }
+    // Manual releases have no onended notification. Revisit a pinned tail
+    // after it decays even when no more samples arrive.
+    if (!this.trimTimer && !this.closed && order.some(([,e])=>e.busyUntil>now)) {
+      this.trimTimer=setTimeout(()=>{
+        this.trimTimer=undefined
+        this.trim()
+      },500)
     }
   }
 
@@ -226,21 +242,27 @@ export class Piano implements Instrument {
     const ctx = getContext(), gain = ctx.createGain()
     const source = e ? ctx.createBufferSource() : ctx.createOscillator()
     const rate = e ? 2 ** ((pitch-e.root)/12) : 1
-    source.connect(gain)
-    gain.connect((e?.pan ?? this.aux).input)
     const life = e ? e.pcm.duration/rate-offset : 2.5
     if (life<=0) { gain.disconnect(); source.disconnect(); return }
+    // A separate release gain leaves an in-flight attack ramp or synth
+    // decay intact on browsers without AudioParam.cancelAndHoldAtTime.
+    const gate=ctx.createGain()
+    source.connect(gain)
+    gain.connect(gate)
+    gate.connect((e?.pan ?? this.aux).input)
     const level = gain.gain
     level.setValueAtTime(0,when)
     level.linearRampToValueAtTime(volume,when+(offset > .01 ? .008 : .001))
     const item = {
+      entry:e,
       end:when+life,
       stop:(at:number,tail:number) => {
         if (item.end <= at) return
-        item.end = at + tail
-        level.cancelScheduledValues(at)
-        if (at <= when) level.setValueAtTime(0,at)
-        else level.setTargetAtTime(0,at,Math.max(.001,tail/6))
+        item.end = Math.min(item.end,at+tail)
+        const release=gate.gain
+        release.cancelScheduledValues(at)
+        if (at<=when) release.setValueAtTime(0,at)
+        else release.setTargetAtTime(0,at,Math.max(.001,tail/6))
         source.stop(item.end)
       }
     }
@@ -249,6 +271,8 @@ export class Piano implements Instrument {
       this.scheduled.delete(item)
       source.disconnect()
       gain.disconnect()
+      gate.disconnect()
+      if (!this.closed) this.trim()
     }
     if ('buffer' in source && e) {
       source.buffer = e.pcm
@@ -273,7 +297,7 @@ export class Piano implements Instrument {
     else this.queue(e,target,when,gain)
   }
 
-  attack(m:number, velocity:number, manual:boolean, when=getContext().now(), index=m, channel=0, offset=0) {
+  attack(m:number, velocity:number, manual:boolean, when=getContext().now(), index=m, channel=0, offset=0, lead=false) {
     const id = manual ? -1-m : index
     const v = this.response(velocity, manual)
     const root = rootOf(m), layer = layerOf(v)
@@ -283,11 +307,11 @@ export class Piano implements Instrument {
       let victim: number | undefined, best = Infinity
       for (const [key,s] of this.voices) {
         if (s.manual && s.down && !manual) continue
-        const rank = (s.down ? 2 : 0) + (s.manual ? 1 : 0) +
+        const rank = (s.down ? 3 : 0) + (s.manual ? 2 : 0) + (s.down && s.lead ? 1 : 0) +
           s.velocity*Math.exp(-Math.max(0,when-s.start)*.7)
         if (rank < best) { victim=key; best=rank }
       }
-      if (victim === undefined) return
+      if (victim === undefined || (!manual && !lead && best>=4)) return
       this.finish(victim,false,when,true)
     }
     let entry = this.want(root + '-' + layer,'strike')
@@ -301,7 +325,7 @@ export class Piano implements Instrument {
       }
     }
     const tail = (m < 55 ? .46 : .27) * (this.preset === 'Cinematic Piano' ? 1.6 : 1)
-    const voice:Voice = { entries:[], stops:[], pitch:m, channel, manual, down:true, start:when-offset, velocity:v, tail }
+    const voice:Voice = { entries:[], stops:[], pitch:m, channel, manual, lead, down:true, start:when-offset, velocity:v, tail }
     const gain = .12 + .78*v**1.25
     const play = (e:Entry|undefined, amount:number) => {
       if (e) { e.last=performance.now(); voice.entries.push(e) }
@@ -396,6 +420,7 @@ export class Piano implements Instrument {
     this.silence(true)
     this.aux.dispose()
     this.closed = true
+    clearTimeout(this.trimTimer)
     this.controller.abort()
     this.cache.forEach(e => this.free(e))
     this.cache.clear()
