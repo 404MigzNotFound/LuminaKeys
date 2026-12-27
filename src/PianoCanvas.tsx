@@ -33,25 +33,29 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
         window.clearTimeout(expiry)
         if (t.coach.grade) expiry=window.setTimeout(onUpdate,1020)
       }
-      if (dirty || wasPlaying!==t.playing || waiting!==t.pending.size || gradeChanged ||
-          ((t.playing || t.listening) && now-lastUI>=65)) {
+      if (dirty || wasPlaying!==t.playing || waiting!==t.pending.size || gradeChanged) {
         lastUI=now
         onUpdate()
+      } else if ((t.playing || t.listening) && now-lastUI>=65) {
+        lastUI=now
+        if (t.listening) onUpdate()
+        else t.onPosition()
       }
       dirty=false
       if (!frame && (t.listening || (t.playing && !t.pending.size) ||
-          (t.effects && (t.held.size || t.trails.size)) || view.animating(now)))
+          view.animating(t,now)))
         frame=requestAnimationFrame(redraw)
     }
     t.wake=()=>{
       dirty=true
       if (!frame) frame=requestAnimationFrame(redraw)
     }
-    const resize=()=>{ view.resize(labels); t.wake() }
+    const resize=()=>{ view.resize(); t.wake() }
     const observer=new ResizeObserver(resize)
     observer.observe(element)
-    resize()
-    document.fonts.ready.then(()=>{ if (roll.current===view) resize() })
+    document.fonts.ready.then(()=>{
+      if (roll.current===view) { view.resize(true); t.wake() }
+    })
     return ()=>{
       t.wake=()=>{}
       roll.current=null
@@ -60,9 +64,9 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
       window.clearTimeout(expiry)
       t.clearHands('pointer:')
     }
-  },[t,labels,onUpdate])
+  },[t,onUpdate])
   useEffect(()=>{
-    roll.current?.setRange(visible,first)
+    roll.current?.setRange(visible,first,labels)
     t.wake()
   },[t,visible,first,labels,t.visualRevision,t.song,t.listening])
 

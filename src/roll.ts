@@ -1,4 +1,5 @@
 import { HIGH, LOW, MIDDLE, clamp, endOf, isBlack, lowerBound, nameOf, pianoPitch } from './music.ts'
+import { limitedMemory } from './device.ts'
 import type { Song } from './music.ts'
 import type { Transport } from './transport.ts'
 
@@ -65,12 +66,13 @@ export class Roll {
   private bands = new Map<number,[number,number]>()
   private visible = 36
   private first = 0
-  private get lowPower() { return ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 8)<=4 }
-  setRange(visible:number,first:number) {
-    if (this.first===first && this.visible===visible) return
+  private readonly lowPower = limitedMemory()
+  setRange(visible:number,first:number,labels:boolean) {
+    const changed=this.first!==first || this.visible!==visible || this.labels!==labels
     this.first=first
     this.visible=visible
-    this.resize(this.labels)
+    this.labels=labels
+    this.resize(changed)
   }
   velocity(m:number,y:number) {
     const height = this.keyHeight*(isBlack(m) ? .625 : 1)
@@ -91,7 +93,9 @@ export class Roll {
   private shades = [purple, cyan]
   private byNote = new Map<number, number>()
   private palette(m: number) { return this.shades[this.byNote.get(m) ?? (m < MIDDLE ? 0 : 1)] }
-  animating(now: number) { return now < this.burstUntil }
+  animating(t:Transport, now:number) {
+    return now < this.burstUntil || (this.motion && t.effects && (t.held.size>0 || t.trails.size>0))
+  }
   private motion = !matchMedia('(prefers-reduced-motion: reduce)').matches
 
   constructor(canvas: HTMLCanvasElement) {
@@ -99,17 +103,25 @@ export class Roll {
     this.ctx = canvas.getContext('2d', { alpha: false })!
   }
 
-  resize(labels: boolean) {
-    const w = this.w = this.canvas.clientWidth, h = this.h = this.canvas.clientHeight
-    if (!w || !h) return
-    this.labels = labels
+  resize(repaint = false) {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight
+    if (!w || !h) { this.w = this.h = 0; return }
+    const r = Math.min(devicePixelRatio || 1, 2, Math.sqrt((this.lowPower ? 2000000 : 4600000) / (w * h)))
+    if (!repaint && w===this.w && h===this.h && r===this.ratio) return
+    this.w = w
+    this.h = h
+    this.ratio = r
     this.keyHeight = Math.min(h * .38, clamp(w * .112, 94, 166), Math.max(82, h * .26))
     this.line = h - this.keyHeight
-    const r = this.ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt((this.lowPower ? 2000000 : 4600000) / (w * h)))
-    this.canvas.width = this.backdrop.width = Math.round(w * r)
-    this.canvas.height = this.backdrop.height = Math.round(h * r)
+    // Assigning an unchanged dimension still clears and reallocates a canvas.
+    // Panning, font loading and label changes only require repainting the bed.
+    const width=Math.round(w*r), height=Math.round(h*r)
+    for (const surface of [this.canvas,this.backdrop]) {
+      if (surface.width!==width) surface.width=width
+      if (surface.height!==height) surface.height=height
+    }
     const c = this.backdrop.getContext('2d')!
-    c.scale(r, r)
+    c.setTransform(r, 0, 0, r, 0, 0)
     this.ctx.setTransform(r, 0, 0, r, 0, 0)
     this.keys = geometry(w,this.visible,this.first)
     this.rim=undefined
@@ -148,7 +160,7 @@ export class Roll {
     c.fillStyle = '#080910'
     c.fillRect(0, line, w, this.keyHeight)
     for (const black of [false, true]) for (const k of this.keys)
-      if (k.black === black) this.key(c, k, false)
+      if (k.black === black && k.x+k.w>=-4 && k.x<=w+4) this.key(c, k, false)
   }
 
   hit(x: number, y: number) {
@@ -213,13 +225,15 @@ export class Roll {
     const rotate = w < (black ? 18 : 12)
     const size = rotate ? clamp(w, 6.5, 10) : clamp(w * (black ? .47 : .37), 8, black ? 11 : 13)
     c.save()
-    c.translate(x + w / 2, y + h - lip - (rotate ? 15 : black ? 11 : 16))
+    const inset = rotate ? 15 : black ? 11 : 16
+    const center = black ? h-lip-inset : Math.max(h-lip-inset, (h*.625+h-lip)/2)
+    c.translate(x + w / 2, y + center)
     if (rotate) c.rotate(-Math.PI / 2)
     c.font = (octave || lit ? '700 ' : '550 ') + size + 'px "Geist Variable", sans-serif'
     c.textAlign = 'center'
     c.textBaseline = 'middle'
     c.fillStyle = lit ? col[4] : black ? '#c5c6d3' : octave ? '#25283b' : '#65697c'
-    c.fillText(text, 0, 0, rotate ? 32 : w - 1)
+    c.fillText(text, 0, 0, rotate ? Math.min(32,2*center-1) : w - 1)
     c.restore()
   }
 
@@ -366,6 +380,8 @@ export class Roll {
       for (let i=first;i<until;i++) {
         const n=notes[i], p=pianoPitch(n.pitchMidi)
         if (endOf(n)<=time) continue
+        const lane=this.keys[p-LOW]
+        if (lane.x+lane.w<0 || lane.x>w) continue
         for (const near of [p-1,p+1]) {
           if ((this.marker.get(near) ?? -1)<=n.startTimeSeconds || isBlack(near)===isBlack(p)) continue
           const left=Math.min(p,near), right=left+1
@@ -467,7 +483,7 @@ export class Roll {
     c.fillRect(0, line - 2, w, 2)
     for (const m of active) {
       const k = this.keys[m - LOW], x = k.x + k.w / 2, col = this.palette(m)
-      if (!t.effects) continue
+      if (!t.effects || x+k.w*2.6<0 || x-k.w*2.6>w) continue
       glow(c, x, line, k.w * 2.6, 82, col[3] + '42')
       glow(c, x, line - 1, k.w * 1.6, 16, col[3] + 'cb')
       glow(c, x, line - 1, k.w * .96, 5, '#ffffffed')

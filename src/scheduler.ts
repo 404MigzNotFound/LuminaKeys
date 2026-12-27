@@ -18,6 +18,8 @@ export class Scheduler {
   private stop = 0
   private media?: HTMLAudioElement
   private stalled = false
+  private lastPoll?: number
+  private lead = .15
 
   get active() { return !!this.audio }
   start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement) {
@@ -83,10 +85,20 @@ export class Scheduler {
       this.offset = this.media.currentTime
       this.anchor = now
     }
+    // Queue more of the piano part if the main thread was busy. Shrink the
+    // lead by 100 ms per second once polls recover. Backing playback keeps
+    // the short window so it can follow changes in the media clock.
+    const range = audio.scheduleAhead
+    if (range && !this.media) {
+      const gap = now - (this.lastPoll ?? now)
+      this.lead = clamp(Math.max(gap*2,this.lead-gap*.1),range.min,range.max)
+      this.lastPoll = now
+    }
+    const horizon = now + this.lead
     while (this.cursor < this.events.length) {
       const e = this.events[this.cursor]
       const when = this.anchor+(e.time-this.offset)/this.speed
-      if (when > now+.15 || e.time >= this.stop) break
+      if (when > horizon || e.time >= this.stop) break
       ++this.cursor
       const at = Math.max(now,when)
       if ('pedal' in e) {
@@ -110,6 +122,8 @@ export class Scheduler {
     this.timer = undefined
     this.audio?.silence?.(false)
     this.audio = this.media = undefined
+    this.lastPoll = undefined
+    this.lead = .15
     this.stalled = false
   }
 }

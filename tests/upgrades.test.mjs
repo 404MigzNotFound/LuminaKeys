@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { limitedMemory } from '../src/device.ts'
 import { Transport } from '../src/transport.ts'
 import { arrange, lessons } from '../src/arrange.ts'
 import { songFromNotes, endOf } from '../src/music.ts'
@@ -215,4 +216,60 @@ test('Mic Wait ignores an attack side lobe but still hears a clearly wrong key',
   assert.deepEqual([...detectChord(db,48000,-61,expected).keys()],[60])
   db[45]=-110
   assert.deepEqual([...detectChord(db,48000,-61,expected).keys()],[57])
+})
+test('constrained device profile respects reported RAM and falls back to touch and core count',()=>{
+  assert.ok(limitedMemory({deviceMemory:2,hardwareConcurrency:8,maxTouchPoints:5}))
+  assert.ok(limitedMemory({hardwareConcurrency:4,maxTouchPoints:5}))
+  assert.equal(limitedMemory({hardwareConcurrency:4,maxTouchPoints:0}),false)
+  assert.equal(limitedMemory({deviceMemory:8,hardwareConcurrency:4,maxTouchPoints:5}),false)
+})
+
+test('phone preload warms the first chord in order, extends on play and resets on seek',()=>{
+  const t=new Transport(), warmed=[]
+  t.load(score(note(48),note(60),note(64,.6),note(67,1.4)))
+  t.connect({volume(){},attack(){},release(){},
+    preloadSeconds:playing=>playing ? .9 : .4,
+    prefetch:p=>warmed.push(p),resetPhrase:()=>warmed.length=0})
+  assert.deepEqual(warmed,[48,60])
+  t.play(1000)
+  assert.deepEqual(warmed,[48,60,64])
+  t.pause()
+  t.seek(1.25)
+  assert.deepEqual(warmed,[67])
+  t.dispose()
+})
+test('mobile scheduling covers a long draw without crossing a loop or starting a Wait target',()=>{
+  const t=new Transport(), hits=[]
+  t.connect({clock:()=>10,scheduleAhead:{min:.36,max:.7},volume(){},release(){},
+    attack:(pitch,velocity,manual,when)=>hits.push([pitch,+when.toFixed(3)])})
+  t.load(score(note(60,.22,.05),note(62,.27,.05),note(64,.32,.05)))
+  t.setSection([0,.32])
+  try {
+    t.play(1000)
+    assert.deepEqual(hits,[[60,10.232],[62,10.282]])
+    t.tick(1300)
+    assert.equal(hits.length,2)
+    t.setWait(true)
+    t.seek(0,1400)
+    t.tick(1700)
+    assert.deepEqual([...t.pending],[60,62])
+    assert.equal(hits.length,2)
+  } finally { t.dispose() }
+})
+test('phone scheduler adapts to stalls within budget and clears the longer horizon on restart',ctx=>{
+  ctx.mock.timers.enable({apis:['setInterval']})
+  const t=new Transport(), hits=[]
+  let now=10
+  t.connect({clock:()=>now,scheduleAhead:{min:.36,max:.7},volume(){},release(){},
+    attack:p=>hits.push(p)})
+  t.load(score(note(60,.2),note(62,.82),note(64,1.12)))
+  try {
+    t.play(1000)
+    assert.deepEqual(hits,[60])
+    now=10.4
+    ctx.mock.timers.tick(20)
+    assert.deepEqual(hits,[60,62])
+    t.seek(0,1400)
+    assert.deepEqual(hits,[60,62,60])
+  } finally {t.dispose()}
 })

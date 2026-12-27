@@ -1,4 +1,5 @@
 import { songFromNotes } from './music.ts'
+import { limitedMemory } from './device.ts'
 import { monoForPitch, sampleRate } from './transcription.ts'
 import type { Note, Song } from './music.ts'
 
@@ -56,7 +57,7 @@ export class AudioTranscriber {
           else status('Separating vocals · ' + Math.round(100*data.progress) + '%')
         }
         const root = new URL('stems-v1/',document.baseURI).href
-        const small = ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 8) <= 4
+        const small = limitedMemory()
         const left = buffer.getChannelData(0).slice()
         const right = buffer.numberOfChannels>1 ? buffer.getChannelData(1).slice() : undefined
         worker.postMessage({root,small,left,right},right ? [left.buffer,right.buffer] : [left.buffer])

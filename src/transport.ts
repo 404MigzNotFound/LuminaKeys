@@ -5,11 +5,14 @@ import type { Note, Song } from './music.ts'
 
 export interface Instrument {
   clock?(): number
+  readonly scheduleAhead?: { min:number, max:number }
   attack(pitch:number, velocity:number, manual:boolean, when?:number, id?:number, channel?:number, offset?:number): void
   release(pitch:number, manual:boolean, when?:number, id?:number, quiet?:boolean): void
   volume(value: number): void
   pedal?(source:string, down:boolean, depth?:number, when?:number, quiet?:boolean): void
   silence?(manual: boolean): void
+  preloadSeconds?(playing:boolean): number
+  resetPhrase?(): void
   prefetch?(pitch: number, velocity: number): void
   level?(): number
 }
@@ -46,7 +49,8 @@ export class Transport {
   }
   private warmPhrase() {
     const notes = this.song.notes
-    while (this.preload < notes.length && notes[this.preload].startTimeSeconds < this.time + 1.8) {
+    const until = this.time + (this.voice?.preloadSeconds?.(this.playing) ?? 1.8)
+    while (this.preload < notes.length && notes[this.preload].startTimeSeconds < until) {
       const n = notes[this.preload++]
       this.voice?.prefetch?.(this.pitch(n),n.amplitude)
     }
@@ -67,6 +71,7 @@ export class Transport {
   private finished = false
   onTake = (_song: Song, _result: Take) => {}
   onEnd = () => {}
+  onPosition = () => {}
   get sustain() {
     for (const depth of this.pedals.values()) if (depth >= .5) return true
     return false
@@ -258,6 +263,7 @@ export class Transport {
     this.cursor = lowerBound(this.song.notes, this.time)
     this.gateCursor = lowerBound(this.targets,this.time)
     this.preload = this.cursor
+    this.voice?.resetPhrase?.()
     this.warmPhrase()
     this.setCoach(this.coaching)
     this.resumeClock(now)
@@ -406,7 +412,6 @@ export class Transport {
     const stop = this.loop && this.loopRegion ? this.loopRegion[1] : duration
     if (this.coaching && this.previousTick) this.coach.seconds += Math.max(0, now - this.previousTick) / 1000
     this.previousTick = now
-    this.warmPhrase()
     const player = this.useBacking ? this.backing : undefined
     const target = player ? (player.ended ? duration : player.currentTime)
       : this.offset + Math.max(0, now - this.anchor) * this.speed / 1000
@@ -432,6 +437,7 @@ export class Transport {
         }
         if (this.pending.size) {
           this.time = targets[first].startTimeSeconds
+          this.warmPhrase()
           this.backing?.pause()
           return
         }
@@ -442,6 +448,7 @@ export class Transport {
         this.sound(notes[this.cursor++])
       }
     }
+    this.warmPhrase()
     for (const [p, end] of this.sounding) {
       if (end <= this.time) {
         this.voice?.release(p, false)

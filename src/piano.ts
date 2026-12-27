@@ -1,4 +1,5 @@
 import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
+import { limitedMemory } from './device.ts'
 import { clamp } from './music.ts'
 import type { Instrument } from './transport.ts'
 
@@ -10,7 +11,6 @@ const dynamics = [4, 8, 11, 15]
 const rootOf = (m: number) => clamp(Math.round(m / 3) * 3, 36, 96)
 const layerOf = (v: number) => v < .37 ? 4 : v < .59 ? 8 : v < .79 ? 11 : 15
 const hz = (p: number) => Frequency(p, 'midi').toFrequency()
-const lowMemory = () => ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4
 
 interface Entry {
   pcm: AudioBuffer
@@ -60,10 +60,14 @@ export class Piano implements Instrument {
   }
   clock() { return getContext().currentTime ?? getContext().now() }
   private queued = new Set<string>()
+  private upcoming = new Set<string>()
   private busy = 0
   private closed = false
   private controller = new AbortController()
-  private budget = (lowMemory() ? 38 : 112) * 1048576
+  private readonly small = limitedMemory()
+  private readonly budget = (this.small ? 38 : 112) * 1048576
+  readonly scheduleAhead = this.small ? { min:.36, max:.7 } : undefined
+  preloadSeconds(playing:boolean) { return this.small ? (playing ? 1.05 : .4) : 1.8 }
   private fallback = new PolySynth(Synth, {
     oscillator: { type: 'custom', partials: [1, .42, .18, .08, .035] },
     envelope: { attack: .003, decay: 2, sustain: .025, release: .28, decayCurve: 'exponential' },
@@ -82,13 +86,18 @@ export class Piano implements Instrument {
     getContext().lookAhead = .012
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
-    const warm = lowMemory() ? [60, 45, 57, 63, 66, 69, 48, 72] :
-      [60, 45, 57, 63, 69, 72, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96]
+    // A speculative warm set alone can evict the first chord on a 38 MiB
+    // cache. Let the transport supply the exact opening layers on phones.
     this.want('60-11')
-    for (const p of warm)
-      this.want(p + '-' + (p === 45 ? 11 : 8))
-    this.want('pedal-D')
-    this.want('pedal-U')
+    if (!this.small) {
+      for (const p of [60, 45, 57, 63, 69, 72, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96])
+        this.want(p + '-' + (p === 45 ? 11 : 8))
+    }
+    // Give the first phrase priority over pedal clicks.
+    queueMicrotask(() => {
+      this.want('pedal-D')
+      this.want('pedal-U')
+    })
   }
 
   unlock() { return start() }
@@ -108,20 +117,23 @@ export class Piano implements Instrument {
     return Math.min(1, Math.sqrt(power / this.wave.length) * 6)
   }
 
-  private want(name: string, urgent = false) {
+  private want(name: string, priority: 'strike' | 'phrase' | 'background' = 'background') {
     const loaded = this.cache.get(name)
     if (loaded) { loaded.last = performance.now(); return loaded }
-    if (this.closed || this.pending.has(name) || (!urgent && this.queued.has(name))) return
-    if (urgent) this.queued = new Set([name, ...this.queued])
+    if (this.closed || this.pending.has(name)) return
+    if (priority === 'strike') this.upcoming = new Set([name, ...this.upcoming])
+    else if (priority === 'phrase') this.upcoming.add(name)
     else this.queued.add(name)
     this.pump()
   }
 
   private pending = new Set<string>()
   private pump() {
-    while (!this.closed && this.busy < 4 && this.queued.size) {
-      const key = this.queued.values().next().value!
-      this.queued.delete(key)
+    const limit = this.small ? 2 : 4
+    while (!this.closed && this.busy < limit && (this.upcoming.size || this.queued.size)) {
+      const queue = this.upcoming.size ? this.upcoming : this.queued
+      const key = queue.values().next().value!
+      queue.delete(key)
       if (this.pending.has(key) || this.cache.has(key)) continue
       this.pending.add(key)
       ++this.busy
@@ -177,6 +189,11 @@ export class Piano implements Instrument {
     return clamp(curve + [0, -.2, .17, -.07][presets.indexOf(this.preset)], .08, 1)
   }
 
+  resetPhrase() {
+    this.requested.clear()
+    if (this.small) this.upcoming.clear()
+  }
+
   // Warm upcoming notes without waiting for the slower AI worker or a full bank.
   prefetch(m: number, velocity: number) {
     const root = rootOf(m)
@@ -184,7 +201,7 @@ export class Piano implements Instrument {
     this.requested.delete(key)
     this.requested.add(key)
     if (this.requested.size > 12) this.requested.delete(this.requested.values().next().value!)
-    this.want(key,true)
+    this.want(key,'phrase')
     this.want('up-' + root)
     if (root <= 87) this.want('ring-' + root)
   }
@@ -247,7 +264,7 @@ export class Piano implements Instrument {
     const v = this.response(velocity, manual)
     const root = rootOf(m), layer = layerOf(v)
     this.finish(id,false,when)
-    const limit = lowMemory()?24:48
+    const limit = this.small ? 24 : 48
     if (this.voices.size >= limit) {
       let victim: number | undefined, best = Infinity
       for (const [key,s] of this.voices) {
@@ -259,7 +276,7 @@ export class Piano implements Instrument {
       if (victim === undefined) return
       this.finish(victim,false,when,true)
     }
-    let entry = this.want(root + '-' + layer,true)
+    let entry = this.want(root + '-' + layer,'strike')
     if (!entry) {
       this.fallbacks++
       let best = 9+Math.abs(m-root)
@@ -324,7 +341,7 @@ export class Piano implements Instrument {
     const root=rootOf(v.pitch)
     if (resonance && root<=87) {
       if (Math.abs(when-this.ringAt)>.025) { this.rings.clear(); this.ringAt=when }
-      if (!this.rings.has(root) && this.rings.size<(lowMemory()?8:14)) {
+      if (!this.rings.has(root) && this.rings.size<(this.small ? 8 : 14)) {
         this.rings.add(root)
         this.effect('ring-'+root,.11*v.velocity*Math.exp((v.start-when)*.9)/Math.sqrt(this.rings.size),
           when,v.manual,v.pitch)

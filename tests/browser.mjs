@@ -436,11 +436,15 @@ try {
   assert.deepEqual(errors, [])
   console.log('Offline reload, stored MIDI, favorites, sample playback and transcription passed.')
 
-  const phone = await browser.newPage({ viewport:{width:390,height:844}, isMobile:true, hasTouch:true, deviceScaleFactor:3 })
+  const phone = await browser.newPage({ viewport:{width:390,height:844}, isMobile:true, hasTouch:true, deviceScaleFactor:3,
+    userAgent:'Mozilla/5.0 (Linux; Android 11; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' })
+  const workers=[]
+  phone.on('worker',worker=>workers.push(worker.url()))
   phone.on('pageerror', e=>errors.push(e.message))
   phone.setDefaultTimeout(16000)
   const profile = await phone.context().newCDPSession(phone)
   await profile.send('Emulation.setCPUThrottlingRate',{rate:4})
+  await profile.send('Emulation.setHardwareConcurrencyOverride',{hardwareConcurrency:4})
   await phone.addInitScript(()=>{
     Object.defineProperty(navigator,'deviceMemory',{get:()=>2})
     window.testVoices=[]
@@ -457,12 +461,24 @@ try {
   await prompt('Play C4').waitFor()
   assert.equal(await mobileButton('Auto-play').isDisabled(),true)
   await mobileButton('Show all keys').waitFor()
-  for (const [width,height] of [[320,640],[390,844],[412,915]]) {
+  for (const [width,height] of [[320,480],[360,564],[320,640],[480,320],[640,288],[720,320],[390,844],[412,915]]) {
     await phone.setViewportSize({width,height})
     await phone.waitForTimeout(300)
-    const [overflow,pixels,scale]=await phone.locator('canvas').evaluate(c=>
-      [document.body.scrollWidth>innerWidth,c.width*c.height,c.width/c.clientWidth])
-    assert.ok(!overflow && pixels<=2010000 && scale<=2.01)
+    const layout=await phone.locator('canvas').evaluate(c=>{
+      const box=c.getBoundingClientRect()
+      const keys=Math.min(box.height*.38,Math.min(166,Math.max(94,box.width*.112)),Math.max(82,box.height*.26))
+      const controls=[...document.querySelectorAll('.controls button')].every(button=>{
+        const b=button.getBoundingClientRect()
+        return b.bottom<=innerHeight+.5 && b.right<=innerWidth+.5 &&
+          button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
+      })
+      return {width:innerWidth,height:innerHeight,controls,
+        overflow:document.body.scrollWidth>innerWidth || document.body.scrollHeight>innerHeight,
+        pixels:c.width*c.height,scale:c.width/c.clientWidth,
+        promptClear:document.querySelector('.instruction').getBoundingClientRect().bottom<=box.bottom-keys}
+    })
+    assert.ok(!layout.overflow && layout.controls && layout.promptClear &&
+      layout.pixels<=2010000 && layout.scale<=2.01,JSON.stringify(layout))
     if (process.env.STUDIO_PREVIEW) await phone.screenshot({path:'test-results/lesson-'+width+'.png',scale:'css'})
   }
   const touchBox=await phone.locator('canvas').boundingBox()
@@ -472,8 +488,27 @@ try {
   await tapKey(1)
   await prompt('Play D4').waitFor()
   await mobileButton('Pause').tap()
+  // Interrupt a two-finger chord as Android does when the system consumes a gesture.
+  const points=[1,3].map(i=>({id:i,x:touchBox.x+(i+.5)*touchBox.width/8,y:touchBox.y+touchBox.height-14}))
+  const started=await phone.evaluate(()=>window.testVoices.length)
+  await profile.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points})
+  await phone.waitForFunction(n=>window.testVoices.length>=n+2,started)
+  await profile.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
+  await tapKey(1)
+  await phone.waitForFunction(n=>window.testVoices.length>=n+3,started)
+  await phone.locator('canvas').evaluate(c=>{
+    window.backingResets=0
+    new MutationObserver(records=>window.backingResets+=records.length)
+      .observe(c,{attributes:true,attributeFilter:['width','height']})
+  })
   await mobileButton('Show all keys').tap()
   await mobileButton('Zoom keyboard').waitFor()
+  await mobileButton('Labels').tap()
+  await mobileButton('Labels').tap()
+  assert.equal(await phone.evaluate(()=>window.backingResets),0)
+  await mobileButton('Upload').tap()
+  await mobileButton('Close').tap()
+  assert.ok(!workers.some(url=>url.includes('pitch.worker')),'Opening Upload started the model on a small device')
   await mobileButton('Library').tap()
   await phone.locator('.song-choice').filter({hasText:'Moonlight Sonata'}).tap()
   await mobileButton('Audio mixer').tap()

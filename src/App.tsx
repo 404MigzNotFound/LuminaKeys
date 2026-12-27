@@ -8,6 +8,7 @@ import '@fontsource-variable/geist'
 import './styles.css'
 import logo from './mark.svg'
 import moon from './moon.svg'
+import { limitedMemory } from './device.ts'
 import { AudioTranscriber } from './audioTranscriber.ts'
 import { useInputs } from './inputs.ts'
 import { Listener } from './listener.ts'
@@ -48,7 +49,15 @@ function Art({ song }: { song: Song }) {
   return <span className={'cover cover-icon ' + (song === demos[2] ? 'sky' : '')}><Icon size={23} /></span>
 }
 
-function Timeline({ song, time, seek }: { song: Song, time: number, seek: (s: number) => void }) {
+function Timeline({ song, transport, seek }: { song: Song, transport: Transport, seek: (s: number) => void }) {
+  // Playback moves the scrubber continuously. Update only the timeline on
+  // these ticks, leaving the keyboard, controls and dialogs mounted.
+  const [, refresh] = useState(0)
+  useEffect(()=>{
+    transport.onPosition = () => refresh(frame=>frame+1)
+    return () => { transport.onPosition = () => {} }
+  },[transport])
+  const time = transport.time
   const progress = time / song.duration * 100
   const bars = useMemo(() => Array.from({ length: 160 }, (_, i) => {
     const height = 1 + 18 * Math.max(song.peaks[i*2], song.peaks[i*2+1])
@@ -215,7 +224,6 @@ function App() {
     // Prime the first acoustic notes without starting speaker playback.
     try {
       instrument ??= new Piano()
-      instrument.onStatus = update
       t.connect(instrument)
     } catch { setError('Web Audio is unavailable in this browser.') }
 
@@ -248,6 +256,13 @@ function App() {
       instrument = undefined
     }
   }, [t, update])
+
+  useEffect(()=>{
+    const piano=instrument
+    if (!piano || panel!=='Audio mixer') return
+    piano.onStatus=update
+    return ()=>{ piano.onStatus=()=>{} }
+  },[panel,update])
 
   function show(next: Panel) {
     count(0)
@@ -491,7 +506,9 @@ function App() {
   const openUpload=(file?:File)=>{
     setDropped(file)
     show('Upload audio')
-    try {converter.warm()} catch { /* retry on import */ }
+    if (!limitedMemory()) {
+      try { converter.warm() } catch { /* retry on import */ }
+    }
   }
   const switchButton = (text: string, icon: ReactNode, active: boolean, action: () => void, title: string) =>
     <button type="button" className="mode" title={title} aria-pressed={active}
@@ -562,7 +579,7 @@ function App() {
               <div className="song-meta flex items-center"><span className="truncate">{song.backing ? t.mix + ' · Vocals removed' : song.artist}</span><span className="tag">{song.kind}</span></div>
             </div>
           </button>
-          <Timeline time={t.time} song={song} seek={s => { t.seek(s); update() }} />
+          <Timeline transport={t} song={song} seek={s => { t.seek(s); update() }} />
           <div className="mix flex items-center justify-end">
             <button className="icon-button mute" title="Mute or restore piano" aria-label={t.pianoVolume ? 'Mute piano' : 'Unmute piano'}
               onClick={() => setVolume(t.pianoVolume ? 0 : previousVolume.current)}>
@@ -626,7 +643,7 @@ function App() {
           {t.ear && !calibrating && <small>Heard {t.heard || '…'} · Play octaves separately</small>}
           {incorrect!==undefined ? <small>You played {nameOf(incorrect)}. {direction && target!==undefined ? direction+' to '+nameOf(target) : 'Try the highlighted key'}.</small> :
            lesson>=0 && t.time===0 && <small>{steps[lesson]}</small>}
-          {(t.fingers || lesson>=0) && <small>{t.gateNotes.map(n=>
+          {(t.fingers || lesson>=0) && <small className="finger-cue">{t.gateNotes.map(n=>
             (n.hand ?? '')+(n.finger ? ' '+n.finger : '')).join(' + ')}{shortcut && !t.ear ? ' · '+shortcut:''}</small>}
         </div>}
         {!live && (t.coaching || t.sustain || t.ear || t.loopRegion) &&
