@@ -27,6 +27,12 @@ try {
     const v=bank.map(row=>row[key]).sort((a,b)=>a-b)
     return [key,[v[0],v[41],v[79],v[83]]]
   }))))
+  const cents=bank.map(row=>Math.abs(row.cents)).sort((a,b)=>a-b)
+  console.log('Bank tuning',JSON.stringify({median:cents[41],p95:cents[79],max:cents.at(-1),
+    review:bank.filter(n=>Math.abs(n.cents)>=35 || n.lowerRatio>=.5)}))
+  const stress=await page.evaluate(()=>window.chordStress())
+  console.log('C5 stress',JSON.stringify(stress))
+  assert.ok(stress.peak>.01 && stress.peak<1 && stress.clipped===0 && stress.fallbacks===0)
   const regressions=[]
   const cases=[['ballad',0,120,44100],['swing',2,100,48000],['runs',-2,144,32000],['ballad',0,120,44100,true]]
   if(process.env.LONG) cases.push(['ballad',0,120,22050,false,46])

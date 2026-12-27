@@ -5,6 +5,8 @@ import { Piano } from '../src/piano.ts'
 import { Transport } from '../src/transport.ts'
 import { Roll } from '../src/roll.ts'
 import { trimLeadIn } from '../src/trim.ts'
+import { getContext } from 'tone'
+import captureURL from '../src/capture.js?url&no-inline'
 import { compare } from '../src/comparison.ts'
 
 const detector=new AudioTranscriber()
@@ -12,6 +14,80 @@ const piano=new Piano()
 const t=new Transport()
 const view=new Roll(document.querySelector('canvas'))
 view.resize()
+// Locate the nearest fundamental in the sustain. Search a whole tone
+// either way, then compare against peaks an octave above and below.
+// A piano can be stretch-tuned, especially at the ends of the bank.
+function tuning(pcm,root){
+  const rate=pcm.sampleRate
+  const offset=Math.round(rate*.09)
+  const length=Math.min(pcm.length-offset,Math.ceil(rate*.54))
+  const data=new Float64Array(length)
+  const left=pcm.getChannelData(0),right=pcm.getChannelData(1)
+  for(let i=0;i<length;i++)
+    data[i]=(left[i+offset]+right[i+offset])*
+      (.5-.5*Math.cos(2*Math.PI*i/length))
+  function energy(cents){
+    const f=440*2**((root-69+cents/100)/12)
+    const c=2*Math.cos(2*Math.PI*f/rate)
+    let a=0,b=0
+    for(let i=0;i<data.length;i++){
+      const next=data[i]+c*a-b
+      b=a
+      a=next
+    }
+    return Math.max(0,a*a+b*b-c*a*b)
+  }
+  let best=0,power=0
+  for(let cents=-200;cents<=200;cents+=4){
+    const p=energy(cents)
+    if(p>power) {best=cents;power=p}
+  }
+  const center=best
+  for(let cents=center-3;cents<=center+3;cents++){
+    const p=energy(cents)
+    if(p>power) {best=cents;power=p}
+  }
+  if(!power) throw new Error('Missing fundamental '+root)
+  return {cents:best,lowerRatio:+(energy(best-1200)/power).toFixed(3),upperRatio:+(energy(best+1200)/power).toFixed(3)}
+}
+
+// Exercise the actual output graph, including the limiter and release
+// envelope. Inspect the captured PCM before comparison normalization.
+window.chordStress=async()=>{
+  await piano.unlock()
+  const ctx=getContext()
+  await ctx.addAudioWorkletModule(captureURL)
+  const notes=Array.from({length:61},(_,i)=>({pitchMidi:36+i,startTimeSeconds:0,durationSeconds:.34,amplitude:1}))
+  const cleanup=await piano.prepareCapture(new AbortController().signal,notes,0,1)
+  const start=piano.clock()+.12
+  const node=ctx.createAudioWorkletNode('lumina-capture',{outputChannelCount:[1],processorOptions:{start,duration:.8}})
+  const detach=piano.monitor(node)
+  let timer
+  try {
+    const captured=new Promise((resolve,reject)=>{
+      timer=setTimeout(()=>reject(new Error('Missing stress capture')),5000)
+      node.port.onmessage=e=>resolve(e.data)
+      node.onprocessorerror=()=>reject(new Error('Stress capture failed'))
+    })
+    const before=piano.fallbacks
+    notes.forEach((n,i)=>piano.attack(n.pitchMidi,1,false,start,i))
+    notes.forEach((n,i)=>piano.release(n.pitchMidi,false,start+.34,i,true))
+    const pcm=await captured
+    let peak=0,clipped=0
+    for(const x of pcm){
+      peak=Math.max(peak,Math.abs(x))
+      if(Math.abs(x)>=1) clipped++
+    }
+    return {peak,clipped,fallbacks:piano.fallbacks-before}
+  } finally {
+    clearTimeout(timer)
+    piano.silence(false)
+    node.port.close()
+    detach()
+    cleanup()
+  }
+}
+
 // Decode the shipped MP3 bank with the same browser decoder as the sampler.
 window.auditBank=async ()=>{
   const ctx=new OfflineAudioContext(2,1,48000)
@@ -30,7 +106,7 @@ window.auditBank=async ()=>{
     while(first<count && Math.max(Math.abs(x[first]),Math.abs(y[first]))<peak*.015)first++
     if(peak<.0001 || first===count || trim>first)throw new Error('Invalid attack '+key)
     const ms=n=>+(1000*n/pcm.sampleRate).toFixed(3)
-    rows.push({key,attack:ms(first),retained:ms(first-trim),load:Math.round(performance.now()-start)})
+    rows.push({key,attack:ms(first),retained:ms(first-trim),load:Math.round(performance.now()-start),...tuning(pcm,root)})
   }
   return rows
 }
