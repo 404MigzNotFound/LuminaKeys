@@ -1,8 +1,9 @@
+import { chordName } from './harmony.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, ChevronRight, CloudDownload, Download, Heart, ListMusic, Play, Plus,
   Sparkles, Trash2, Trophy, Upload } from 'lucide-react'
-import { arrange, keyOf, lessons, withLead } from './arrange.ts'
+import { arrangement, keyOf, lessons, type Arrangement } from './arrange.ts'
 import type { Difficulty, Hands } from './arrange.ts'
 import { badges, challenge, saveOffline, today } from './library.ts'
 import type { Library } from './library.ts'
@@ -216,32 +217,55 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
   </div>
 }
 
-export function Practice({ song, t, piano, difficulty, hands, includeLead, apply, listen, update, select, edit, download, reanalyze }: {
+export function Practice({ song, t, piano, difficulty, hands, includeLead, options, apply, listen, update, select, edit, download, reanalyze }: {
   song:Song, t:Transport, piano?:Piano, difficulty:Difficulty, hands:Hands,
-  includeLead:boolean, apply:(level:Difficulty, hands:Hands, lead:boolean)=>void, listen:(on:boolean)=>void, update:()=>void,
+  includeLead:boolean, options:Arrangement, apply:(level:Difficulty, hands:Hands, lead:boolean, settings:Arrangement)=>void, listen:(on:boolean)=>void, update:()=>void,
   select: SelectSong, edit:()=>void, download:()=>void, reanalyze:()=>void
 }) {
+  const [settings,setSettings]=useState(options)
   const [lead,setLead] = useState(includeLead)
   const [level, setLevel] = useState(difficulty)
   const [side, setSide] = useState(hands)
   const [a,setA] = useState(t.loopRegion?.[0] ?? Math.min(t.time,Math.max(0,song.duration-.5)))
   const [b,setB] = useState(t.loopRegion?.[1] ?? song.duration)
-  const preview = useMemo(()=>arrange(withLead(song,lead),level,side),[song,level,side,lead])
+  const preview = useMemo(()=>arrangement(song,level,side,lead,settings),[song,level,side,lead,settings])
   const key = useMemo(()=>keyOf(song.notes),[song])
   return <>
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
-    <Segments options={['Original','Intermediate','Beginner'] as const} value={level} pick={setLevel}
-      labels={audioScore(song) ? {Original:'Full score',Intermediate:'Bass + lead',Beginner:'Melody'} : undefined}/>
-    <Segments options={['Both','Left','Right'] as const} value={side} pick={setSide}/>
-    {!!song.vocalLine?.length && !!song.accompaniment?.length && <Toggle name="Sung melody on piano" value={lead}
-      detail={song.vocalLine.length+' detected notes · Turn off to practice the instruments alone.'} change={setLead}/>}
-    <button className="primary w-full" disabled={!preview.notes.length} onClick={()=>apply(level,side,lead)}>
-      {preview.notes.length ? 'Practice ' + preview.notes.length + ' notes' : 'No notes for this hand'}
+    {song.rhythm && <p>{song.rhythm.meter} · {song.rhythm.subdivision} · {Math.round(song.rhythm.confidence*100)}% of beats supported</p>}
+    {!!song.chords?.length && <details className="chord-list"><summary>Chord changes · {song.chords.length}</summary>
+      <div>{song.chords.map(c=><button className="secondary" key={c.time} onClick={()=>{
+        t.seek(c.time);setA(c.time);setB(Math.min(song.duration,Math.max(c.end,c.time+song.beat)));update()
+      }}>{clock(c.time)} {chordName(c)}</button>)}</div></details>}
+    {!!song.detected?.length && <Toggle name="Original detections" value={settings.raw}
+      detail="Review the detector output before arrangement. Apply to edit or export."
+      change={raw=>setSettings({...settings,raw})}/>}
+    {!settings.raw && <>
+      {settings.part==='All' && <>
+        <h3>Arrangement</h3>
+        <Segments options={['Original','Advanced','Intermediate','Beginner'] as const} value={level} pick={setLevel}/>
+        {level==='Beginner' && side==='Both' && <Toggle name="Basic bass" value={settings.basicBass}
+          change={basicBass=>setSettings({...settings,basicBass})}/>}
+      </>}
+      <Segments options={['Both','Left','Right'] as const} value={side} pick={setSide}/>
+      {!!song.vocalLine?.length && !!song.accompaniment?.length && <Toggle name="Sung melody on piano" value={lead}
+        detail={song.vocalLine.length+' detected notes · Turn off to practice the instruments alone.'} change={setLead}/>}
+      {lead && !!song.tracked?.length && <><h3>Melody interpretation</h3>
+        <Segments options={['Natural','Faithful','Simplified'] as const} value={settings.interpretation}
+          pick={interpretation=>setSettings({...settings,interpretation})}/></>}
+      <h3>Solo a part</h3>
+      <Segments options={['All','Melody','Bass','Chords'] as const} value={settings.part}
+        pick={part=>setSettings({...settings,part})}/>
+    </>}
+    <button className="primary w-full" disabled={!preview.notes.length} onClick={()=>apply(level,side,lead,settings)}>
+      {preview.notes.length ? 'Practice ' + preview.notes.length + ' notes' : 'No notes for this selection'}
     </button>
-    {audioScore(song) ?
-      <p>Full score keeps the bass, chords and lead. Melody is optional one-note practice. Use Edit notes to check uncertain pitches.</p> :
-      <p>Beginner keeps one line. Intermediate keeps a bass and melody. Hand and finger assignments are suggestions.</p>}
+    <p>{settings.raw?'Detections include uncertain pitches and may overlap.':
+      settings.part!=='All'?'Solo uses the full score. Choose All to return to your arrangement.':
+      level==='Original'?'Full score preserves all interpreted notes. Hand and finger assignments are suggestions.':
+      level==='Advanced'?'Fuller voicings with up to five keys per hand and an octave span.':
+      level==='Intermediate'?'Bass and melody with light harmony where supported.':'One melodic line with optional bass.'}</p>
     <div className="panel-unit">
       <Toggle name="Score my playing" value={t.coaching} detail={t.wait ? 'Correct notes count without a timing grade.' : 'Perfect, Good, Early, Late or Miss'} change={v=>{t.setCoach(v);update()}}/>
       <Toggle name="Increase speed" value={t.autoSpeed} detail="Add 0.05× after two timed takes with 90% pitch, 85% rhythm and at least 3 targets each."

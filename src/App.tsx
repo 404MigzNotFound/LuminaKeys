@@ -16,7 +16,7 @@ import type { Song } from './music.ts'
 import { Piano } from './piano.ts'
 import { PianoCanvas } from './PianoCanvas.tsx'
 import { Transport } from './transport.ts'
-import { arrange, beatOf, lessons, withLead, type Difficulty, type Hands } from './arrange.ts'
+import { arrange, beatOf, lessons, interpreted, defaults, arrangement as arrangePart, type Difficulty, type Hands } from './arrange.ts'
 import { useLibrary } from './library.ts'
 import { Effects, Editor, LibraryPanel, Practice, Progress, Sound } from './StudioPanels.tsx'
 import './studio.css'
@@ -128,6 +128,7 @@ function App() {
   const [song, setSong] = useState(t.song)
   const lib = useLibrary()
   const [includeLead, setIncludeLead] = useState(true)
+  const [options,setOptions]=useState(defaults)
   const [hands, setHands] = useState<Hands>('Both')
   const [difficulty, setDifficulty] = useState<Difficulty>('Original')
   const [earPending, askEar] = useState(false)
@@ -311,6 +312,7 @@ function App() {
     t.setWait(next.kind === 'Lesson')
     t.setCoach(next.kind === 'Lesson')
     setIncludeLead(true)
+    setOptions(defaults)
     setHands('Both')
     setDifficulty('Original')
     setSong(next)
@@ -375,16 +377,16 @@ function App() {
   useEffect(() => {
     t.onError = setError
     t.onTake = (score, take) => {
-      if (take.correct) lib.record(score,take,difficulty + ' · ' + hands,difficulty==='Original' && hands==='Both')
+      if (take.correct) lib.record(score,take,difficulty + ' · ' + hands,difficulty==='Original' && hands==='Both' && options.part==='All' && !options.raw)
       setResult(take.accuracy+'% accuracy · '+(take.assisted ? take.correct+' hits' : take.timing+'% on time'))
     }
     t.onEnd = () => { if (queue.current.length) runList(queue.current) }
   })
 
-  function apply(level:Difficulty, side:Hands, inPlace=false, lead=includeLead) {
+  function apply(level:Difficulty, side:Hands, inPlace=false, lead=includeLead, settings={...options,part:defaults.part,raw:false,basicBass:false}) {
     const position = t.time, resume = inPlace && t.playing, coaching = t.coaching
     const range = t.loopRegion, active = t.loop
-    const arrangement = arrange(withLead(song,lead),level,side)
+    const arrangement = arrangePart(song,level,side,lead,settings)
     if (!arrangement.notes.length) return
     t.load(arrangement)
     t.loopRegion = range
@@ -399,6 +401,7 @@ function App() {
     } else if (difficulty==='Beginner' && lesson<0) setZoom(false)
     setDifficulty(level)
     setIncludeLead(lead)
+    setOptions(settings)
     setHands(side)
     setPanel(null)
     setResult('')
@@ -636,8 +639,8 @@ function App() {
         <div className="stage-tools flex items-center justify-between">
           <div className="roll-options">
             {!live && audioScore(song) && <div className="part-switch" role="group" aria-label="Piano arrangement">
-              <button aria-pressed={difficulty==='Original' && hands==='Both'} onClick={()=>apply('Original','Both',true)}>Full score</button>
-              <button aria-pressed={difficulty==='Beginner' && hands==='Both'} onClick={()=>apply('Beginner','Both',true)}>Melody</button>
+              <button aria-pressed={difficulty==='Original' && hands==='Both' && options.part==='All' && !options.raw} onClick={()=>apply('Original','Both',true)}>Full score</button>
+              <button aria-pressed={difficulty==='Beginner' && hands==='Both' && options.part==='All' && !options.raw && !options.basicBass} onClick={()=>apply('Beginner','Both',true)}>Melody</button>
             </div>}
             {!live && song.backing && <button className="listen-part" aria-label="Instrumental playback"
               title="Listen to the instruments with vocals removed" disabled={t.ear}
@@ -750,11 +753,11 @@ function App() {
       {panel === 'Choose a song' && <LibraryPanel song={song} lib={lib} art={s=><Art song={s}/>} select={s=>select(s)}
         playlist={runList} busy={!!task} upload={()=>openUpload()}/>}
       {panel === 'Practice' && <Practice piano={instrument} reanalyze={()=>void upload(song.source,true)} song={song} t={t} hands={hands} difficulty={difficulty}
-        includeLead={includeLead} apply={(level,side,lead)=>apply(level,side,false,lead)}
+        includeLead={includeLead} options={options} apply={(level,side,lead,settings)=>apply(level,side,false,lead,settings)}
         update={update} listen={v=>void listen(v)} select={s=>select(s)} edit={()=>setPanel('Edit notes')}
         download={()=>void import('./midi.ts').then(m=>m.exportMidi(t.song))}/>}
       {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}
-      {panel === 'Edit notes' && <Editor song={withLead(song,includeLead)} time={t.time} save={s=>select(lib.save(s))}
+      {panel === 'Edit notes' && <Editor song={interpreted(song,includeLead,options)} time={t.time} save={s=>select(lib.save(s))}
         audition={m=>{unlock();t.press('preview',m);window.setTimeout(()=>t.release('preview'),500)}}/>}
       {panel === 'Visuals' && <Effects t={t} update={update}/>}
       {panel === 'Audio mixer' && <div className="mixer">

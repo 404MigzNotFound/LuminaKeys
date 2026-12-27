@@ -1,6 +1,17 @@
+import { playable } from './voicing.ts'
+import { scoreParts } from './lead.ts'
+import type { Interpretation } from './music.ts'
 import { audioScore, chordEnd, clamp, endOf, pianoPitch, songFromNotes } from './music.ts'
 import type { Hand, Note, Song } from './music.ts'
-export type Difficulty = 'Original' | 'Intermediate' | 'Beginner'
+export type Difficulty = 'Original' | 'Advanced' | 'Intermediate' | 'Beginner'
+export type Part = 'All' | 'Melody' | 'Bass' | 'Chords'
+export interface Arrangement {
+  interpretation:Interpretation
+  part:Part
+  basicBass:boolean
+  raw:boolean
+}
+export const defaults:Arrangement={interpretation:'Natural',part:'All',basicBass:false,raw:false}
 export type Hands = 'Both' | Hand
 
 // Weak, short activations and retriggered tails are common transcription artifacts.
@@ -104,7 +115,10 @@ export function melody(notes: Note[], beat: number, hands: Hands) {
     for (let j=first; j<i; j++) {
       const prev = notes[j]
       const gap = n.startTimeSeconds-prev.startTimeSeconds
-      if (gap < spacing) break
+      // Clear, independent short tones can form swung pairs or quick runs.
+      if (gap < .125) break
+      if (gap < spacing && ((n.confidence??0)<.69 || (prev.confidence??0)<.69 ||
+          prev.durationSeconds>gap+.04 || (prev.pitchMidi===p && gap<.185))) continue
       const jump = Math.abs(p-prev.pitchMidi)
       const distance = Math.max(0,jump-2)*.09 + Math.max(0,jump-7)*.15
       const cut = clamp((prev.durationSeconds-gap)*1.7,0,.8)
@@ -275,19 +289,71 @@ function oneVoice(notes:Note[]) {
   return line
 }
 
-export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
+export function interpreted(song:Song,lead:boolean,options:Arrangement) {
+  if(options.raw && song.detected?.length) return {...song,notes:song.detected,vocalLine:undefined,accompaniment:undefined}
+  if(!lead) return withLead(song,false)
+  if(!song.tracked?.length || !song.instruments || options.interpretation==='Natural') return song
+  return {...song,...scoreParts(song.instruments,song.tracked,options.interpretation)}
+}
+
+// Assign each hammer to one part only. Instrumental fills use the phrase
+// path between sung passages. A separate bass stroke may fall off the beat.
+export function voices(notes:Note[],beat:number) {
+  const path=practiceLine(notes,beat,'Both')
+  const key=(n:Note)=>n.startTimeSeconds+'@'+n.pitchMidi
+  const tune=new Set(path.map(key))
+  const result:Record<Exclude<Part,'All'>,Note[]>={Melody:[],Bass:[],Chords:[]}
+  for(let i=0;i<notes.length;) {
+    const end=chordEnd(notes,i)
+    const other:Note[]=[]
+    for(;i<end;i++){
+      const n=notes[i]
+      if(n.lead || tune.has(key(n))) result.Melody.push(n)
+      else other.push(n)
+    }
+    const low=other.filter(n=>n.pitchMidi<48 || (n.hand==='Left' && n.pitchMidi<56))
+      .sort((a,b)=>a.pitchMidi-b.pitchMidi)[0]
+    for(const n of other) result[n===low?'Bass':'Chords'].push(n)
+  }
+  return result
+}
+
+export function arrangement(song:Song,difficulty:Difficulty,hands:Hands,lead:boolean,options:Arrangement) {
+  const input=interpreted(song,lead,options)
+  if(options.raw && song.detected?.length) return input
+  if(options.part!=='All') {
+    const full=arrange(input,'Original','Both')
+    const notes=voices(full.notes,song.beat)[options.part].filter(n=>hands==='Both'||n.hand===hands)
+    return {...full,notes}
+  }
+  const score=arrange(input,difficulty,hands)
+  if(difficulty!=='Beginner'||!options.basicBass||hands!=='Both') return score
+  let last=-Infinity
+  const bass=voices(arrange(input,'Original','Both').notes,song.beat).Bass.filter(n=>{
+    if(n.startTimeSeconds-last<song.beat*.9) return false
+    last=n.startTimeSeconds
+    return true
+  }).map(n=>({...n,hand:'Left' as const,durationSeconds:Math.min(n.durationSeconds,song.beat*.9)}))
+  const notes=score.notes.map(n=>({...n,hand:'Right' as const}))
+  const combined=playable([...notes,...bass].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),false)
+  return {...score,notes:combined}
+}
+
+export function arrange(song: Song, difficulty: Difficulty, hands: Hands): Song {
   let selected: Note[]=[]
   const audio=audioScore(song)
   let previous=-Infinity
   const last = new Map<Hand,Note>()
-  for (const group of splitHands(song)) {
-    const candidates=group.filter(n=>hands==='Both'||n.hand===hands)
+  const groups=splitHands(song)
+  const voiced=difficulty==='Advanced' || (difficulty==='Intermediate' && !!song.chords?.length)
+  for (const group of groups) {
+    const candidates=group.filter(n=>voiced||hands==='Both'||n.hand===hands)
     if (!candidates.length) continue
     const at=Math.min(...candidates.map(n=>n.startTimeSeconds))
     if (difficulty==='Beginner' && !audio) {
       if (at-previous<Math.min(.3,song.beat*.48)) continue
       selected.push(candidates.findLast(n=>n.hand==='Right') ?? candidates[0])
-    } else if (difficulty==='Intermediate') {
+    } else if (difficulty==='Intermediate' && !voiced) {
       for (const hand of ['Left','Right'] as const) {
         const prev=last.get(hand)
         let pick:Note|undefined, best=-Infinity
@@ -320,6 +386,8 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
       for (const n of selected) n.hand=explicit.get(n.pitchMidi+'@'+n.startTimeSeconds) ?? n.hand
     }
     selected=oneVoice(selected)
+  } else if(voiced) {
+    selected=playable(selected,difficulty==='Advanced')
   } else if (difficulty==='Intermediate' && audio) {
     const left=oneVoice(selected.filter(n=>n.hand==='Left'))
     let right=selected.filter(n=>n.hand==='Right')
@@ -349,6 +417,7 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
       n.amplitude*=under ? level : .89
     }
   }
+  if(voiced && hands!=='Both') selected=selected.filter(n=>n.hand===hands)
   for (const hand of ['Right','Left'] as const) fingers(selected.filter(n=>n.hand===hand),hand)
   return {...song,notes:selected}
 }
