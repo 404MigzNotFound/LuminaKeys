@@ -330,9 +330,19 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
     selected=[...left,...oneVoice(right)].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
   }
   if (audio && difficulty!=='Beginner' && selected.some(n=>n.lead)) {
-    // Leave headroom for the tune, especially over repeated low octaves.
-    // The original detector velocities stay available in the backing score.
-    for (const n of selected) if (!n.lead) n.amplitude*=n.pitchMidi<48 ? .72 : .78
+    // Keep the instrumental introduction present. During singing, make
+    // room for the melody, especially on bass doubles and close seconds.
+    const line=selected.filter(n=>n.lead)
+    let i=0
+    for(const n of selected) {
+      if(n.lead) continue
+      while(i<line.length && endOf(line[i])<n.startTimeSeconds-.09) i++
+      const lead=line[i]
+      const under=lead && lead.startTimeSeconds<endOf(n)+.09
+      const adjacent=under && Math.abs(lead.pitchMidi-n.pitchMidi)===1
+      const level=adjacent ? .48 : n.pitchMidi<36 ? .58 : n.pitchMidi<48 ? .71 : .76
+      n.amplitude*=under ? level : .89
+    }
   }
   for (const hand of ['Right','Left'] as const) fingers(selected.filter(n=>n.hand===hand),hand)
   return {...song,notes:selected}

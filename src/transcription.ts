@@ -352,9 +352,93 @@ export function stereoEvidence(left:Float32Array, right:Float32Array) {
   return Float32Array.from(left,(x,i)=>x-right[i])
 }
 
+// A kick drum may cross several bass keys on the way down. Test how
+// steadily the low fundamental rotates against the claimed MIDI frequency.
+// A real sub-bass can be almost a sine wave, so do not require harmonics.
+function pitchedBass(n:Note,pcm:Float32Array) {
+  if(n.pitchMidi>=36 || n.lead || n.confidence===undefined) return true
+  const hz=440*2**((n.pitchMidi-69)/12)
+  const start=Math.floor(n.startTimeSeconds*sampleRate)
+  const size=Math.round(.085*sampleRate), stride=Math.round(.035*sampleRate)
+  const span=Math.min(pcm.length-start,Math.round(sampleRate*clamp(n.durationSeconds+.045,.16,.37)))
+  const omega=2*Math.PI*hz/sampleRate
+  let lastX=0,lastY=0,prior=0,stable=0,longest=0
+  for(let offset=0;offset+size<=span;offset+=stride){
+    let x=0,y=0,power=0
+    for(let j=0;j<size;j++){
+      const s=pcm[start+offset+j]*(.5-.5*Math.cos(2*Math.PI*j/size))
+      const angle=(j+offset)*omega
+      x+=s*Math.cos(angle)
+      y+=s*Math.sin(angle)
+      power+=s*s
+    }
+    const magnitude=x*x+y*y
+    const turn=Math.abs(Math.atan2(y*lastX-x*lastY,x*lastX+y*lastY))
+    const limit=omega*stride*.045
+    if(prior>1e-8 && magnitude>.004*size*power+1e-9 && turn<limit &&
+       magnitude>.13*prior && magnitude<6*prior) stable++
+    else stable=0
+    longest=Math.max(longest,stable)
+    lastX=x
+    lastY=y
+    prior=magnitude
+  }
+  if(longest>=2 || (longest===1 && n.durationSeconds<.13)) return true
+  // Keep bass with a weak or missing fundamental when the upper partials
+  // sustain independently of the kick transient.
+  const probe={...n,startTimeSeconds:n.startTimeSeconds+.04}
+  return tonalSupport(pcm,{...probe,pitchMidi:n.pitchMidi+12})>.035 &&
+    tonalSupport(pcm,{...probe,pitchMidi:n.pitchMidi+19.02})>.012
+}
+
+// Follow a fading chord beyond a premature model release only while the
+// partial is phase-continuous. Never fill a rest or move a later attack.
+function restoreReleases(notes:Note[],pcm:Float32Array,joined:Set<Note>) {
+  const next=new Map<number,number>()
+  const result:Note[]=[]
+  for(let i=notes.length-1;i>=0;i--){
+    const n=notes[i],p=n.pitchMidi, end=endOf(n)
+    const limit=Math.min(next.get(p)??Infinity,pcm.length/sampleRate,end+.28)
+    next.set(p,n.startTimeSeconds)
+    if(joined.has(n) || n.lead || n.confidence===undefined || p<36 || p>84 || n.durationSeconds<.115 ||
+       limit-end<.05 || tonalSupport(pcm,n)<.025) {result.push(n);continue}
+    const size=Math.round(sampleRate*(p<48 ? .115 : .075))
+    const hz=440*2**((p-69)/12), w=2*Math.PI*hz/sampleRate
+    const stride=Math.round(sampleRate*.04)
+    const start=Math.round(end*sampleRate)-size
+    if(start<0) {result.push(n);continue}
+    let lastX=0,lastY=0,prior=0,initial=0,until=end
+    const cx=Math.cos(w),cy=Math.sin(w)
+    for(let pos=start;pos+size<=limit*sampleRate;pos+=stride) {
+      let x=0,y=0,power=0,c=Math.cos(w*pos),s=Math.sin(w*pos)
+      for(let j=0;j<size;j++) {
+        const v=pcm[pos+j]*(.5-.5*Math.cos(2*Math.PI*j/size))
+        x+=c*v
+        y+=s*v
+        power+=v*v
+        const a=c*cx-s*cy
+        s=s*cx+c*cy
+        c=a
+      }
+      const value=x*x+y*y
+      if(value<.006*size*power+1e-8) break
+      if(pos===start) initial=value
+      else if(value<.13*initial || value<.34*prior || value>1.65*prior ||
+              x*lastX+y*lastY<.86*Math.sqrt(value*prior)) break
+      lastX=x
+      lastY=y
+      prior=value
+      until=Math.max(until,(pos+.76*size)/sampleRate)
+    }
+    result.push(until-end>.045 ? {...n,durationSeconds:until-n.startTimeSeconds} : n)
+  }
+  return result.reverse()
+}
+
 export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?:Float32Array) {
   const result:Note[]=[]
   const last=new Map<number,{note:Note, at:number}>()
+  const joined=new Set<Note>()
   for(const n of notes) {
     const p=n.pitchMidi, at=n.startTimeSeconds
     if(review && !n.lead && n.confidence!==undefined && n.durationSeconds<.16 &&
@@ -375,6 +459,7 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?
           tonalSupport(side,prev.note)>.055 && tonalSupport(side,n)>.055 &&
           !newAttack(side,p,at,gap)))) {
       const held=prev.note
+      joined.add(held)
       held.durationSeconds=Math.max(endOf(held),endOf(n))-held.startTimeSeconds
       held.amplitude=Math.max(held.amplitude,n.amplitude)
       if(n.confidence!==undefined) held.confidence=Math.max(held.confidence??0,n.confidence)
@@ -385,7 +470,8 @@ export function stabilizeChords(notes:Note[],pcm:Float32Array,review=false,side?
     last.set(p,{note,at})
     result.push(note)
   }
-  return removeLockedOctaves(result.filter(n=>n.durationSeconds>0),pcm)
+  const confirmed=result.filter(n=>n.durationSeconds>0 && pitchedBass(n,pcm))
+  return restoreReleases(removeLockedOctaves(confirmed,pcm),pcm,joined)
 }
 
 export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, side?:Float32Array) {
@@ -400,7 +486,8 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, 
     // Reject short percussion leaks and weak, synchronous harmonics. Real
     // octave doublings with independent attacks survive these checks.
     if (support === 0 || (weak && support < .009 && (n.durationSeconds < .18 || n.amplitude < .31))) continue
-    if (weak && n.durationSeconds < .105 && n.amplitude < .34) continue
+    const clearTone=mixed && n.pitchMidi>=48 && support>.12 && n.onset>.38
+    if (!clearTone && weak && n.durationSeconds < .105 && n.amplitude < .34) continue
     if (weak && [12,19,24].some(interval => {
       const bass = prior.get(n.pitchMidi-interval)
       return bass && Math.abs(bass.startTimeSeconds-n.startTimeSeconds) < .055 &&
@@ -416,7 +503,7 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, 
     }
     const note = { pitchMidi:n.pitchMidi, startTimeSeconds:start,
       confidence:clamp(n.onset*.45+n.peak*.35+.2*Math.min(1,support*10),0,1),
-      durationSeconds:end-start, amplitude:clamp(n.amplitude,.22,1) }
+      durationSeconds:end-start, amplitude:clamp(n.amplitude,clearTone ? .33 : .22,1) }
     if (note.durationSeconds < .065) continue
     if (fresh) attacks.add(note)
     accepted.push(note)

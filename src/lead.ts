@@ -1,5 +1,6 @@
 import { clamp, endOf } from './music.ts'
 import type { Note } from './music.ts'
+import { pianoLine, type VocalTone } from './pianoLine.ts'
 
 // Both inputs are decoded on the same 22.05 kHz timebase. Subtract before
 // normalizing so centered bass and piano cancel along with the stereo bed.
@@ -69,14 +70,17 @@ function track(x:Float32Array) {
     }
     for(let lag=5;lag<curve.length-1;lag++){
       const a=curve[lag-1],b=curve[lag],c=curve[lag+1]
-      if(b<a || b<=c || b<.52) continue
+      if(b<a || b<=c || b<.48) continue
       const period=lag+.5*(a-c)/(a-2*b+c)
       const pitch=69+12*Math.log2(rate/period/440)
       if(pitch<39 || pitch>84) continue
-      if (!frame.pitch && b>=Math.max(.63,.88*best)) {
+      // Fractional periods otherwise make a high, bright vowel look less
+      // reliable than its subharmonic at a near-integer lag.
+      const clarity=clamp(b-.125*(a-c)**2/(a-2*b+c),0,1)
+      if (!frame.pitch && clarity>=Math.max(.63,.88*best)) {
         frame.pitch=pitch
-        frame.clarity=b
-      } else if (frame.alternates.length<4) frame.alternates.push({pitch,clarity:b})
+        frame.clarity=clarity
+      } else if (frame.alternates.length<4) frame.alternates.push({pitch,clarity})
     }
   }
   return frames
@@ -111,7 +115,7 @@ function follow(frames:Frame[],floor:number) {
     if(begin<0) {begin=i;last=i-1}
     const gap=i-last
     const discount=gap>=3 ? .5 : 1
-    const change=4.6
+    const change=6.5
     let winner=low
     for(let p=low;p<=high;p++) {
       let cost=prev[p],parent=p
@@ -198,11 +202,11 @@ function resolveRegister(notes:Note[],x:Float32Array,frames:Frame[]) {
 // A continuous glide can briefly pass through a key without a new syllable.
 // Require close timing on both sides, a semitone step and a short excursion.
 // Deliberate repeats with an energy valley and detached notes stay separate.
-function settleSlides(notes:Note[]) {
-  const result:Note[]=[]
+function settleSlides(notes:VocalTone[]) {
+  const result:VocalTone[]=[]
   for(let i=0;i<notes.length;i++) {
     const n=notes[i],left=result.at(-1),right=notes[i+1]
-    if(left && right && n.durationSeconds<.115 &&
+    if(left && right && n.durationSeconds<.115 && (n.onsetDip??1)>.34 && (right.onsetDip??1)>.34 &&
        n.startTimeSeconds-endOf(left)<.022 && right.startTimeSeconds-endOf(n)<.022) {
       const a=n.pitchMidi-left.pitchMidi,b=right.pitchMidi-n.pitchMidi
       if(Math.abs(a)===1 && (Math.sign(a)===Math.sign(b) || b===-a)){
@@ -226,7 +230,7 @@ export function extractLead(x:Float32Array) {
   const strong=levels[Math.floor(.9*levels.length)]
   const floor=Math.max(.0025,strong*.065)
   const path=follow(frames,floor)
-  const line:Note[]=[]
+  const line:VocalTone[]=[]
   const center=(i:number)=>(i*hop+width/2)/rate
   const emit=(first:number,stop:number)=>{
     const pitchMidi=path[first]
@@ -238,11 +242,23 @@ export function extractLead(x:Float32Array) {
     const confidence=stable.reduce((a,f)=>a+f.clarity,0)/stable.length
     const level=Math.sqrt(stable.reduce((a,f)=>a+f.rms**2,0)/stable.length)
     if(confidence<.7 || (part.length<10 && (confidence<.76 || level<floor*1.5))) return
+    // The middle of a vowel is a better guide to its intended note than
+    // consonants or the tail of a bend. Measure articulation separately.
+    const values=stable.map(f=>f.pitch).filter(p=>Math.abs(p-pitchMidi)<1.3)
+    const trim=Math.floor(values.length*.16)
+    const body=values.slice(trim,values.length-trim)
+    const measured=median(body)??pitchMidi
+    const spread=body.length ? body[Math.floor(body.length*.85)]-body[Math.floor(body.length*.15)] : 1
+    let dip=Infinity
+    for(let i=Math.max(first-2,0);i<=Math.min(first+2,frames.length-1);i++)
+      dip=Math.min(dip,frames[i].rms)
+    const edge=Math.min(frames[Math.max(first-5,0)].rms,frames[Math.min(first+5,frames.length-1)].rms)
+    const onsetDip=dip/Math.max(edge,1e-7)
     const start=Math.max(0,center(first)-.014)
     const end=Math.min(x.length/rate,center(stop)-.014)
     line.push({pitchMidi,startTimeSeconds:start,durationSeconds:end-start,
       amplitude:clamp(.61+.27*Math.sqrt(level/strong),.66,.9),
-      confidence,hand:'Right',lead:true})
+      confidence,hand:'Right',lead:true,center:measured,spread,strength:level/strong,onsetDip})
   }
   let start=-1
   for(let i=0;i<path.length;i++){
@@ -265,7 +281,37 @@ export function extractLead(x:Float32Array) {
   // Sparse speech can be periodic without containing a sustained tune.
   if(line.length<3 || (!line.some(n=>n.durationSeconds>.23) && occupied<.4*x.length/rate)) return []
   if(line.length<8 && occupied<.35*x.length/rate && !line.some(n=>n.durationSeconds>.4)) return []
+  // Once there is clear evidence of singing, revisit gaps in the accepted
+  // line. Require a stable sequence of voiced frames and nearby real notes.
+  // This recovers quieter syllables without turning speech into a song.
+  const recovered:VocalTone[]=[]
+  for(let j=1;j<line.length;j++){
+    const a=line[j-1],b=line[j]
+    const gap=b.startTimeSeconds-endOf(a)
+    if(gap<.125 || gap>1.35) continue
+    let left=Math.max(0,Math.round((endOf(a)-center(0)+.014)/step))
+    const right=Math.min(path.length,Math.round((b.startTimeSeconds-center(0)+.014)/step))
+    while(left<right) {
+      const p=path[left]
+      let stop=left+1
+      while(stop<right && path[stop]===p) stop++
+      if(p && stop-left>=9 && Math.min(Math.abs(p-a.pitchMidi),Math.abs(p-b.pitchMidi))<=5) {
+        const voiced=frames.slice(left,stop).filter(f=>f.rms>=floor && Math.abs(f.pitch-p)<.55)
+        const confidence=voiced.reduce((s,f)=>s+f.clarity,0)/Math.max(1,voiced.length)
+        const strength=voiced.reduce((s,f)=>s+f.rms,0)/(Math.max(1,voiced.length)*strong)
+        if(voiced.length>=.7*(stop-left) && confidence>.66 && strength>.09){
+          const at=center(left)-.014
+          recovered.push({pitchMidi:p,startTimeSeconds:at,durationSeconds:(stop-left)*step,
+            hand:'Right',lead:true,confidence,amplitude:.69,center:median(voiced.map(f=>f.pitch)),strength})
+        }
+      }
+      left=stop
+    }
+  }
+  line.push(...recovered)
+  line.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   resolveRegister(line,x,frames)
+  for(const n of line) if(Math.abs((n.center??n.pitchMidi)-n.pitchMidi)>1.4) n.center=n.pitchMidi
   return settleSlides(line)
 }
 
@@ -299,7 +345,9 @@ export function addLead(bed:Note[],line:Note[]) {
     const note={...sung,lead:true,hand:'Right' as const}
     if(unison) {
       absorbed.add(unison)
-      note.startTimeSeconds=Math.min(at,unison.startTimeSeconds)
+      // Keep the lead on its syllable instead of pulling it up to 115 ms
+      // early when the bed was already sounding.
+      note.startTimeSeconds=distance<.04 ? Math.min(at,unison.startTimeSeconds) : at
       note.durationSeconds=Math.max(endOf(sung),endOf(unison))-note.startTimeSeconds
       note.amplitude=Math.max(sung.amplitude,unison.amplitude)
     }
@@ -323,8 +371,11 @@ export function addLead(bed:Note[],line:Note[]) {
 // Learn the range from this performance rather than assuming a singer type.
 export function scoreParts(instruments:Note[],tracked:Note[]) {
   const bed=instruments.slice()
-  const vocalLine:Note[]=[]
-  if(tracked.length<12 || !bed.length) return {accompaniment:bed,vocalLine:tracked,notes:addLead(bed,tracked)}
+  const retained:Note[]=[]
+  if(tracked.length<12 || !bed.length) {
+    const vocalLine=pianoLine(bed,tracked)
+    return {accompaniment:bed,vocalLine,notes:addLead(bed,vocalLine)}
+  }
   const range=tracked.map(n=>n.pitchMidi).sort((a,b)=>a-b)
   const low=range[Math.floor(.05*range.length)], high=range[Math.floor(.95*range.length)]
   const middle=range[range.length>>1]
@@ -333,7 +384,7 @@ export function scoreParts(instruments:Note[],tracked:Note[]) {
   for(const note of tracked) {
     const m=note.pitchMidi, at=note.startTimeSeconds
     if(note.durationSeconds<.25 && at-(bass.get(m-12)??-Infinity)<.35) continue
-    if(m>=low-2 && m<=high+2){vocalLine.push(note);continue}
+    if(m>=low-2 && m<=high+2){retained.push(note);continue}
     while(cursor<instruments.length && instruments[cursor].startTimeSeconds<at-.13) cursor++
     const octaves=new Set<number>()
     for(let j=cursor;j<instruments.length && instruments[j].startTimeSeconds<=at+.13;j++){
@@ -352,8 +403,9 @@ export function scoreParts(instruments:Note[],tracked:Note[]) {
     // Short upper partials of the same onset do not belong in the solo.
     if(note.durationSeconds<.25 && ((m>=middle+10 && octaves.has(-12)) ||
       (m<low-3 && octaves.has(-12) && octaves.has(0)))) continue
-    vocalLine.push(note)
+    retained.push(note)
   }
   bed.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
+  const vocalLine=pianoLine(bed,retained)
   return {accompaniment:bed,vocalLine,notes:addLead(bed,vocalLine)}
 }
