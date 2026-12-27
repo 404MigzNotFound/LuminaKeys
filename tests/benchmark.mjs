@@ -52,9 +52,19 @@ try {
       const attacks=result.notes.map(n=>[n.pitchMidi,+n.startTimeSeconds.toFixed(3),+n.durationSeconds.toFixed(3),+n.confidence?.toFixed(2)])
       console.log('Generated attacks',style,JSON.stringify(attacks))
       console.log('Analysis',JSON.stringify(result.audit))
+    } else {
+      // A long study may contain a correct detection which loses to a
+      // later fragment during monophonic path selection. Log just the
+      // generated study, in bounded blocks, to reproduce that path.
+      for(let i=0;i<result.notes.length;i+=48) {
+        const block=result.notes.slice(i,i+48).map(n=>[n.pitchMidi,n.startTimeSeconds,n.durationSeconds,
+          n.amplitude,n.confidence,n.reason])
+        console.log('Study block',JSON.stringify(block))
+      }
+      console.log('Study beat',result.beat)
     }
     console.log(JSON.stringify({style,mixed,bars,ms:result.ms,heapMiB:result.heapMiB,...scores}))
-    await writeFile('test-results/'+style+(mixed?'-mix':'')+'.json',JSON.stringify(result))
+    await writeFile('test-results/'+style+(mixed?'-mix':'')+(bars>3?'-long':'')+'.json',JSON.stringify(result))
     // Keep collecting diagnostics for the other cases on a musical
     // regression. Runtime and heap numbers remain device-dependent.
     if(bars===3) {
