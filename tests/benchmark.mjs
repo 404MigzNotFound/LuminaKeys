@@ -30,7 +30,17 @@ try {
   const cents=bank.map(row=>Math.abs(row.cents)).sort((a,b)=>a-b)
   console.log('Bank tuning',JSON.stringify({median:cents[41],p95:cents[79],max:cents.at(-1),
     review:bank.filter(n=>Math.abs(n.cents)>=35 || n.lowerRatio>=.5)}))
-  for(const n of bank) console.log('Harmonics',n.key,n.cents,JSON.stringify(n.partials))
+  // A soundboard null can leave the apparent fundamental below the
+  // noise. Trust two stronger partials only if their pitch estimates agree.
+  const deviations=bank.map(({key,cents,partials})=>{
+    const [[a,power2],[b,power3]]=partials
+    const inferred=power2>=4 && power3>=1 && Math.abs(a-b)<8
+    const value=inferred?(a+b)/2:cents
+    if(inferred) console.log('Harmonic estimate',key,cents,JSON.stringify(partials),value)
+    assert.ok(Math.abs(value)<35,'Check sample tuning '+key+' at '+value+' cents')
+    return Math.abs(value)
+  }).sort((a,b)=>a-b)
+  console.log('C5 absolute cents',deviations[41],deviations[79],deviations.at(-1))
   const stress=await page.evaluate(()=>window.chordStress())
   console.log('C5 stress',JSON.stringify(stress))
   assert.ok(stress.peak>.01 && stress.peak<1 && stress.clipped===0 && stress.fallbacks===0)

@@ -36,7 +36,7 @@ The bank has 84 sustained recordings (21 roots at four strengths), 21 key releas
 - **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It checks for stereo cancellation, combines overlapping analysis windows, refines attacks from local energy and filters weak harmonics and duplicate tails. MIDI import skips percussion channel 10.
 - **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode listens for your playing during an existing lesson without echoing the detected keys. Use headphones and play each note again for repeated pitches.
 - **Natural Piano** opens by default for newly analyzed MP3 and WAV files. In **Practice → Original**, switch between Minimal, Balanced and Detailed. Each density uses the same detected notes. Disable Natural Piano or press **Full score** to play every interpreted note. Use **Original detections** for the earlier detector output. **Melody** follows the sung part, including short syllables, and uses the instrumental line during breaks. For just the two outer parts, choose **Intermediate** in Practice and enable **Bass + lead** when chords are available. Switching preserves the playback position. Choose **Solo piano** to skip vocal separation. **Mixed recording** creates a separate instrumental backing that can be played alone or with the piano. The [Spleeter](https://github.com/deezer/spleeter) two-stem model runs locally before pitch detection. Basic Pitch transcribes the instruments. A separate pitch tracker follows the sung tune and plays it on piano. Turn off **Sung melody on piano** in Practice to keep just the accompaniment. Some vocals can bleed through and some instruments can lose detail.
-- The detector checks changes in bass energy and phase before splitting a sustained note. Older mixed scores with a saved backing get this check in memory when opened, along with melody recovery if the original file is available. The saved score and manual edits stay unchanged. The version label distinguishes this review from a new analysis.
+- The detector checks changes in bass energy and phase before splitting a sustained note. Older mixed scores with a saved backing get this check in memory when opened, along with melody recovery if the original file is available. The saved score and manual edits stay unchanged. The version label distinguishes this review from a new analysis. Mixed recordings use analysis v13. Direct recordings use v14, which also checks for short gaps in moving pitches, unsupported bass pickups and extra octave strikes. Version numbers identify the analysis path. You can keep playing older versions.
 
 ### Refresh a saved recording
 
@@ -96,7 +96,7 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | `src/PianoCanvas.tsx`, `src/roll.ts` | Touch controls, cached keyboard and animation |
 | `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-See the [audio audit and listening checks](AUDIO_AUDIT.md) for measured accuracy, listening observations and limitations. The generated swing study improved from 0.649 to 0.947 melody F1. These short tests cannot predict accuracy on a particular song.
+See the [audio audit and listening checks](AUDIO_AUDIT.md) for measured accuracy, listening observations and limitations. The generated 46-bar study retained 414 reference attacks. Extra notes fell from 56 to one, and the isolated melody recovered 15 missed attacks. The low-bitrate MP3 still exceeded the timing targets. These controlled tests cannot predict accuracy on a particular song.
 
 GitHub Actions runs unit tests, browser tests and the generated audio benchmark, publishes the tested `dist` directory from `main` to GitHub Pages, checks the deployed HTML against the build and runs browser checks again on the public URL. Browser checks use real sampled voices, a generated stereo WAV with known pitches and onsets, a speech and instrumental mixture with a measured bass and voice level, both inference models, and simulated microphone and MIDI inputs. Physical devices and room acoustics can vary.
 
@@ -111,7 +111,7 @@ npm run test:browser
 npm run preview
 ```
 
-Run `npm run benchmark` with FFmpeg on the path for the four generated audio cases. The test verifies the MIDI reference, runs the real models in Chromium and writes local analysis to ignored `test-results/`. Set `AUDITION=1` for paired WAV comparisons or `LONG=1` for the extended study. Keep personal recordings and listening exports outside version control.
+Run `npm run benchmark` with FFmpeg on the path for the four generated audio cases. The test verifies the MIDI reference, runs the real models in Chromium and writes local analysis to ignored `test-results/`. Set `AUDITION=1` for paired WAV comparisons or `LONG=1` for the extended study. A manual GitHub Actions run includes the extended case. Keep personal recordings and listening exports outside version control.
 
 ### Run locally
 

@@ -35,7 +35,17 @@ test('scheduling uses render time while position follows audible time',()=>{
   } finally { s.cancel() }
 })
 
-import { revision, sharedRows, hydrate } from '../src/versions.ts'
+import { engine, versionLabel, revision, sharedRows, hydrate } from '../src/versions.ts'
+test('only stale versions of the selected analysis path prompt a refresh',()=>{
+  const mixed={backing:new Blob(['bed']),analysisVersion:engine(true)}
+  const direct={analysisVersion:engine(false)}
+  assert.match(versionLabel(mixed),/Current analysis/)
+  assert.match(versionLabel(direct),/Current analysis/)
+  assert.match(versionLabel({...direct,analysisVersion:engine(false)-1}),/refresh available/)
+  assert.match(versionLabel({...mixed,analysisVersion:engine(true)-1}),/refresh available/)
+  assert.match(versionLabel({...mixed,kind:'Edit'}),/Manual edit/)
+  assert.match(versionLabel({...mixed,section:[2,4]}),/Section updated/)
+})
 const note=(pitchMidi,startTimeSeconds,durationSeconds=.3,amplitude=.7)=>({pitchMidi,startTimeSeconds,durationSeconds,amplitude})
 test('saved revisions share one source and survive removal of any owner',()=>{
   const a={id:'1',source:{name:'original'},title:'Piano',notes:[note(55,0)]}
