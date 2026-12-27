@@ -29,21 +29,22 @@ Open **Audio mixer** for Grand Piano, Soft Piano, Bright Piano or Cinematic Pian
 
 The [Salamander Grand Piano v3](https://archive.org/details/SalamanderGrandPianoV3) was recorded by Alexander Holm. We use the [FLAC edition remapped by kinwie](https://github.com/sfzinstruments/SalamanderGrandPiano) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Lumina Keys selects pitches and dynamic layers, trims silence and tails, fades and peak-matches them and encodes stereo MP3s. See [recording credits](public/credits.txt).
 
-The bank has 84 sustained recordings (21 roots at four strengths), 21 key releases, 18 resonance recordings and two pedal sounds. Manual keys use Tone.js Sampler. Scheduled playback shares the decoded recordings and uses individually cancellable Web Audio sources. The scheduler queues 150–420 ms of audio independently of canvas updates. The queue fills while playback runs. Each scheduled key compensates for its remaining hammer lead, pitch shift and the browser’s measured compressor delay. On constrained devices piano-only playback queues 360 ms of audio and adapts up to 700 ms after a long rendering delay. Live key presses still sound immediately. The engine prioritizes middle C and upcoming notes, and blends nearby velocity layers when both are cached and capacity permits. A failed fetch gets one immediate retry after a short delay, then a cooldown. Nearby samples or a lightweight synth cover cold starts and unavailable samples. A compressor and a smooth peak ceiling protect the piano bus. The ceiling leaves normal levels unchanged. The bank is about 19.5 MiB compressed. Decoded audio uses a larger working set with eviction of idle samples and lower memory targets on devices reporting 4 GB of RAM or less.
+The bank has 84 sustained recordings (21 roots at four strengths), 21 key releases, 18 resonance recordings and two pedal sounds. Manual keys use Tone.js Sampler. Scheduled playback shares the decoded recordings and uses individually cancellable Web Audio sources. The scheduler queues 150–420 ms of audio independently of canvas updates. The queue fills while playback runs. Each scheduled key compensates for its remaining hammer lead, pitch shift and the browser’s measured compressor delay. On constrained devices piano-only playback queues 360 ms of audio and adapts up to 700 ms after a long rendering delay. Live key presses still sound immediately. The engine preloads middle C, keeps upcoming layers in playing order and rechecks the next three when a key sounds. It blends nearby velocity layers when both are cached and capacity permits. A failed fetch gets one immediate retry after a short delay, then a cooldown. Nearby samples or a lightweight synth cover cold starts and unavailable samples. A compressor and a smooth peak ceiling protect the piano bus. The ceiling leaves normal levels unchanged. The bank is about 19.5 MiB compressed. Decoded audio uses a larger working set with eviction of idle samples and lower memory targets on devices reporting 4 GB of RAM or less.
 
 ## Learn and correct music
 
 - **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It checks for stereo cancellation, combines overlapping analysis windows, refines attacks from local energy and filters weak harmonics and duplicate tails. MIDI import skips percussion channel 10.
 - **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode listens for your playing during an existing lesson without echoing the detected keys. Use headphones and play each note again for repeated pitches.
 - **Natural Piano** opens by default for newly analyzed MP3 and WAV files. In **Practice → Original**, switch between Minimal, Balanced and Detailed. Each density uses the same detected notes. Disable Natural Piano or press **Full score** to play every interpreted note. Use **Original detections** for the earlier detector output. **Melody** follows the sung part, including short syllables, and uses the instrumental line during breaks. For just the two outer parts, choose **Intermediate** in Practice and enable **Bass + lead** when chords are available. Switching preserves the playback position. Choose **Solo piano** to skip vocal separation. **Mixed recording** creates a separate instrumental backing that can be played alone or with the piano. The [Spleeter](https://github.com/deezer/spleeter) two-stem model runs locally before pitch detection. Basic Pitch transcribes the instruments. A separate pitch tracker follows the sung tune and plays it on piano. Turn off **Sung melody on piano** in Practice to keep just the accompaniment. Some vocals can bleed through and some instruments can lose detail.
-- The detector checks changes in bass energy and phase before splitting a sustained note. Older mixed scores with a saved backing get this check in memory when opened, along with melody recovery if the original file is available. The saved score and manual edits stay unchanged. The version label distinguishes this review from a new analysis. Mixed recordings use analysis v13. Direct recordings use v14, which also checks for short gaps in moving pitches, unsupported bass pickups and extra octave strikes. Version numbers identify the analysis path. You can keep playing older versions.
+- The detector checks changes in bass energy and phase before splitting a sustained note. Older mixed scores with a saved backing get this check in memory when opened, along with melody recovery if the original file is available. The saved score and manual edits stay unchanged. The version label distinguishes this review from a new analysis. New mixed recordings use **v17**. Direct recordings use **v18**. The numbers identify different analysis paths. Older scores remain playable.
+- For MP3s, the studio checks the encoder metadata against the length returned by the browser before removing padding. It preserves musical rests. The verifier measures the rise and decay of individual pitches, checks overlapping bass notes together and follows quiet chord tones under louder instruments. The sung line uses pitch stability and brief closures between syllables to separate repeated notes from vibrato.
 
 ### Refresh a saved recording
 
 1. Select the song in Library. Open **Practice** and choose **Separate vocals** for a mixed recording. Leave it off for solo piano.
 2. Choose **Reanalyze from Original**. The studio decodes the saved file and starts new workers. You can cancel during processing. To fix one passage, set **From** and **To** and choose **Reanalyze selected section**. It uses up to four seconds of audio on each side, keeps the existing backing and tempo map, and replaces only attacks in the range.
 3. Switch between **Saved** and **Revised**. Use **Capture piano** for each version at the same time. **Loop comparison** repeats one side until you switch or stop. A notice identifies nearby Yamaha layers used at the correct pitch. If a sampled voice was unavailable, retry capture after it loads.
-4. Choose **Keep saved score** to discard the preview or **Save as new version** to keep both. **Restore previous version** opens the earlier library item. Each saved score keeps its own practice history. Versions share the source recording. Each new separation can still use storage for a new backing track.
+4. Choose **Keep saved score** to discard the preview or **Save as new version** to keep both. **Restore previous version** opens the earlier library item. Each saved score keeps its own practice history. Versions share the source recording. Each new separation can still use storage for a new backing track. To apply updated MP3 timing across an older song, refresh the whole recording. A section keeps the surrounding score’s timing.
 
 ### Timing and practice
 
@@ -87,8 +88,8 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | --- | --- |
 | `src/App.tsx`, `src/StudioPanels.tsx`, `src/styles.css`, `src/studio.css` | React studio, controls and responsive layout |
 | `src/piano.ts`, `src/timing.ts`, `src/Calibration.tsx`, `src/scheduler.ts`, `src/transport.ts`, `src/inputs.ts` | Sampled instrument, playback clock and keyboard controllers |
-| `src/audioTranscriber.ts`, `src/pitch.worker.ts`, `src/transcription.ts`, `src/analysis.ts`, `src/versions.ts`, `src/listener.ts` | File and microphone analysis |
-| `src/review.ts`, `src/review.worker.ts`, `src/evidence.ts`, `src/rhythm.ts`, `src/harmony.ts` | Saved-score review, transient evidence, pulse and chord tracking |
+| `src/recording.ts`, `src/audioTranscriber.ts`, `src/pitch.worker.ts`, `src/transcription.ts`, `src/analysis.ts`, `src/versions.ts`, `src/listener.ts` | File and microphone analysis |
+| `src/review.ts`, `src/review.worker.ts`, `src/evidence.ts`, `src/partials.ts`, `src/rhythm.ts`, `src/harmony.ts` | Saved-score review, transient evidence, pulse and chord tracking |
 | `src/lead.ts`, `src/lead.worker.ts` | Sung pitch tracking and piano melody recovery |
 | `src/comparison.ts`, `src/capture.js`, `src/trim.ts` | Local A/B playback and sample alignment |
 | `src/stems.ts`, `src/stems.worker.ts`, `scripts/separator.py` | Stereo vocal separation and model conversion |
@@ -96,7 +97,7 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | `src/PianoCanvas.tsx`, `src/roll.ts` | Touch controls, cached keyboard and animation |
 | `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-See the [audio audit and listening checks](AUDIO_AUDIT.md) for measured accuracy, listening observations and limitations. The generated 46-bar study retained 414 reference attacks. Extra notes fell from 56 to one, and the isolated melody recovered 15 missed attacks. The low-bitrate MP3 still exceeded the timing targets. These controlled tests cannot predict accuracy on a particular song.
+See the [audio audit](AUDIO_AUDIT.md) for before-and-after measurements, the held-out studies and known limitations. In the 92-second synthetic study, the revised engine found all 414 attacks and removed the last extra fragment. Median onset error fell from 5.90 to 4.08 ms. The fast 48 kbps MP3 improved from 41.59 to 2.88 ms in matched CPU tests. Dense mixes remain harder. A separate syncopated stream retained all 34 target notes but produced three more extras than the previous release. Inspect **Original detections** and check the bass and chord parts before exporting.
 
 GitHub Actions runs unit tests, browser tests and the generated audio benchmark, publishes the tested `dist` directory from `main` to GitHub Pages, checks the deployed HTML against the build and runs browser checks again on the public URL. Browser checks use real sampled voices, a generated stereo WAV with known pitches and onsets, a speech and instrumental mixture with a measured bass and voice level, both inference models, and simulated microphone and MIDI inputs. Physical devices and room acoustics can vary.
 
@@ -108,10 +109,14 @@ npm test
 npm run build
 npx playwright install chromium
 npm run test:browser
-npm run preview
+npm run benchmark
+LONG=1 npm run benchmark
+SET=development npm run benchmark:extended
+SET=held npm run benchmark:extended
+SECONDS_TO_TEST=30 npm run benchmark:endurance
 ```
 
-Run `npm run benchmark` with FFmpeg on the path for the four generated audio cases. The test verifies the MIDI reference, runs the real models in Chromium and writes local analysis to ignored `test-results/`. Set `AUDITION=1` for paired WAV comparisons or `LONG=1` for the extended study. A manual GitHub Actions run includes the extended case. Keep personal recordings and listening exports outside version control.
+Run `npm run benchmark` with FFmpeg on the path for the four generated audio cases. The test verifies the MIDI reference, runs the real models in Chromium and writes local analysis to ignored `test-results/`. Set `AUDITION=1` for paired WAV comparisons or `LONG=1` for the extended study. Use **Actions → Extended audio regression → Run workflow** or include `[audio-lab]` in the tip commit to run all seven jobs. The endurance studies use 30, 180, 300 and 600 seconds of generated audio with an emulated mobile viewport and memory hint. They test cancellation and recovery before transcription. Keep personal recordings and listening exports outside version control.
 
 ### Run locally
 
