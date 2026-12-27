@@ -213,7 +213,9 @@ try {
   const expected = [[60,67],[64,71],[67,74],[69,76]]
   const hits = expected.reduce((count,chord,i)=>count+chord.filter(m=>full.some(n=>n.midi===m && Math.abs(n.time-i)<.09)).length,0)
   console.log('Pitch and onset matches',hits,'/ 8')
-  assert.ok(hits >= 7 && full.length <= 10)
+  assert.equal(hits,8)
+  assert.equal(full.length,8)
+  assert.deepEqual(simple.map(n=>n.midi),expected.map(chord=>chord[1]))
   await button('Play').click()
   await page.waitForTimeout(360)
   await button('Pause').click()

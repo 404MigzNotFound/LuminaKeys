@@ -265,3 +265,15 @@ test('old uploads and edits play piano notes at the original octave without open
     assert.deepEqual(events.splice(0).filter(row=>row[0]==='auto').map(row=>row[1]),[28,40,100])
   }
 })
+
+test('a stable overtone is discarded, an independently ending octave is preserved', () => {
+  const voice = (sustain) => Float32Array.from({length:22050},(_,i)=>{
+    const phase = i*2*Math.PI*220/22050
+    return Math.sin(phase)+(sustain || i<3528 ? .32*Math.sin(phase*2) : 0)
+  })
+  const candidates = [57,69].map((pitchMidi,i)=>({
+    pitchMidi,startTimeSeconds:0,durationSeconds:i ? .16 : .97,amplitude:.54,peak:.7,onset:.55
+  }))
+  assert.deepEqual(refine(candidates,voice(true)).map(n=>n.pitchMidi),[57])
+  assert.deepEqual(refine(candidates,voice(false)).map(n=>n.pitchMidi),[57,69])
+})

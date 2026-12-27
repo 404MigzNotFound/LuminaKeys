@@ -112,6 +112,34 @@ function attackTime(pcm: Float32Array, estimate: number) {
   return target
 }
 
+// A short detection an octave above a held note can be its harmonic. Look
+// both before and after the proposed release. An overtone stays in proportion
+// to its parent. A separately struck high key typically decays independently.
+function removePartialTails(notes: Note[], pcm: Float32Array) {
+  return notes.filter((n,i) => {
+    if (n.durationSeconds > .26) return true
+    let first = i
+    while (first > 0 && n.startTimeSeconds-notes[first-1].startTimeSeconds < .035) first--
+    for (let j=first; j<notes.length && notes[j].startTimeSeconds-n.startTimeSeconds < .035; j++) {
+      const lower = notes[j]
+      if (![12,19,24,28,31].includes(n.pitchMidi-lower.pitchMidi) ||
+        endOf(lower)-endOf(n) < .2 || lower.durationSeconds < n.durationSeconds*2.4) continue
+      const strength = (pitchMidi:number, startTimeSeconds:number) =>
+        tonalSupport(pcm,{...n,pitchMidi,startTimeSeconds,durationSeconds:.09})
+      const a = Math.max(n.startTimeSeconds,lower.startTimeSeconds)
+      const b = endOf(n)+.04
+      const top = strength(n.pitchMidi,a), base = strength(lower.pitchMidi,a)
+      if (base < .045 || top > .29*base) continue
+      const late = strength(n.pitchMidi,b), body = strength(lower.pitchMidi,b)
+      if (body > .035 && top > 0) {
+        const relative = (late/body)/(top/base)
+        if (relative > .48 && relative < 1.85) return false
+      }
+    }
+    return true
+  })
+}
+
 export function refine(candidates: Candidate[], pcm: Float32Array) {
   const prior = new Map<number, Note>()
   const accepted: Note[] = []
@@ -141,5 +169,5 @@ export function refine(candidates: Candidate[], pcm: Float32Array) {
     accepted.push(note)
     prior.set(note.pitchMidi,note)
   }
-  return clean(accepted)
+  return removePartialTails(clean(accepted),pcm)
 }

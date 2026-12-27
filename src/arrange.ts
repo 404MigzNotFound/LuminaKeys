@@ -67,6 +67,17 @@ export function melody(notes: Note[], beat: number, hands: Hands) {
   const spacing = clamp(beat * .43,.205,.32)
   const cost = new Float64Array(notes.length)
   const back = new Int32Array(notes.length).fill(-1)
+  const topVoice = new Set<Note>()
+  for (let i=0; i<notes.length;) {
+    const end = chordEnd(notes,i)
+    let top: Note | undefined
+    for (let j=i; j<end; j++) {
+      const n = notes[j]
+      if (n.durationSeconds >= .145 && n.amplitude >= .32 && (!top || n.pitchMidi > top.pitchMidi)) top=n
+    }
+    if (top && end-i>1) topVoice.add(top)
+    i=end
+  }
   let best = 0, first = 0, earlier = -1
   for (let i=0; i<notes.length; i++) {
     const n = notes[i], p = n.pitchMidi
@@ -92,7 +103,7 @@ export function melody(notes: Note[], beat: number, hands: Hands) {
     const edge = p < 36 || p > 96 ? .8 : 0
     const brief = n.durationSeconds < .13 ? .55 : 0
     const strength = .38 + n.amplitude*1.75 + Math.min(.55,n.durationSeconds)*1.45
-    cost[i] = link + strength + lead - edge - brief
+    cost[i] = link + strength + lead - edge - brief + (topVoice.has(n) ? .52 : 0)
     if (cost[i] > cost[best]) best = i
   }
   const line: Note[] = []
