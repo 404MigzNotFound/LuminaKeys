@@ -10,13 +10,13 @@ const rate = 16000
 // One weak decode for repeated comparisons. Memory pressure can release it.
 let cached:WeakRef<AudioBuffer>|undefined
 let last:WeakRef<File>|undefined
-let aligned=false
-async function originalBuffer(file:File,align:boolean) {
-  const previous=aligned===align && last?.deref()===file ? cached?.deref() : undefined
+let cachedVersion=0
+async function originalBuffer(file:File,version:number) {
+  const previous=cachedVersion===version && last?.deref()===file ? cached?.deref() : undefined
   if(previous) return previous
-  const decoded=await decodeRecording(file,rate,align)
+  const decoded=await decodeRecording(file,rate,version)
   if(typeof WeakRef!=='undefined'){
-    aligned=align
+    cachedVersion=version
     last=new WeakRef(file)
     cached=new WeakRef(decoded)
   }
@@ -78,7 +78,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
     }
   }
   warm(from)
-  const original = await originalBuffer(song.source,(song.analysisVersion??0)>=15)
+  const original = await originalBuffer(song.source,song.analysisVersion??0)
   const reference = new Float32Array(length)
   const start = Math.round(rate*from)
   const channel=(i:number)=>original.getChannelData(i).subarray(start,start+length)

@@ -91,6 +91,9 @@ try {
     // regression. Runtime and heap numbers remain device-dependent.
     if(bars===3) {
       const check=(ok,metric)=>{if(!ok) regressions.push({style,mixed,metric})}
+      if(mp3) check(scores.full.medianMs<10 && scores.full.p95Ms<30,'MP3 priming and attack timing')
+      if(style==='swing') check(scores.full.extra<=1 && scores.full.p95Ms<30,'inverted stereo and swing')
+      if(mixed) check(scores.full.p95Ms<30,'mixed onset timing')
       check(scores.melody.recall===1 && scores.melody.f1>=.9,'melody')
       check(scores.bass.recall===1 && scores.bass.f1>=.7,'bass')
       check(scores.full.f1>=.9 && scores.full.repeats===0,'attacks')

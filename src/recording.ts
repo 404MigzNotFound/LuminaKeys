@@ -2,8 +2,8 @@
 // amplitude or silence. Unknown encapsulations retain the decoder's clock.
 interface Mp3Info { rate:number, samples:number, front:number, back:number }
 
-export function mp3Info(x:Uint8Array):Mp3Info|undefined {
-  if(x.length<64) return
+export function mp3Info(x:Uint8Array,analysisVersion=Infinity):Mp3Info|undefined {
+  if(analysisVersion<15 || x.length<64) return
   const view=new DataView(x.buffer,x.byteOffset,x.length)
   const tag=(i:number,n:number)=>String.fromCharCode(...x.subarray(i,i+n))
   let start=0
@@ -41,8 +41,11 @@ export function mp3Info(x:Uint8Array):Mp3Info|undefined {
   }
   // Non-seekable libmp3lame output lacks a frame count and tail padding.
   // Require both encoder signatures and a complete MPEG-1 frame chain.
+  // Some distributions ship LAME with a beta suffix in its fill bytes.
+  // A saved section or comparison must still use its original timebase.
+  const signature=analysisVersion>=17 ? /LAME3\.\d{2,3}(?: \(beta \d{1,2}\))?U{3}/ : /LAME3\.\d{2,3}U{3}/
   if(!first || !tag(0,Math.min(1024,start)).includes('Lavf') ||
-     !/LAME3\.\d{2,3}U{3}/.test(tag(header,Math.min(96,start+size-header)))) return
+     !signature.test(tag(header,Math.min(96,start+size-header)))) return
   let frames=0
   for(let i=start;i<x.length;frames++){
     const n=length(i)
@@ -61,11 +64,11 @@ export function decodedRange(info:Mp3Info|undefined,length:number,rate:number) {
   return [0,length]
 }
 
-export async function decodeRecording(file:Blob,rate:number,align=true) {
+export async function decodeRecording(file:Blob,rate:number,analysisVersion=Infinity) {
   const decoder=new OfflineAudioContext(2,1,rate)
   const bytes=await file.arrayBuffer()
   // decodeAudioData takes ownership of the input bytes.
-  const info=align ? mp3Info(new Uint8Array(bytes)) : undefined
+  const info=mp3Info(new Uint8Array(bytes),analysisVersion)
   const pcm=await decoder.decodeAudioData(bytes)
   const [start,length]=decodedRange(info,pcm.length,rate)
   if(!start && length===pcm.length) return pcm

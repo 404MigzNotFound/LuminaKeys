@@ -49,3 +49,15 @@ test('truncated, ambiguous and malformed headers never imply a timing correction
   }
   assert.deepEqual(decodedRange(undefined,18720,44100),[0,18720])
 })
+
+test('a beta encoder suffix retains the same priming and preserves earlier score clocks',()=>{
+  const data=stream(null)
+  data.write('LAME3.101 (beta 3)UUUU',45)
+  assert.equal(mp3Info(data)?.front,1105)
+  assert.equal(mp3Info(data,16),undefined)
+  data.write('LAME3.101 (test 3)UUUU',45)
+  assert.equal(mp3Info(data),undefined)
+  data.write('LAME3.100UUUUUU',45)
+  assert.equal(mp3Info(data,16)?.front,1105)
+  assert.equal(mp3Info(data,14),undefined)
+})

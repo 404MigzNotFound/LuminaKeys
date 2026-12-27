@@ -38,6 +38,11 @@ try{
       assert.ok(song.notes.every(n=>Number.isFinite(n.startTimeSeconds+n.durationSeconds+n.amplitude) &&
         n.startTimeSeconds>=0 && n.durationSeconds>0))
       assert.ok(song.natural.length>0 && report.full.hits>0)
+      // Keep floors common to both partitions. Do not turn individual
+      // study scores into targets for the transcription engine.
+      assert.ok(report.full.f1>=.5 && report.melody.recall>=.75,style+' note coverage')
+      assert.ok(report.full.medianMs<30 && report.full.p95Ms<80,style+' timing')
+      if(report.vocal) assert.ok(report.vocal.f1>=.8,style+' isolated lead')
       results.push(report)
     }
     await writeFile('test-results/'+(holdout?'held':'development')+'.json',JSON.stringify(results,null,2))
