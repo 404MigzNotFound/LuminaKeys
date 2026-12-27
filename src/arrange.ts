@@ -337,9 +337,14 @@ export function arrange(song: Song, difficulty: Difficulty, hands: Hands) {
     for(const n of selected) {
       if(n.lead) continue
       while(i<line.length && endOf(line[i])<n.startTimeSeconds-.09) i++
-      const lead=line[i]
-      const under=lead && lead.startTimeSeconds<endOf(n)+.09
-      const adjacent=under && Math.abs(lead.pitchMidi-n.pitchMidi)===1
+      const until=endOf(n)+.09
+      const under=i<line.length && line[i].startTimeSeconds<until
+      // Several syllables can land while one chord rings. A later
+      // semitone collision is just as audible as a simultaneous one.
+      let adjacent=false
+      for(let j=i;j<line.length && line[j].startTimeSeconds<until;j++){
+        if(Math.abs(line[j].pitchMidi-n.pitchMidi)===1){adjacent=true;break}
+      }
       const level=adjacent ? .48 : n.pitchMidi<36 ? .58 : n.pitchMidi<48 ? .71 : .76
       n.amplitude*=under ? level : .89
     }

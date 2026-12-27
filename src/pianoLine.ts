@@ -1,4 +1,4 @@
-import { clamp, endOf } from './music.ts'
+import { clamp, endOf, lowerBound } from './music.ts'
 import type { Note } from './music.ts'
 
 // A measurement travels from the vocal worker to score assembly only. Keep
@@ -48,7 +48,7 @@ function harmony(bed:Note[]) {
     const foreign=!!mask && !inScale(raw)
     const separate=(n.onsetDip??1)<.25 && Math.abs(measured-raw)<.18
     if(!mask || strong || separate || local[raw%12]>=.6 || n.durationSeconds>.43)
-      return {pitch:raw,weak:foreign && !strong && !separate && local[raw%12]<.6}
+      return {pitch:raw,foreign,weak:foreign && !strong && !separate && local[raw%12]<.6}
     let pitch=raw,best=0
     for(const p of [raw-1,raw+1]){
       if(!inScale(p)) continue
@@ -63,13 +63,67 @@ function harmony(bed:Note[]) {
         best=score
       }
     }
-    return {pitch,weak:foreign && pitch===raw}
+    return {pitch,foreign,weak:foreign && pitch===raw}
   }
 }
 
-type Key = VocalTone & { weak:boolean }
+type Key = VocalTone & { weak:boolean, foreign:boolean }
 const extend=(a:Note,b:Note)=>{a.durationSeconds=Math.max(endOf(a),endOf(b))-a.startTimeSeconds}
 const gap=(a:Note,b:Note)=>b.startTimeSeconds-endOf(a)
+
+// A separator can leave part of the tune entirely in the accompaniment.
+// Reuse an EXISTING attack only when another performance of the phrase
+// sings that exact key. Match timing on both sides, without beat snapping.
+function restoreDoublings(line:Key[],bed:Note[]) {
+  if(line.length<11 || !bed.length) return line
+  const byPitch=new Map<number,number[]>()
+  for(let i=2;i+2<line.length;i++){
+    const p=line[i].pitchMidi
+    if(!byPitch.has(p)) byPitch.set(p,[])
+    byPitch.get(p)!.push(i)
+  }
+  const out:Key[]=[]
+  for(let i=0;i<line.length;i++){
+    const left=line[i],right=line[i+1]
+    out.push(left)
+    if(i<2 || i+3>=line.length) continue
+    const span=right.startTimeSeconds-left.startTimeSeconds
+    if(span<.32 || span>1.18) continue
+    let match:Note|undefined, error=.085
+    const start=left.startTimeSeconds+.135
+    for(let j=lowerBound(bed,start);j<bed.length && bed[j].startTimeSeconds<right.startTimeSeconds-.105;j++){
+      const n=bed[j]
+      if(n.pitchMidi===left.pitchMidi || n.pitchMidi===right.pitchMidi ||
+         n.durationSeconds<.095 || (n.confidence??0)<.32 ||
+         Math.max(Math.abs(n.pitchMidi-left.pitchMidi),Math.abs(n.pitchMidi-right.pitchMidi))>7) continue
+      for(const k of byPitch.get(n.pitchMidi)??[]){
+        const ref=line[k]
+        if(Math.abs(k-i)<5 || ref.durationSeconds<.115 || ref.weak) continue
+        if(line[k-1].pitchMidi!==left.pitchMidi || line[k+1].pitchMidi!==right.pitchMidi) continue
+        const ratio=span/(line[k+1].startTimeSeconds-line[k-1].startTimeSeconds)
+        if(ratio<.85 || ratio>1.17) continue
+        const predict=(at:number)=>left.startTimeSeconds+(at-line[k-1].startTimeSeconds)*ratio
+        const miss=Math.abs(predict(ref.startTimeSeconds)-n.startTimeSeconds)
+        if(miss>=error) continue
+        let anchors=0
+        for(const d of [-3,-2,2,3]){
+          const a=line[k+d],b=line[i+d+(d<0?1:0)]
+          if(a && b && a.pitchMidi===b.pitchMidi &&
+             Math.abs(predict(a.startTimeSeconds)-b.startTimeSeconds)<.115) anchors++
+        }
+        if(anchors<2) continue
+        error=miss
+        match=n
+      }
+    }
+    if(!match) continue
+    const at=match.startTimeSeconds
+    if(endOf(left)>at) left.durationSeconds=at-left.startTimeSeconds
+    out.push({...match,weak:false,foreign:false,amplitude:clamp(match.amplitude,.69,.8),
+      durationSeconds:Math.min(match.durationSeconds,right.startTimeSeconds-at)})
+  }
+  return out
+}
 
 // Convert continuous vocal gestures into separate piano attacks. Keep
 // supported quick changes and detached notes, even on adjacent keys.
@@ -77,8 +131,8 @@ export function pianoLine(bed:Note[],tracked:VocalTone[]) {
   if(!tracked.some(n=>n.center!==undefined)) return tracked.map(n=>({...n}))
   const choose=harmony(bed)
   const tones:Key[]=tracked.map(n=>{
-    const {pitch,weak}=choose(n)
-    return {...n,pitchMidi:pitch,weak}
+    const {pitch,weak,foreign}=choose(n)
+    return {...n,pitchMidi:pitch,weak,foreign}
   })
   const result:Key[]=[]
   for(let i=0;i<tones.length;i++) {
@@ -91,6 +145,22 @@ export function pianoLine(bed:Note[],tracked:VocalTone[]) {
     const moving=(n.spread??0)>.44 || (n.strength??1)<.19 || n.weak
     const before=prev ? n.pitchMidi-prev.pitchMidi : 0
     const after=next ? next.pitchMidi-n.pitchMidi : 0
+    // A short, unsupported chromatic detour in a sustained vowel is
+    // usually pitch drift. Never erase a separately articulated key.
+    if(prev && next && entered && linked && n.foreign && n.durationSeconds<.21 &&
+       next.pitchMidi===prev.pitchMidi && Math.abs(tracked[i].pitchMidi-prev.pitchMidi)===1 &&
+       (n.weak || n.pitchMidi!==tracked[i].pitchMidi || (n.strength??1)<.35)){
+      extend(prev,n)
+      continue
+    }
+    // A low, short period estimate between two close pitches is often
+    // a subharmonic during a consonant. Keep detached, clean leaps.
+    if(prev && next && close && ahead && n.durationSeconds<.145 &&
+       Math.abs(before)>=5 && Math.abs(after)>=5 && Math.abs(before+after)<=3 &&
+       ((n.confidence??1)<.9 || moving) && (entered || linked)){
+      extend(prev,n)
+      continue
+    }
     if(prev && entered && before===0) {
       extend(prev,n)
       continue
@@ -120,9 +190,15 @@ export function pianoLine(bed:Note[],tracked:VocalTone[]) {
     if(n.durationSeconds<.115 && moving && (n.strength??1)<.15 && (n.onsetDip??1)>.34 && !entered && !linked) continue
     if(prev && Math.abs(before)===12 && gap(prev,n)<.075 &&
        (prev.durationSeconds<.24 || n.durationSeconds<.18) && (moving || prev.weak ||
-         (prev.strength??1)<.4 || (n.onsetDip??1)>.45)) {
-      const other=next && Math.abs(next.pitchMidi-n.pitchMidi)<Math.abs(next.pitchMidi-prev.pitchMidi)
-      if(other || (!next && prev.durationSeconds<n.durationSeconds)) prev.pitchMidi=n.pitchMidi
+         (prev.strength??1)<.4 || (n.onsetDip??1)>.45 ||
+         (gap(prev,n)<.035 && (n.confidence??1)<.82 && (prev.confidence??1)<.86))) {
+      // Minimize voice-leading distance on both sides of a short octave
+      // flip. The following note alone can favor the wrong register.
+      const prior=result.at(-2)
+      const distance=(p:number)=>(next && gap(n,next)<.45 ? Math.abs(next.pitchMidi-p) : 0)+
+        (prior && gap(prior,prev)<.45 ? Math.abs(prior.pitchMidi-p) : 0)
+      const delta=distance(n.pitchMidi)-distance(prev.pitchMidi)
+      if(delta<0 || (delta===0 && prev.durationSeconds<n.durationSeconds)) prev.pitchMidi=n.pitchMidi
       extend(prev,n)
       continue
     }
@@ -131,7 +207,7 @@ export function pianoLine(bed:Note[],tracked:VocalTone[]) {
       prev.durationSeconds=Math.max(prev.durationSeconds,n.startTimeSeconds-prev.startTimeSeconds-.018)
     result.push(n)
   }
-  return result.map(n=>{
+  return restoreDoublings(result,bed).map(n=>{
     const {pitchMidi,startTimeSeconds,durationSeconds,confidence}=n
     const amplitude=clamp(n.amplitude-.065-(durationSeconds<.14 ? .05 : 0),.5,.825)
     return {pitchMidi,startTimeSeconds,durationSeconds,confidence,amplitude,lead:true,hand:'Right' as const}

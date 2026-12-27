@@ -88,3 +88,36 @@ test('premature model releases follow bass and chords, stopping at silence and n
     assert.equal(notes[0].durationSeconds,.3)
   }
 })
+
+test('a brief octave flip follows both neighbors but clean octave jumps remain',()=>{
+  const line=[sung(64,0,.26),{...sung(71,.27,.174),confidence:.79},
+    {...sung(59,.46,.12),confidence:.75,onsetDip:.1},sung(60,.72,.29)]
+  assert.deepEqual(pitches(pianoLine([],line)),[64,59,60])
+  const jumps=[sung(60,0,.198),{...sung(72,.225,.152),confidence:.97,onsetDip:.1},sung(74,.41,.24)]
+  assert.deepEqual(pitches(pianoLine([],jumps)),[60,72,74])
+})
+
+test('a short subharmonic between nearby keys is not a piano attack',()=>{
+  const line=[sung(64,0,.21),{...sung(59,.21,.095),confidence:.83},sung(66,.305,.21)]
+  assert.deepEqual(pitches(pianoLine([],line)),[64,66])
+  const repeated=[sung(64,0,.25),{...sung(63,.25,.19),strength:.25},sung(64,.44,.41)]
+  assert.deepEqual(pitches(pianoLine(chordBed,repeated)),[64])
+})
+
+test('a repeated phrase restores only locally played unisons, once, on their real attack',()=>{
+  const motif=[67,64,62,65,69,71,69].map((p,i)=>sung(p,i*.25,.23))
+  const line=[...motif.filter((_,i)=>i!==3),...motif.map(n=>({...n,startTimeSeconds:n.startTimeSeconds+4}))]
+  line[2].durationSeconds=.43
+  const notes=[note(53,.75),note(65,.78,.26)]
+  const before=structuredClone(line)
+  const both=scoreParts(notes,line)
+  assert.equal(both.vocalLine.length,14)
+  assert.equal(both.vocalLine[3].startTimeSeconds,.78)
+  assert.equal(endOf(both.vocalLine[2]),.78)
+  assert.equal(endOf(both.vocalLine[3]),1)
+  assert.equal(both.notes.filter(n=>n.pitchMidi===65 && n.startTimeSeconds<2).length,1)
+  assert.deepEqual(both.accompaniment,notes)
+  assert.deepEqual(pianoLine([notes[0]],line).map(n=>n.pitchMidi),pitches(line))
+  assert.equal(pianoLine([note(65,.86)],line).length,13)
+  assert.deepEqual(line,before)
+})
