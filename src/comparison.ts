@@ -6,6 +6,20 @@ import type { Piano } from './piano.ts'
 import type { Song } from './music.ts'
 
 const rate = 16000
+// One weak decode for repeated comparisons. Memory pressure can release it.
+let cached:WeakRef<AudioBuffer>|undefined
+let last:WeakRef<File>|undefined
+async function originalBuffer(file:File) {
+  const previous=last?.deref()===file ? cached?.deref() : undefined
+  if(previous) return previous
+  const decoder=new OfflineAudioContext(1,1,rate)
+  const decoded=await decoder.decodeAudioData(await file.arrayBuffer())
+  if(typeof WeakRef!=='undefined'){
+    last=new WeakRef(file)
+    cached=new WeakRef(decoded)
+  }
+  return decoded
+}
 
 // Export a short, local A/B reference. Never feed the original to the main
 // transport or a recording service. Both excerpts share the same time span.
@@ -50,12 +64,13 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   await piano.unlock()
   signal.throwIfAborted()
   await ctx.addAudioWorkletModule(captureURL)
+  piano.resetPhrase()
   for (const n of song.notes) {
     if (n.startTimeSeconds>=from+duration) break
     if (n.startTimeSeconds+n.durationSeconds>from) piano.prefetch(n.pitchMidi,n.amplitude)
   }
-  const decoder = new OfflineAudioContext(1,1,rate)
-  const original = await decoder.decodeAudioData(await song.source.arrayBuffer())
+  const original = await originalBuffer(song.source)
+  await piano.prepareCapture(signal)
   const reference = new Float32Array(length)
   const start = Math.round(rate*from)
   const channel=(i:number)=>original.getChannelData(i).subarray(start,start+length)
@@ -66,6 +81,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   }
   signal.throwIfAborted()
   const scheduler = new Scheduler()
+  const fallbacks=piano.fallbacks
   const epoch=piano.clock()+.05
   const node = ctx.createAudioWorkletNode('lumina-capture',{
     outputChannelCount:[1],processorOptions:{start:epoch,duration}
@@ -90,6 +106,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
     detach()
     node.port.close()
   }
+  if(piano.fallbacks!==fallbacks) throw new Error('Sample fallback during capture')
   const offline = new OfflineAudioContext(1,length,rate)
   const buffer = offline.createBuffer(1,samples.length,ctx.sampleRate)
   buffer.getChannelData(0).set(samples)

@@ -1,3 +1,4 @@
+import { naturalPiano, type Density } from './natural.ts'
 import { playable } from './voicing.ts'
 import { scoreParts } from './lead.ts'
 import type { Interpretation } from './music.ts'
@@ -6,13 +7,15 @@ import type { Hand, Note, Song } from './music.ts'
 export type Difficulty = 'Original' | 'Advanced' | 'Intermediate' | 'Beginner'
 export type Part = 'All' | 'Melody' | 'Bass' | 'Chords'
 export interface Arrangement {
+  natural?:boolean
+  density?:Density
   interpretation:Interpretation
   part:Part
   basicBass:boolean
   duet:boolean
   raw:boolean
 }
-export const defaults:Arrangement={interpretation:'Natural',part:'All',basicBass:false,duet:false,raw:false}
+export const defaults:Arrangement={natural:false,density:'Balanced',interpretation:'Natural',part:'All',basicBass:false,duet:false,raw:false}
 export type Hands = 'Both' | Hand
 
 // Weak, short activations and retriggered tails are common transcription artifacts.
@@ -341,6 +344,11 @@ export function voices(notes:Note[],beat:number) {
 export function arrangement(song:Song,difficulty:Difficulty,hands:Hands,lead:boolean,options:Arrangement) {
   const input=interpreted(song,lead,options)
   if(options.raw && song.detected?.length) return input
+  if(options.natural && audioScore(song) && difficulty==='Original' && options.part==='All'){
+    const full=arrange(input,'Original','Both')
+    const notes=naturalPiano(full.notes,voices(full.notes,song.beat),song.beat,options.density??'Balanced')
+    return {...full,notes:notes.filter(n=>hands==='Both'||n.hand===hands)}
+  }
   if(options.part!=='All') {
     const full=arrange(input,'Original','Both')
     const notes=voices(full.notes,song.beat)[options.part].filter(n=>hands==='Both'||n.hand===hands)

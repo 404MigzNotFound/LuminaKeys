@@ -157,10 +157,19 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
   if(mode==='Simplified') {
     const natural=pianoLine(bed,tracked,'Natural')
     const out:Note[]=[]
+    const onset=new Map(tracked.map(n=>[n.startTimeSeconds,n.onsetDip??0]))
     for(const [i,n] of natural.entries()) {
       const prev=out.at(-1),next=natural[i+1]
       // Remove only connected, fast neighbor tones. Do not bridge rests
       // or remove detached syllables, independent repeats or chromatic runs.
+      if(prev && next && n.durationSeconds<.225 && gap(prev,n)<.05 && gap(n,next)<.05 &&
+        (onset.get(n.startTimeSeconds)??0)>.42 && (onset.get(next.startTimeSeconds)??0)>.42 &&
+        prev.pitchMidi===next.pitchMidi && Math.abs(n.pitchMidi-prev.pitchMidi)<=2 &&
+        n.durationSeconds<Math.max(prev.durationSeconds,next.durationSeconds)*.75) {
+        extend(prev,next)
+        continue
+      }
+      if(prev && n.startTimeSeconds<endOf(prev)-.001 && prev.pitchMidi===n.pitchMidi) continue
       if(prev && next && n.durationSeconds<.18 && gap(prev,n)<.035 && gap(n,next)<.035 &&
         prev.pitchMidi===next.pitchMidi && Math.abs(n.pitchMidi-prev.pitchMidi)===1 &&
         (n.confidence??1)<.9 && n.amplitude<=prev.amplitude) extend(prev,n)
@@ -198,6 +207,14 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
        (n.spread??0)>.55 && (n.onsetDip??0)>.6 && (n.confidence??1)<.81) continue
     // A short, unsupported chromatic detour in a sustained vowel is
     // usually pitch drift. Never erase a separately articulated key.
+    if(mode==='Natural' && prev && next && entered && linked &&
+       n.durationSeconds<.22 && before===-after && Math.abs(before)===1 &&
+       (n.onsetDip??0)>.58 && (next.onsetDip??0)>.58 &&
+       ((n.spread??0)>.34 || Math.abs((n.center??n.pitchMidi)-n.pitchMidi)>.24) &&
+       prev.durationSeconds+next.durationSeconds>.34) {
+      extend(prev,n)
+      continue
+    }
     if(prev && next && entered && linked && n.foreign && n.durationSeconds<.21 &&
        next.pitchMidi===prev.pitchMidi && Math.abs(tracked[i].pitchMidi-prev.pitchMidi)===1 &&
        (n.weak || n.pitchMidi!==tracked[i].pitchMidi || (n.strength??1)<.35)){
@@ -247,6 +264,8 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
   return restoreDoublings(settleOctaves(result),bed).map(n=>{
     const {pitchMidi,startTimeSeconds,durationSeconds,confidence}=n
     const amplitude=mode==='Faithful' ? n.amplitude : clamp(n.amplitude-.065-(durationSeconds<.14 ? .05 : 0),.5,.825)
-    return {pitchMidi,startTimeSeconds,durationSeconds,confidence,amplitude,lead:true,hand:'Right' as const}
+    const reason=n.reason??(confidence!==undefined && confidence<.5 ? 'Uncertain · harmonic recovery' :
+      Math.abs((n.center??pitchMidi)-pitchMidi)>.5 ? 'Corrected · vocal center and harmony' : 'Accepted · vocal phrase')
+    return {pitchMidi,startTimeSeconds,durationSeconds,confidence,amplitude,lead:true,hand:'Right' as const,reason}
   })
 }

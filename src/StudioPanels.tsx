@@ -179,15 +179,31 @@ export function Progress({ lib, song, select }: { lib:Library, song:Song, select
 
 function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Piano}) {
   const [clip,setClip]=useState('')
+  const [repeat,setRepeat]=useState(false)
+  const partStart=useRef(0)
   const player=useRef<HTMLAudioElement>(null)
   const duration=Math.min(8,to-from,song.duration-from)
   function switchTake(piano:boolean) {
     const audio=player.current
     if(!audio) return
     const offset=audio.currentTime>=duration+.5 ? audio.currentTime-duration-.5 : audio.currentTime
-    audio.currentTime=(piano?duration+.5:0)+(offset>=duration-.02?0:offset)
+    partStart.current=piano?duration+.5:0
+    audio.currentTime=partStart.current+(offset>=duration-.02?0:offset)
     void audio.play().catch(()=>setError('Use the audio controls to start playback.'))
   }
+  useEffect(()=>{
+    const audio=player.current
+    if(!clip || !repeat || !audio) return
+    function loop(){
+      if(!audio || (audio.paused && !audio.ended)) return
+      if(audio.ended || audio.currentTime>=partStart.current+duration-.012 || audio.currentTime<partStart.current-.03){
+        audio.currentTime=partStart.current
+        if(audio.paused) void audio.play().catch(()=>setRepeat(false))
+      }
+    }
+    const timer=window.setInterval(loop,16)
+    return ()=>clearInterval(timer)
+  },[clip,repeat,duration])
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const current=useRef<AbortController | undefined>(undefined)
@@ -195,6 +211,8 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
     setClip('')
     setError('')
     setBusy(false)
+    partStart.current=0
+    setRepeat(false)
     return ()=>current.current?.abort()
   },[song,from,to])
   async function record() {
@@ -207,8 +225,10 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
       const {compare}=await import('./comparison.ts')
       const result=await compare(piano,song,from,to,run.signal)
       if (!run.signal.aborted) setClip(result)
-    } catch {
-      if (!run.signal.aborted) setError('Could not capture piano audio. Check the piano volume and choose a section with notes.')
+    } catch (error) {
+      if (!run.signal.aborted) setError(error instanceof Error && error.message.includes('fallback') ?
+        'Some Yamaha samples were still loading. Retry capture for an accurate comparison.' :
+        'Could not capture piano audio. Check the piano volume and choose a section with notes.')
     } finally {
       if (!run.signal.aborted) setBusy(false)
     }
@@ -226,7 +246,10 @@ function Compare({song,from,to,piano}:{song:Song,from:number,to:number,piano:Pia
         <button className="secondary" onClick={()=>switchTake(false)}>Hear original</button>
         <button className="secondary" onClick={()=>switchTake(true)}>Hear piano</button>
       </div>
-      <small>Switch at the same point in the phrase.</small>
+      <Toggle name="Loop comparison" value={repeat} change={value=>{
+        if(value) partStart.current=(player.current?.currentTime??0)>=duration+.5 ? duration+.5 : 0
+        setRepeat(value)
+      }} detail="Repeat the selected take. Switch at the same point in the phrase."/>
       <audio ref={player} aria-label="Original then piano" controls className="w-full" src={clip}/>
       <a className="secondary w-full" href={clip} download={'Piano comparison '+from.toFixed(1)+'.wav'}><Download/>Download comparison</a>
     </>}
@@ -242,7 +265,7 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
   const [revised,setRevised]=useState(true)
   const [mixed,setMixed]=useState(!!original.backing)
   const song=(revised && draft) || original
-  const [settings,setSettings]=useState(draft ? defaults : options)
+  const [settings,setSettings]=useState<Arrangement>(draft ? {...defaults,natural:draft.kind==='Audio'} : options)
   const [lead,setLead] = useState(includeLead)
   const [level, setLevel] = useState<Difficulty>(draft ? 'Original' : difficulty)
   const [side, setSide] = useState<Hands>(draft ? 'Both' : hands)
@@ -283,6 +306,13 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
       {settings.part==='All' && <>
         <h3>Arrangement</h3>
         <Segments options={['Original','Advanced','Intermediate','Beginner'] as const} value={level} pick={setLevel}/>
+        {song.source && level==='Original' && <>
+          <Toggle name="Natural Piano" value={!!settings.natural} detail="Balance the melody and bass over lighter inner voices. Turn off for the full interpreted score."
+            change={natural=>setSettings({...settings,natural})}/>
+          {settings.natural && <><h3>Note density</h3>
+            <Segments options={['Minimal','Balanced','Detailed'] as const} value={settings.density??'Balanced'}
+              pick={density=>setSettings({...settings,density})}/></>}
+        </>}
         {level==='Intermediate' && !!song.chords?.length && <Toggle name="Bass + lead" value={settings.duet}
           detail="Keep one line per hand without extra chord voices."
           change={duet=>setSettings({...settings,duet})}/>}
@@ -304,6 +334,7 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
     </button>
     <p>{settings.raw?'Detections include uncertain pitches and may overlap.':
       settings.part!=='All'?'Solo uses the full score. Choose All to return to your arrangement.':
+      level==='Original' && settings.natural?'Natural Piano prioritizes the tune and bass. Changes here leave the original score intact.':
       level==='Original'?'Full score preserves all interpreted notes. Hand and finger assignments are suggestions.':
       level==='Advanced'?'Fuller voicings with up to five keys per hand and an octave span.':
       level==='Intermediate'?(settings.duet || !song.chords?.length?'One line per hand.':'Bass and melody with light harmony where supported.'):'One melodic line with optional bass.'}</p>

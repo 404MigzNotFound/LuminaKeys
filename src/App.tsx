@@ -16,7 +16,7 @@ import type { Song } from './music.ts'
 import { Piano } from './piano.ts'
 import { PianoCanvas } from './PianoCanvas.tsx'
 import { Transport } from './transport.ts'
-import { arrange, beatOf, lessons, interpreted, defaults, arrangement as arrangePart, type Difficulty, type Hands } from './arrange.ts'
+import { beatOf, lessons, interpreted, defaults, arrangement as arrangePart, type Difficulty, type Hands } from './arrange.ts'
 import { useLibrary } from './library.ts'
 import { Calibration } from './Calibration.tsx'
 import { Effects, Editor, LibraryPanel, Practice, Progress, Sound } from './StudioPanels.tsx'
@@ -311,11 +311,12 @@ function App() {
       savedAuto.current = undefined
     }
     t.loop = false
-    t.load(arrange(next, 'Original', 'Both'))
+    const settings={...defaults,natural:next.kind==='Audio' && !!next.analysisVersion}
+    t.load(arrangePart(next, 'Original', 'Both',true,settings))
     t.setWait(next.kind === 'Lesson')
     t.setCoach(next.kind === 'Lesson')
     setIncludeLead(true)
-    setOptions(defaults)
+    setOptions(settings)
     setHands('Both')
     setDifficulty('Original')
     setSong(next)
@@ -380,7 +381,7 @@ function App() {
   useEffect(() => {
     t.onError = setError
     t.onTake = (score, take) => {
-      if (take.correct) lib.record(score,take,difficulty + ' · ' + hands,difficulty==='Original' && hands==='Both' && options.part==='All' && !options.raw)
+      if (take.correct) lib.record(score,take,difficulty + ' · ' + hands,difficulty==='Original' && hands==='Both' && options.part==='All' && !options.raw && !options.natural)
       setResult(take.accuracy+'% accuracy · '+(take.assisted ? take.correct+' hits' : take.timing+'% on time'))
     }
     t.onEnd = () => { if (queue.current.length) runList(queue.current) }
@@ -648,7 +649,7 @@ function App() {
         <div className="stage-tools flex items-center justify-between">
           <div className="roll-options">
             {!live && audioScore(song) && <div className="part-switch" role="group" aria-label="Piano arrangement">
-              <button aria-pressed={difficulty==='Original' && hands==='Both' && options.part==='All' && !options.raw} onClick={()=>apply('Original','Both',true)}>Full score</button>
+              <button aria-pressed={difficulty==='Original' && hands==='Both' && options.part==='All' && !options.raw} onClick={()=>apply('Original','Both',true,includeLead,{...options,part:'All',raw:false,natural:false})}>Full score</button>
               <button aria-pressed={difficulty==='Beginner' && hands==='Both' && options.part==='All' && !options.raw && !options.basicBass} onClick={()=>apply('Beginner','Both',true)}>Melody</button>
             </div>}
             {!live && song.backing && <button className="listen-part" aria-label="Instrumental playback"

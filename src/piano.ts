@@ -250,9 +250,18 @@ export class Piano implements Instrument {
     return clamp(curve + [0, -.2, .17, -.07][presets.indexOf(this.preset)], .08, 1)
   }
 
+  async prepareCapture(signal:AbortSignal) {
+    const deadline=performance.now()+1800
+    while(this.coverage<100 && this.requested.size && performance.now()<deadline){
+      signal.throwIfAborted()
+      await new Promise(resolve=>setTimeout(resolve,25))
+    }
+    signal.throwIfAborted()
+  }
+
   resetPhrase() {
     this.requested.clear()
-    if (this.small) this.upcoming.clear()
+    this.upcoming.clear()
   }
 
   // Warm upcoming notes without waiting for the slower AI worker or a full bank.

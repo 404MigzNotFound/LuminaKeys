@@ -86,3 +86,24 @@ test('second pass restores a short isolated strike only with audio support',()=>
   assert.equal(audit.counts.Rejected,1)
   assert.equal(audit.counts.Recovered,1)
 })
+
+import { pianoLine } from '../src/pianoLine.ts'
+import { naturalPiano } from '../src/natural.ts'
+test('simplified singing drops connected ornaments, preserves articulated neighbors',()=>{
+  const input=[note(64,0,.4),note(66,.4,.15),note(64,.55,.35)].map(n=>({...n,center:n.pitchMidi,onsetDip:.7}))
+  assert.equal(pianoLine([],input,'Simplified').length,1)
+  assert.equal(pianoLine([],input,'Faithful').length,3)
+  assert.equal(pianoLine([],input.map(n=>({...n,onsetDip:.08})),'Simplified').length,3)
+})
+test('density changes preserve the lead and walking bass without changing the source',()=>{
+  const notes=[note(36,0),note(48,0),note(52,0),note(55,0),note(59,0),{...note(72,0),lead:true},note(38,.4)]
+  const before=structuredClone(notes)
+  const parts={Melody:[notes[5]],Bass:[notes[0],notes[6]],Chords:notes.slice(1,5)}
+  const sizes=['Minimal','Balanced','Detailed'].map(mode=>{
+    const result=naturalPiano(notes,parts,.56,mode)
+    for(const p of [36,38,72]) assert.ok(result.some(n=>n.pitchMidi===p))
+    return result.length
+  })
+  assert.deepEqual(notes,before)
+  assert.ok(sizes[0]<sizes[1] && sizes[1]<sizes[2])
+})
