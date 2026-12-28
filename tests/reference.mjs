@@ -162,14 +162,18 @@ export function summary(rows){
     const total=key=>studies.reduce((sum,r)=>sum+r[part][key],0)
     const tp=total('hits'),fp=total('falsePositive'),fn=total('falseNegative')
     const macro=key=>studies.reduce((sum,r)=>sum+r[part][key],0)/studies.length
+    const matched=key=>tp?studies.reduce((sum,r)=>sum+r[part].hits*r[part][key],0)/tp:null
     const worst=studies.reduce((a,b)=>a[part].f1<=b[part].f1?a:b)
     return [part,{hits:tp,falsePositive:fp,falseNegative:fn,octaves:total('octaves'),
       fragments:total('fragments'),repeats:total('repeats'),
+      onsetMs:matched('onsetMs'),durationMs:matched('durationMs'),offsetMs:matched('offsetMs'),
       pooled:{precision:tp/(tp+fp||1),recall:tp/(tp+fn||1),f1:2*tp/(2*tp+fp+fn||1)},
       macro:{precision:macro('precision'),recall:macro('recall'),f1:macro('f1')},
       worst:{style:worst.style,f1:worst[part].f1}}]
   }))
+  const average=(group,key)=>mean(group.map(r=>r[key]).filter(Number.isFinite))
   const summarize=group=>({
+    meanBeatMs:average(group,'beatMs'),meanBpmError:average(group,'bpmError'),
     ms:group.reduce((sum,r)=>sum+r.ms,0),
     peakSampledHeapMiB:Math.max(...group.map(r=>r.heapMiB??0))||null,
     chordAccuracy:group.reduce((sum,r)=>sum+r.chordLabel*r.chordCount,0)/group.reduce((sum,r)=>sum+r.chordCount,0),

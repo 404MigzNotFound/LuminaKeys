@@ -25,6 +25,7 @@ export class Scheduler {
   private stalled = false
   private lastPoll?: number
   private lastStall = -Infinity
+  private reserveUntil = -Infinity
   private lead = .15
 
   get active() { return !!this.audio }
@@ -113,8 +114,12 @@ export class Scheduler {
       // Leave queueing time for the other keys of a simultaneous chord.
       const crowded=gap>.085 && now-this.lastStall<.8
       if(gap>.085) this.lastStall=now
+      // One quiet beat between stalls does not guarantee recovery. A
+      // second delay in the burst earns the full instrument budget for
+      // four seconds. Never enlarge the cache or reschedule an attack.
+      if(crowded)this.reserveUntil=now+4
       const decay=now-this.lastStall<.8 ? 0 : gap*.1
-      const reserve=crowded ? Math.min(range.max,this.lead+gap) : 0
+      const reserve=now<this.reserveUntil ? range.max : 0
       this.lead = clamp(Math.max(gap*2+.075,this.lead-decay,reserve),range.min,range.max)
       this.lastPoll = now
     }
@@ -125,12 +130,13 @@ export class Scheduler {
     // Constructing a large chord's source nodes in one timer can occupy
     // an entire refresh. Yield only while there is ample queued audio.
     // Dispatch urgent events, including startup and seeks, synchronously.
+    const first=this.cursor
     const slice = range && !this.media ? performance.now()+3 : Infinity
     while (this.cursor < this.events.length) {
       const e = this.events[this.cursor]
       const when = this.anchor+(e.time-this.offset)/this.speed
       if (when > horizon || e.time >= this.stop) break
-      if(when-now>.2 && slice!==Infinity && performance.now()>=slice){
+      if(this.cursor>first && when-now>.3 && slice!==Infinity && performance.now()>=slice){
         this.continuation??=setTimeout(()=>{
           this.continuation=undefined
           this.fill()
@@ -164,6 +170,7 @@ export class Scheduler {
     this.audio = this.media = undefined
     this.lastPoll = undefined
     this.lastStall = -Infinity
+    this.reserveUntil = -Infinity
     this.lead = .15
     this.stalled = false
   }

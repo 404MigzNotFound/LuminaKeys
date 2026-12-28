@@ -139,3 +139,46 @@ test('strict matching counts each attack once and reports pooled, macro and wors
   assert.equal(ms50.full.pooled.f1,6/9)
   assert.equal(result.byGenre.Piano.chordAccuracy,2/3)
 })
+
+test('a held inner partial crossing a new bass needs continuous support in both signals',()=>{
+  for(const dominant of [false,true]){
+    const mix=(reset=0,gap=0)=>record(t=>{
+      const stroke=dominant ? .42*wave(33,t)+.34*wave(33,t+.001,3) :
+        .32*wave(33,t)+.12*wave(33,t,3)
+      const bass=t>.8?stroke:0
+      const at=t<.8?t:t+reset
+      const held=t>.8-gap && t<.8?0:.24*wave(52,at)+.095*wave(52,at,3)
+      return bass+held*Math.exp(-t*.35)
+    })
+    const run=(x,y=x,other=false)=>{
+      const keys=[key(52,.17,.61),key(33,.8,.57),key(52,.8,.5)]
+      if(other)keys.push(key(71,.52,.8))
+      return reviewAttacks(keys,x,compactReference(y)).filter(n=>n.pitchMidi===52)
+    }
+    const held=mix()
+    const joined=run(held)
+    assert.equal(joined.length,1)
+    assert.ok(Math.abs(endOf(joined[0])-1.3)<.001)
+    assert.equal(run(held,mix(.001)).length,2)
+    assert.equal(run(mix(0,.07)).length,2)
+    assert.equal(run(held,held,true).length,2)
+  }
+})
+
+test('after a burst of stalled polls, keep enough queued audio for the next long frame',t=>{
+  t.mock.timers.enable({apis:['setTimeout','setInterval']})
+  const scheduler=new Scheduler(),queued=[]
+  let now=0
+  const piano={clock:()=>now,scheduleAhead:{min:.8,max:1.4},release(){},
+    attack(p,v,m,time){queued.push(time-now)}}
+  const tick=dt=>{now+=dt;t.mock.timers.tick(20)}
+  try{
+    scheduler.start(piano,{notes:[key(48,4.5,.3),key(60,4.5,.3)]},0,1,6)
+    tick(.15)
+    tick(.15)
+    for(let i=0;i<165;i++)tick(.02)
+    tick(1.05)
+    assert.equal(queued.length,2)
+    assert.ok(queued.every(lead=>lead>.9))
+  }finally{scheduler.cancel()}
+})

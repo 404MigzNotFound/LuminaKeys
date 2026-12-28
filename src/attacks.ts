@@ -270,6 +270,79 @@ function restoreBassAttacks(notes:Note[],pcm:Float32Array,mix:Signal){
   return result
 }
 
+// A new bass stroke can change the phase and level of a held key's
+// fundamental when they share a partial. Look above that collision for
+// an uninterrupted, decaying partial with a single tuning slope.
+function acrossBass(x:Signal,t:number,bass:number,upper:number,h:number){
+  const low=probe(x,440*2**((bass-69)/12),.115)
+  const body=low(t+.08)
+  if(body.share<.05 || low(t-.05).amp>body.amp*.2 || low(t+.13).amp<body.amp*.6)return false
+  const f=440*2**((upper-69)/12)
+  const key=probe(x,f,.092)
+  const level=key(t-.13)
+  if(level.share<.008 || key(t+.13).share<.006)return false
+  const edge=probe(x,f,.045)
+  let quiet=0
+  for(let i=-5;i<=3;i++){
+    quiet=edge(t+.012*i).amp<level.amp*.16 ? quiet+1 : 0
+    if(quiet>=2)return false
+  }
+  const at=probe(x,h*f,.115)
+  const first=at(t-.16),last=at(t+.16)
+  if(first.amp<level.amp*.08 || first.amp>level.amp*.85 || last.amp>first.amp)return false
+  const slope=wrap(last.phase-first.phase)/16
+  let prev=first
+  for(let i=0;i<=16;i++){
+    const r=at(t-.16+i*.02)
+    if(r.share<.002 || r.amp<first.amp*.55 || r.amp>prev.amp*1.08 ||
+       Math.abs(wrap(r.phase-first.phase-i*slope))>.15)return false
+    prev=r
+  }
+  return true
+}
+
+function collides(p:number,b:Note){
+  const interval=p-b.pitchMidi
+  return b.pitchMidi<48 && !b.lead && b.durationSeconds>=.22 && (interval===19 || interval===12)
+}
+
+function joinMasked(notes:Note[],pcm:Float32Array,mix:Signal){
+  const out:Note[]=[],held=new Map<number,Note>()
+  for(const n of notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)){
+    const p=n.pitchMidi,t=n.startTimeSeconds,prior=held.get(p)
+    if(prior && !prior.lead && !n.lead && (n.confidence??1)<.8 &&
+       n.durationSeconds>=.22 && prior.durationSeconds>=.22 &&
+       t-prior.startTimeSeconds>=.22 && Math.abs(t-endOf(prior))<=.08){
+      const chord=notes.slice(lowerBound(notes,t-.04),lowerBound(notes,t+.04))
+      const masked=chord.some(b=>{
+        const k=b.pitchMidi
+        if(!collides(p,b))return false
+        for(const h of [2,3]){
+          const overtone=p+(h===2?12:19)
+          // A third key could itself supply that partial.
+          const old=held.get(overtone)
+          if(old && endOf(old)>t-.22)continue
+          const next=lowerBound(notes,t)
+          let shared=false
+          for(let i=next;i<notes.length && notes[i].startTimeSeconds<t+.22;i++)
+            if(notes[i].pitchMidi===overtone){shared=true;break}
+          if(shared)continue
+          if(acrossBass(pcm,t,k,p,h) && (pcm===mix || acrossBass(mix,t,k,p,h)))return true
+        }
+        return false
+      })
+      if(masked){
+        prior.durationSeconds=Math.max(endOf(prior),endOf(n))-prior.startTimeSeconds
+        prior.reason='Merged · upper partial held over bass'
+        continue
+      }
+    }
+    out.push(n)
+    held.set(p,n)
+  }
+  return out
+}
+
 export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
   const sorted=notes.slice().sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   const out:Note[]=[],last=new Map<number,Note>()
@@ -331,6 +404,15 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
       if(typeof start==='number'){
         note={...n,startTimeSeconds:start,durationSeconds:endOf(n)-start,reason:'Corrected · sustained chord entrance'}
       }else if(start){
+        // A separator can smear a bass partial across the seam. On a
+        // separated track verify continuity above it in both signals.
+        if(pcm!==mix && n.durationSeconds>=.22 && start.durationSeconds>=.22 &&
+           Math.abs(t-endOf(start))<=.08 &&
+           sorted.slice(lowerBound(sorted,t-.04),lowerBound(sorted,t+.04)).some(k=>collides(p,k))){
+          out.push(n)
+          last.set(p,n)
+          continue
+        }
         start.durationSeconds=Math.max(endOf(start),endOf(n))-start.startTimeSeconds
         start.reason='Merged · no second attack'
         continue
@@ -349,5 +431,6 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
     out.push(note)
     last.set(p,note)
   }
-  return restoreOctaves(restoreBassAttacks(out.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm,mix),pcm)
+  const restored=restoreBassAttacks(out.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm,mix)
+  return restoreOctaves(joinMasked(restored,pcm,mix),pcm)
 }

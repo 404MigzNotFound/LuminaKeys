@@ -1,12 +1,15 @@
 import {build,preview} from 'vite'
 import {chromium} from 'playwright'
-import {readFile,writeFile} from 'node:fs/promises'
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {measure,evaluate,verifyMidi,summary} from './reference.mjs'
 import {exercise,transfer} from './transfer.mjs'
 import {score,render,corpus,studies,phrase} from './corpus.mjs'
 
-const outDir='test-results/lab'
+// Concurrent studies must not replace each other's worker or model
+// files while Chromium is still importing successive recordings.
+await mkdir('test-results',{recursive:true})
+const outDir=await mkdtemp('test-results/lab-')
 await build({logLevel:'error',build:{outDir,rollupOptions:{input:'tests/probe.mjs',output:{entryFileNames:'probe.js'}}}})
 const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:4212}})
 const origin='http://127.0.0.1:'+server.httpServer.address().port
@@ -98,4 +101,8 @@ try{
   console.log('Summary',JSON.stringify(aggregate.all))
   await writeFile('test-results/'+(process.env.SET??'lab')+'-summary.json',JSON.stringify(aggregate,null,2))
   assert.deepEqual(errors,[])
-}finally{await browser?.close();await server.close()}
+}finally{
+  await browser?.close()
+  await server.close()
+  await rm(outDir,{recursive:true,force:true})
+}
