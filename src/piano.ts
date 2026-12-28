@@ -84,13 +84,13 @@ export class Piano implements Instrument {
   private controller = new AbortController()
   private readonly small = limitedMemory()
   private readonly budget = (this.small ? 38 : 112) * 1048576
-  readonly scheduleAhead = this.small ? { min:.42, max:.85 } : { min:.38, max:.9 }
+  readonly scheduleAhead = this.small ? { min:.64, max:1.02 } : { min:.68, max:1.28 }
   private reserve=0
   preloadSeconds(playing:boolean) {
     if(!playing) return this.small ? .4 : 1.8
     // Expand only when sample delivery falls behind. Earlier queued notes
     // retain eviction priority under the same decoded-byte budget.
-    return this.small ? 1.3+Math.min(.8,this.reserve) : 2.2+this.reserve
+    return this.small ? 1.62+Math.min(.8,this.reserve) : 2.5+this.reserve
   }
   private fallback = new PolySynth(Synth, {
     oscillator: { type: 'custom', partials: [1, .42, .18, .08, .035] },

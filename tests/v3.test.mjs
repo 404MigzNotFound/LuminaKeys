@@ -146,3 +146,18 @@ test('only a measured continuation with its original neighbor can share a Natura
   assert.equal(play(first,{...tail,continuationOf:undefined}).length,2)
   assert.equal(first.durationSeconds,.1)
 })
+
+test('a cluster of slow polls builds reserve before a long frame blocks a chord',t=>{
+  t.mock.timers.enable({apis:['setInterval']})
+  const player=new Scheduler(),hits=[]
+  let now=0
+  try{
+    const notes=[48,52,55].map(p=>note(p,1.15,.25))
+    player.start({clock:()=>now,scheduleAhead:{min:.64,max:1.02},release(){},
+      attack:(_p,_v,_m,at)=>hits.push(at-now)},{notes,duration:2},0,1,2)
+    for(let j=0;j<4;j++){now+=.1;t.mock.timers.tick(20)}
+    now+=.82;t.mock.timers.tick(20)
+    assert.equal(hits.length,3)
+    assert.ok(hits.every(headroom=>headroom>.65))
+  }finally{player.cancel()}
+})

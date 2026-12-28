@@ -108,9 +108,13 @@ export class Scheduler {
       const gap = now - (this.lastPoll ?? now)
       // Long frames often come in bursts. Hold the extra room through
       // the burst, then let it decay without rescheduling earlier events.
-      if(gap>.09 && gap*2+.04>range.min) this.lastStall=now
+      // A stream of individually tolerable delays is also a warning.
+      // Leave queueing time for the other keys of a simultaneous chord.
+      const crowded=gap>.085 && now-this.lastStall<.8
+      if(gap>.085) this.lastStall=now
       const decay=now-this.lastStall<.8 ? 0 : gap*.1
-      this.lead = clamp(Math.max(gap*2+.04,this.lead-decay),range.min,range.max)
+      const reserve=crowded ? Math.min(range.max,this.lead+gap) : 0
+      this.lead = clamp(Math.max(gap*2+.075,this.lead-decay,reserve),range.min,range.max)
       this.lastPoll = now
     }
     // A display frame may be skipped or suspended while audio continues.

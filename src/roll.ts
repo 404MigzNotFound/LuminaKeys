@@ -4,6 +4,9 @@ import { limitedMemory } from './device.ts'
 import type { Transport } from './transport.ts'
 
 type Ctx = CanvasRenderingContext2D
+type Tile={image:HTMLCanvasElement,x:number,y:number}
+const burstX=Array.from({length:16},(_,i)=>2*Math.sin(i*12.083))
+const sparkX=Array.from({length:16},(_,i)=>Math.sin(i*7.13))
 interface Key { midi: number, x: number, w: number, black: boolean }
 const purple = ['#e1acff', '#ca7bff', '#a34afb', '#bd68ff', '#310c54']
 const cyan = ['#a5faff', '#5bebff', '#15bde9', '#32e6ff', '#003845']
@@ -93,6 +96,12 @@ export class Roll {
   private beams = new Map<number, number>()
   private burstUntil = 0
   private cachedColors: string[] = []
+  private tiles=new Map<number,Tile>()
+  private tilePixels=0
+  private invalidateTiles(){
+    this.tiles.clear()
+    this.tilePixels=0
+  }
   private shades = [purple, cyan]
   private byNote = new Map<number, number>()
   private palette(m: number) { return this.shades[this.byNote.get(m) ?? (m < MIDDLE ? 0 : 1)] }
@@ -126,6 +135,7 @@ export class Roll {
     const c = this.backdrop.getContext('2d')!
     c.setTransform(r, 0, 0, r, 0, 0)
     this.ctx.setTransform(r, 0, 0, r, 0, 0)
+    this.invalidateTiles()
     this.keys = geometry(w,this.visible,this.first)
     this.rim=undefined
     this.fade=this.ctx.createLinearGradient(0,0,0,Math.min(94,this.line*.32))
@@ -173,6 +183,46 @@ export class Roll {
       if (black) return black.midi
     }
     return this.keys.find(k => !k.black && x >= k.x && x < k.x + k.w)?.midi
+  }
+
+  // Key artwork, labels and the three contact glows have fixed geometry.
+  // Rasterize at the screen's pixel phase. Keep the glows separate so
+  // particles, neighboring black keys and the strike line keep their order.
+  private stamp(c:Ctx,k:Key,lit:boolean,halo=false){
+    const col=this.palette(k.midi)
+    const variant=lit ? (col===this.shades[0]?1:2) : 0
+    const id=k.midi*6+variant+(halo?3:0)
+    let tile=this.tiles.get(id)
+    const r=this.ratio
+    if(!tile){
+      const pad=halo?k.w*2.1+1:4
+      const x=Math.floor((k.x-pad)*r), y=Math.floor((this.line-(halo?84:1))*r)
+      const width=Math.ceil((k.x+k.w+pad)*r)-x
+      const height=Math.ceil((this.line+(halo?83:this.keyHeight*(k.black?.625:1)+4))*r)-y
+      const paint=(ctx:Ctx)=>{
+        if(!halo){this.key(ctx,k,lit);return}
+        const center=k.x+k.w/2
+        glow(ctx,center,this.line,k.w*2.6,82,col[3]+'42')
+        glow(ctx,center,this.line-1,k.w*1.6,16,col[3]+'cb')
+        glow(ctx,center,this.line-1,k.w*.96,5,'#ffffffed')
+      }
+      const limit=this.lowPower ? 600000 : 1500000
+      if(width*height>limit/4){paint(c);return}
+      while(this.tilePixels+width*height>limit && this.tiles.size){
+        const [old,value]=this.tiles.entries().next().value!
+        this.tilePixels-=value.image.width*value.image.height
+        this.tiles.delete(old)
+      }
+      const image=document.createElement('canvas')
+      image.width=width;image.height=height
+      const ctx=image.getContext('2d')!
+      ctx.setTransform(r,0,0,r,-x,-y)
+      paint(ctx)
+      tile={image,x:x/r,y:y/r}
+      this.tiles.set(id,tile)
+      this.tilePixels+=width*height
+    }
+    c.drawImage(tile.image,tile.x,tile.y,tile.image.width/r,tile.image.height/r)
   }
 
   private key(c: Ctx, k: Key, lit: boolean) {
@@ -319,6 +369,7 @@ export class Roll {
     const { song, listening } = t
     const time=this.display.position(t,now)
     if (this.cachedColors.length!==t.colors.length || this.cachedColors.some((v,i)=>v!==t.colors[i])) {
+      this.invalidateTiles()
       this.cachedColors = t.colors.slice()
       this.shades = t.colors.map(colors)
       this.rim = undefined
@@ -457,11 +508,12 @@ export class Roll {
         const age = Math.max(0, (now-stamp)/560)
         if (age >= 1) { this.impacts.delete(m); continue }
         const k = this.keys[m-LOW]
+        const tint=this.palette(m)[0]
+        c.globalAlpha = (1-age) ** 1.3
         for (let i=0;i<16;i++) {
-          const x = k.x + k.w * (.5 + 2 * age * Math.sin(i * 12.083))
+          const x = k.x + k.w * (.5 + age * burstX[i])
           const y = line - (54 + i*7) * age + 45 * age ** 2
-          c.globalAlpha = (1-age) ** 1.3
-          c.fillStyle = i % 4 ? this.palette(m)[0] : '#ffffff'
+          c.fillStyle = i % 4 ? tint : '#ffffff'
           c.fillRect(x,y,1.8,3)
         }
       }
@@ -471,10 +523,10 @@ export class Roll {
     c.fillRect(0, 0, w, line)
     c.restore()
     for (const k of this.keys) if (!k.black && active.has(k.midi))
-      this.key(c, k, active.has(k.midi))
+      this.stamp(c, k, active.has(k.midi))
     // Redraw black keys over their neighbours whenever a white key lights.
     for (const k of this.keys) if (k.black && (active.has(k.midi) ||
-      active.has(k.midi - 1) || active.has(k.midi + 1))) this.key(c, k, active.has(k.midi))
+      active.has(k.midi - 1) || active.has(k.midi + 1))) this.stamp(c, k, active.has(k.midi))
     for (const p of pending) {
       const k=this.keys[p-LOW]
       const center=k.x+k.w/2
@@ -515,14 +567,12 @@ export class Roll {
     for (const m of active) {
       const k = this.keys[m - LOW], x = k.x + k.w / 2, col = this.palette(m)
       if (!t.effects || x+k.w*2.6<0 || x-k.w*2.6>w) continue
-      glow(c, x, line, k.w * 2.6, 82, col[3] + '42')
-      glow(c, x, line - 1, k.w * 1.6, 16, col[3] + 'cb')
-      glow(c, x, line - 1, k.w * .96, 5, '#ffffffed')
+      this.stamp(c,k,true,true)
       if (!fx) continue
       const elapsed = now * .001
       for (let j = 1; j <= 15; j++) {
         const age = (j * .618 + elapsed * (.64 + j % 3 * .2)) % 1
-        const dx = Math.sin(j * 7.13) * k.w * (.3 + age * .65)
+        const dx = sparkX[j] * k.w * (.3 + age * .65)
         const dy = age * (28 + (j * 37) % 60)
         c.globalAlpha = (1 - age) * .95
         c.fillStyle = j % 4 === 0 ? '#ffffff' : col[0]
