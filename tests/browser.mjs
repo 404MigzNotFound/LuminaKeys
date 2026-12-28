@@ -560,9 +560,20 @@ try {
   console.log('Playlists, pedal, lessons, scoring, and mastery passed.')
 
   await button('Library').click()
+  // Reproduce a transient Pages outage, then use the real cached bank.
+  await page.evaluate(()=>{
+    const load=window.fetch
+    window.bankAttempts=0
+    window.fetch=(input,...args)=>{
+      if(String(input).endsWith('/c5-v1/bank.json') && ++window.bankAttempts===1)
+        return Promise.resolve(new Response(null,{status:503}))
+      return load.call(window,input,...args)
+    }
+  })
   await button('Save offline').click()
   await page.getByRole('button',{ name: /Saved offline|Could not save/ }).waitFor({timeout:90000})
   await button('Saved offline').waitFor()
+  assert.ok(await page.evaluate(()=>window.bankAttempts>=2))
   const stored = await page.evaluate(async () => {
     const { scope } = await navigator.serviceWorker.ready
     const bank = await caches.open('lumina:' + scope + ':c5-v1')

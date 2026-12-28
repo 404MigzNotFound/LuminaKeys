@@ -17,6 +17,17 @@ export class Roll extends Scene {
   private sentTime=-1
   private lastSent=0
 
+  override resize(force=false){
+    super.resize(force)
+    // Prepare the background before the first attack. After playback
+    // starts, resize and present the next frame as one operation.
+    if(this.worker && !this.sent && this.w && this.h)
+      this.worker.postMessage({prepare:this.dimensions()})
+  }
+  private dimensions():PaintRequest['layout']{
+    return [this.w,this.h,this.ratio,this.visible,this.first,this.labels,this.motion]
+  }
+
   constructor(canvas:HTMLCanvasElement,local=false,recover?:()=>void){
     const threaded=!local && typeof Worker!=='undefined' && typeof OffscreenCanvas!=='undefined' &&
       !!canvas.transferControlToOffscreen && typeof FontFace!=='undefined' && typeof requestAnimationFrame!=='undefined'
@@ -69,7 +80,7 @@ export class Roll extends Scene {
     this.sent=t.targets
     const req:PaintRequest={stamp:performance.timeOrigin+stamp,time:t.time,level,score,coast,
       stop:t.loop && t.loopRegion ? t.loopRegion[1] : t.song.duration,
-      layout:[this.w,this.h,this.ratio,this.visible,this.first,this.labels,this.motion],
+      layout:this.dimensions(),
       state:{effects,colors,coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
         fullRange,auto,fingers,confirmations,gateNotes:t.gateNotes}}
     this.worker.postMessage(req)

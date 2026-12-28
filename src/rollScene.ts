@@ -201,10 +201,21 @@ export class Scene {
     return this.keys.find(k => !k.black && x >= k.x && x < k.x + k.w)?.midi
   }
 
+  private keyArt(c:Ctx,k:Key,lit:boolean,halo:boolean){
+    if(!halo){this.key(c,k,lit);return}
+    const col=this.palette(k.midi),center=k.x+k.w/2
+    glow(c,center,this.line,k.w*2.6,82,col[3]+'42')
+    glow(c,center,this.line-1,k.w*1.6,16,col[3]+'cb')
+    glow(c,center,this.line-1,k.w*.96,5,'#ffffffed')
+  }
+
   // Key artwork, labels and the three contact glows have fixed geometry.
   // Rasterize at the screen's pixel phase. Keep the glows separate so
   // particles, neighboring black keys and the strike line keep their order.
   private stamp(c:Ctx,k:Key,lit:boolean,halo=false){
+    // Copying a freshly allocated canvas can block a worker on the
+    // compositor. Draw directly there, keeping tiles for the UI fallback.
+    if(typeof document==='undefined'){this.keyArt(c,k,lit,halo);return}
     const col=this.palette(k.midi)
     const variant=lit ? (col===this.shades[0]?1:2) : 0
     const id=k.midi*6+variant+(halo?3:0)
@@ -215,15 +226,8 @@ export class Scene {
       const x=Math.floor((k.x-pad)*r), y=Math.floor((this.line-(halo?84:1))*r)
       const width=Math.ceil((k.x+k.w+pad)*r)-x
       const height=Math.ceil((this.line+(halo?83:this.keyHeight*(k.black?.625:1)+4))*r)-y
-      const paint=(ctx:Ctx)=>{
-        if(!halo){this.key(ctx,k,lit);return}
-        const center=k.x+k.w/2
-        glow(ctx,center,this.line,k.w*2.6,82,col[3]+'42')
-        glow(ctx,center,this.line-1,k.w*1.6,16,col[3]+'cb')
-        glow(ctx,center,this.line-1,k.w*.96,5,'#ffffffed')
-      }
       const limit=this.lowPower ? 600000 : 1500000
-      if(width*height>limit/4){paint(c);return}
+      if(width*height>limit/4){this.keyArt(c,k,lit,halo);return}
       while(this.tilePixels+width*height>limit && this.tiles.size){
         const [old,value]=this.tiles.entries().next().value!
         this.tilePixels-=value.image.width*value.image.height
@@ -233,7 +237,7 @@ export class Scene {
       image.width=width;image.height=height
       const ctx=image.getContext('2d')!
       ctx.setTransform(r,0,0,r,-x,-y)
-      paint(ctx)
+      this.keyArt(ctx,k,lit,halo)
       tile={image,x:x/r,y:y/r}
       this.tiles.set(id,tile)
       this.tilePixels+=width*height

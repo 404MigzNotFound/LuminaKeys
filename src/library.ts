@@ -167,6 +167,24 @@ export function useLibrary() {
 }
 export type Library = ReturnType<typeof useLibrary>
 
+// The static host can briefly reject parallel downloads. Retry only
+// transient failures and never put a failed response in the offline bank.
+async function offlineAsset(url:URL) {
+  for(let attempt=0;;attempt++){
+    let response:Response|undefined
+    try{
+      response=await fetch(url,{cache:attempt?'reload':'default'})
+    }catch(error){
+      if(attempt>=3)throw error
+    }
+    if(response?.ok)return response
+    if(attempt>=3 || (response && ![408,429,500,502,503,504].includes(response.status)))
+      throw new Error('An offline asset could not be saved.')
+    await response?.body?.cancel().catch(()=>{})
+    await new Promise(resolve=>setTimeout(resolve,350*2**attempt))
+  }
+}
+
 // The service worker caches used samples on demand. An explicit download also
 // saves the less common velocities and pedal effects for offline sessions.
 export async function saveOffline(progress: (value: number) => void) {
@@ -178,8 +196,7 @@ export async function saveOffline(progress: (value: number) => void) {
   const folder = new URL('c5-v1/',registration.scope)
   const cache = await caches.open('lumina:' + registration.scope + ':c5-v1')
   const index = new URL('bank.json',folder)
-  const bank = await fetch(index)
-  if (!bank.ok) throw new Error('Could not load the piano bank.')
+  const bank=await offlineAsset(index)
   await cache.put(index, bank.clone())
   const { files } = await bank.json() as { files:string[] }
   const stemCache = await caches.open('lumina:' + registration.scope + ':stems-v1')
@@ -188,17 +205,22 @@ export async function saveOffline(progress: (value: number) => void) {
     ...files.map(name=>({ url:new URL(name,folder), target:cache })),
     ...models.map(name=>({ url:new URL('stems-v1/'+name,registration.scope), target:stemCache })),
   ]
-  let next = 0, done = 0
+  let next=0,done=0,failed=false
   async function download() {
-    while (next < jobs.length) {
+    while (!failed && next < jobs.length) {
       const {url,target} = jobs[next++]
       if (!await target.match(url,{ignoreVary:true})) {
-        const r = await fetch(url)
-        if (!r.ok) throw new Error('One or more samples could not be saved.')
+        const r=await offlineAsset(url)
         await target.put(url,r)
       }
-      progress(Math.round(++done / jobs.length * 100))
+      if(!failed)progress(Math.round(++done / jobs.length * 100))
     }
   }
-  await Promise.all(Array.from({length:4},download))
+  try{
+    await Promise.all(Array.from({length:4},download))
+  }catch(error){
+    // In-flight requests must not overwrite the retry button with stale progress.
+    failed=true
+    throw error
+  }
 }

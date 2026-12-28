@@ -37,7 +37,7 @@ function draw(frameTime:number){
   if(moving || scene.animating(state,now-origin))frame=requestAnimationFrame(draw)
 }
 
-self.onmessage=({data}:MessageEvent<PaintRequest|{surface:OffscreenCanvas,origin:number}>)=>{
+self.onmessage=({data}:MessageEvent<PaintRequest|{prepare:PaintRequest['layout']}|{surface:OffscreenCanvas,origin:number}>)=>{
   if('surface' in data){
     origin=data.origin
     scene=new Scene(data.surface)
@@ -47,6 +47,10 @@ self.onmessage=({data}:MessageEvent<PaintRequest|{surface:OffscreenCanvas,origin
       repaint=true
       if(request && !frame)frame=requestAnimationFrame(draw)
     }).catch(()=>{})
+    return
+  }
+  if('prepare' in data){
+    scene.layout(...data.prepare)
     return
   }
   score=data.score??score
