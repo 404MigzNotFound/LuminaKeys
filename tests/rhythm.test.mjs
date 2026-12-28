@@ -18,14 +18,18 @@ test('local pulse tracks gradual tempo changes, coasts through a rest and leaves
   const before=structuredClone(notes)
   const {grid}=rhythmOf(notes.filter((_,i)=>i<8||i>10),at)
   assert.ok(Math.abs(grid[25].time-notes[25].startTimeSeconds)<.04)
-  assert.deepEqual(adjustAttacks(notes,grid,[]),before)
+  assert.deepEqual(adjustAttacks(notes,[]),before)
   assert.ok(grid.every((g,i)=>!i||grid[i-1].time<g.time))
 })
-test('weak timing correction is bounded and only follows coincident transient and beat evidence',()=>{
+test('weak timing correction is bounded and only follows measured tonal transients',()=>{
   const weak={...note(1.02),confidence:.42}
-  const grid=[{time:1}]
+  const pulse=[{time:1,strength:5,noise:false}]
+  assert.ok(Math.abs(adjustAttacks([weak],pulse)[0].startTimeSeconds-1.011)<1e-7)
+  assert.deepEqual(adjustAttacks([weak],[]),[weak])
+  assert.deepEqual(adjustAttacks([note(1.02)],pulse),[note(1.02)])
+})
+test('a percussion accent on the estimated beat cannot pull a weak key off its own attack',()=>{
+  const weak={...note(1.02),confidence:.42}
   const pulse=[{time:1,strength:5,noise:true}]
-  assert.ok(Math.abs(adjustAttacks([weak],grid,pulse)[0].startTimeSeconds-1.011)<1e-7)
-  assert.deepEqual(adjustAttacks([weak],grid,[]),[weak])
-  assert.deepEqual(adjustAttacks([note(1.02)],grid,pulse),[note(1.02)])
+  assert.deepEqual(adjustAttacks([weak],pulse),[weak])
 })

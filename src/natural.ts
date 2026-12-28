@@ -79,10 +79,15 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
               Math.max(lastBass.durationSeconds,bottom.durationSeconds)*.6))
         const abovePedal=lastBass && bottom.pitchMidi>=48 && bottom.pitchMidi-lastBass.pitchMidi>12 &&
           endOf(bottom)<endOf(lastBass)-.045
-        if(!pickup && !octave && !abovePedal && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
+        // A verified low sustain can continue beneath a second moving
+        // line. Keep its measured release when the upper voice leaves
+        // first and there is still energy in the low band at key-up.
+        const ringing=lastBass && (lastBass.decayRatio??0)>.08 && (lastBass.confidence??0)>.5 &&
+          bottom.pitchMidi>=lastBass.pitchMidi+3 && endOf(bottom)<endOf(lastBass)-.075
+        if(!pickup && !octave && !abovePedal && !ringing && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
           lastBass.durationSeconds=Math.max(.025,bassAt-lastBass.startTimeSeconds-.016)
         const low={...bottom,amplitude:bottom.amplitude*(bottom.pitchMidi<38?.84:.94)}
-        if(!pickup && !abovePedal)lastBass=low
+        if(!pickup && !abovePedal && !ringing)lastBass=low
         keep.push(low)
       }
       pitches.add(bottom.pitchMidi%12)

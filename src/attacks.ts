@@ -1,4 +1,4 @@
-import {heldFifth,sharesAttack,bassOvertone,heldBass,delayedBass,embeddedPartial,uninterrupted} from './resonance.ts'
+import {partialFragment,coupledOctave,heldFifth,sharesAttack,bassOvertone,heldBass,delayedBass,embeddedPartial,uninterrupted} from './resonance.ts'
 import {probe} from './continuity.ts'
 import {clamp,endOf,lowerBound,type Note} from './music.ts'
 
@@ -198,6 +198,13 @@ function lockedPartial(x:Signal,n:Note,lower:Note,h:number) {
     const difference=wrap(b.phase-h*a.phase)
     if(!i){phase=difference;ratio=scale}
     else if(Math.abs(wrap(difference-phase))>.25 || Math.abs(scale-ratio)>.12*ratio)return false
+  }
+  // A phase-aligned octave that releases before the bass may agree for
+  // the entire opening window. Check the far edge before discarding it.
+  if(h===2 && endOf(lower)>endOf(n)+.15){
+    const tail=endOf(n)+.082,a=root(tail),b=partial(tail)
+    if(a.share<.02 || Math.abs(b.amp/a.amp-ratio)>ratio*.16 ||
+       Math.abs(wrap(b.phase-2*a.phase-phase))>.3)return false
   }
   // A key continuing beyond the bass, even faintly, is independent.
   const release=endOf(lower)+.08
@@ -544,8 +551,14 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
   // key reported a few frames later. Keep raw detector events intact.
   return voices.filter((n,i)=>{
     if(pcm===mix && bassPrecursor(pcm,n,voices,i))return false
-    if(n.lead || n.durationSeconds<.24)return true
+    if(n.lead)return true
     const t=n.startTimeSeconds
+    if(unsupportedTransient(pcm,mix,n,voices) || partialFragment(pcm,mix,n,voices))return false
+    if(n.pitchMidi<61){
+      const nearby=voices.slice(lowerBound(voices,t-.083),lowerBound(voices,t+.083))
+      if(nearby.some(b=>coupledOctave(pcm,mix,n,b,nearby)))return false
+    }
+    if(n.durationSeconds<.24)return true
     if(pcm===mix && (n.confidence??1)<=.72){
       const rivals=voices.slice(lowerBound(voices,t-1.5),lowerBound(voices,t+.081))
       if(rivals.some(k=>heldFifth(pcm,k,n,rivals)))return false
@@ -556,4 +569,45 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
       (sharesAttack(pcm,n,k,group) && (pcm===mix || sharesAttack(mix,n,k,group))) ||
       (bassOvertone(pcm,n,k) && (pcm===mix || bassOvertone(mix,n,k)))))
   })
+}
+
+// A short, sliding low-frequency transient can borrow the partials of
+// an already ringing key. Test the proposed fundamental independently.
+function transientOnly(x:Signal,n:Note){
+  const t=n.startTimeSeconds,f=440*2**((n.pitchMidi-69)/12)
+  const band=probe(x,f,clamp(10/f,.035,.14)),hop=.011
+  let last=band(t-.018),run=0,peak=0
+  for(let dt=-.007;dt<n.durationSeconds+.012;dt+=hop){
+    const r=band(t+dt)
+    const drift=Math.abs(wrap(r.phase-last.phase))/(hop*f*tau)
+    peak=Math.max(peak,r.share)
+    run=drift<.037 && Math.min(r.share,last.share)>.0008 ? run+1 : 0
+    if(run>=5)return false
+    last=r
+  }
+  if(peak>.27)return false
+  // A separate rise in any stable upper band could belong to a real
+  // short strike with a masked fundamental. Require no such entrance.
+  for(const h of [2,3,4]){
+    const partial=probe(x,f*h,clamp(16/(f*h),.06,.15))
+    const prior=partial(t-.07)
+    let high=0,support=0
+    for(let dt=.015;dt<n.durationSeconds+.02;dt+=.024){
+      const v=partial(t+dt)
+      high=Math.max(high,v.amp)
+      support=Math.max(support,v.share)
+    }
+    if(support>.001 && high>prior.amp*1.9)return false
+  }
+  return true
+}
+
+function unsupportedTransient(x:Float32Array,mix:Signal,n:Note,notes:Note[]){
+  if(n.lead||n.pitchMidi>=72||n.durationSeconds>.32||(n.confidence??1)>.72)return false
+  const t=n.startTimeSeconds
+  const nearby=notes.slice(lowerBound(notes,t-3),lowerBound(notes,t+.09))
+  if(!nearby.some(k=>k!==n&&endOf(k)>=t+.03&&k.durationSeconds>.14&&
+    (k.pitchMidi===n.pitchMidi+12 || k.pitchMidi===n.pitchMidi+19 ||
+      (k.startTimeSeconds<t-.065 && (k.confidence??0)>.57))))return false
+  return transientOnly(x,n) && (mix===x || transientOnly(mix,n))
 }

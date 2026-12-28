@@ -169,3 +169,34 @@ export function attackPrefix(x:Float32Array,n:Note,hint:number,earliest:number){
        quick(at+.04).amp>.67*peak && quick(at+.055).amp>.69*peak)return at
   }
 }
+
+// A slow attack can cross the detector threshold at a different point
+// on every bow stroke. Follow the fundamental back to a quiet interval,
+// then require a second, narrower band to rise with it. Work in seconds
+// so a change in subdivision or tempo has no bearing on this test.
+export function gradualAttack(x:Float32Array,n:Note,previous?:Note){
+  const at=n.startTimeSeconds,f=freq(n.pitchMidi)
+  if(n.lead || n.continuationOf!==undefined || f<170 || n.durationSeconds<.07 || at<.1)return
+  const tone=probe(x,f,Math.min(.07,16/f))
+  const v=Array.from({length:18},(_,i)=>tone(at+.01*(i-10)))
+  const peak=Math.max(...v.slice(10).map(r=>r.amp))
+  if(v[10].amp<peak*.21 || v[10].share<.02 || v[12].amp<peak*.58)return
+  let low=9
+  while(low>=2 && v[low].amp>=peak*.185)low--
+  if(low<2 || low>8 || v[low-1].amp>peak*.18 || v[low-2].amp>peak*.19)return
+  const start=at+(low-10)*.01
+  if(previous && start<previous.startTimeSeconds+.074)return
+  let climb=0
+  for(let i=low+1;i<15;i++){
+    const a=v[i-1],b=v[i]
+    if(i>=13 && b.amp<a.amp*.88)break
+    if(i>low+1 && (b.amp<a.amp*.88 || Math.abs(wrap(b.phase-a.phase))>f*.0018))return
+    if(b.amp-a.amp>peak*.215)return
+    if(b.amp-a.amp>peak*.047)climb++
+  }
+  if(climb<5)return
+  const harmonic=probe(x,2*f,Math.min(.05,16/f)),high=harmonic(at+.021)
+  if(high.amp<peak*.065 || high.share<.0008 || harmonic(start-.01).amp>high.amp*.5 ||
+     harmonic(at).amp<high.amp*.18)return
+  return start
+}

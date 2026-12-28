@@ -1,5 +1,193 @@
 # Lumina Keys audio audit
 
+## Extra notes, sustained keys and timing · mixed v41 and direct v40
+
+The baseline is [7c5a7d9](https://github.com/404MigzNotFound/LuminaKeys/commit/7c5a7d9434f6c317ecbace7ecee4c7cdf1927d8c), mixed v39 and direct v38. I used separate builds and fresh Chromium profiles with the same models, bank and reference scores. The studio still works locally and offline. **Reanalyze from Original** creates a comparison so you can keep the old version and any edits.
+
+### What caused the extra sounds
+
+| Symptom | Evidence and change |
+| --- | --- |
+| A high key over a bass note | Some detector candidates followed the same string through the alleged strike and release. The verifier checks the pitch, phase and level ratio on both sides of each boundary. For a buried bass fundamental it fits string stretch from odd partials. If another held key masks a harmonic, the verifier checks when that key began and ended. Independent tuning, a separate rise or a different release can preserve a real doubling. |
+| A brief key under a sustained sound | A sliding transient sometimes borrowed evidence from a ringing voice. The short-window test looks for a stable fundamental and a separate rise in its upper bands. A mixed recording must fail these checks in both the accompaniment and original. Original detections remain available for review. |
+| A choked bass | Balanced sometimes ended the bass as soon as a higher passing note began. It now retains a measured decay that outlasts the passing note. It still makes room for repeated strikes. |
+| Uneven spacing | A noisy pulse on a beat could move an isolated weak onset by 9 ms. The onset correction no longer reads the beat grid and ignores noisy pulses. For gradual direct attacks, the verifier traces the fundamental and a second partial back to the measured rise. It checks for a valley before moving a repeated strike. |
+| An unexpected speed change | Passive loops could count expired targets as failed playing attempts. Adaptive speed now requires input. A timed lesson’s 0.70× setting and adaptive rates stay with that performance. Selecting another song restores the manual rate. Switching parts or entering Wait reads the current playback position before rebuilding the queue. |
+| A burst after a stalled poll | Expired strikes were already skipped, but overdue releases and pedal changes could trigger several mechanical and resonance samples together. Events over 30 ms late now restore damping silently. Timely key-up, pedal and resonance audio is unchanged. |
+
+### Matched studies
+
+Each generated recording has a MIDI round-trip check. An attack can match one reference of the same pitch within the stated window. Natural means Natural Piano at Balanced density, scored against every original note. The melody metric uses the extracted line. Bass compares keys below MIDI 48 with the reference bass. Solo controls are checked separately. A lower extras count can come from an onset falling inside the window.
+
+The historical 356 notes are part of the 839. A fresh baseline gave 29 extras and six misses in Full at 90 ms on that subset. The earlier 38 and eight counts predate this baseline. The separate 108-note recital and five new performances with 390 notes are outside the 839. I froze the new scores and harness before evaluating the changes and kept their results out of tuning. Two new performances cross the 30-second analysis boundary.
+
+Each count column gives hits, extras and misses. The three rates are precision, recall and F1 in percent, pooled by note. The last column gives extra attacks per minute after the change.
+
+| Notes | Part | ms | Before counts | Before rates | After counts | After rates | Extra/min |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 356 | Full | 90 | 350 / 29 / 6 | 92.35 / 98.31 / 95.24 | 350 / 24 / 6 | 93.58 / 98.31 / 95.89 | 21.23 |
+| 356 | Full | 50 | 342 / 37 / 14 | 90.24 / 96.07 / 93.06 | 343 / 31 / 13 | 91.71 / 96.35 / 93.97 | 27.42 |
+| 356 | Balanced | 90 | 332 / 19 / 24 | 94.59 / 93.26 / 93.92 | 332 / 16 / 24 | 95.40 / 93.26 / 94.32 | 14.15 |
+| 356 | Balanced | 50 | 324 / 27 / 32 | 92.31 / 91.01 / 91.65 | 325 / 23 / 31 | 93.39 / 91.29 / 92.33 | 20.35 |
+| 356 | Melody | 90 | 165 / 0 / 10 | 100.00 / 94.29 / 97.06 | 165 / 0 / 10 | 100.00 / 94.29 / 97.06 | 0.00 |
+| 356 | Melody | 50 | 164 / 1 / 11 | 99.39 / 93.71 / 96.47 | 165 / 0 / 10 | 100.00 / 94.29 / 97.06 | 0.00 |
+| 356 | Bass | 90 | 70 / 9 / 0 | 88.61 / 100.00 / 93.96 | 70 / 8 / 0 | 89.74 / 100.00 / 94.59 | 7.08 |
+| 356 | Bass | 50 | 65 / 14 / 5 | 82.28 / 92.86 / 87.25 | 65 / 13 / 5 | 83.33 / 92.86 / 87.84 | 11.50 |
+| 839 | Full | 90 | 816 / 90 / 23 | 90.07 / 97.26 / 93.52 | 816 / 74 / 23 | 91.69 / 97.26 / 94.39 | 23.69 |
+| 839 | Full | 50 | 802 / 104 / 37 | 88.52 / 95.59 / 91.92 | 806 / 84 / 33 | 90.56 / 96.07 / 93.23 | 26.89 |
+| 839 | Balanced | 90 | 779 / 66 / 60 | 92.19 / 92.85 / 92.52 | 779 / 52 / 60 | 93.74 / 92.85 / 93.29 | 16.64 |
+| 839 | Balanced | 50 | 765 / 80 / 74 | 90.53 / 91.18 / 90.86 | 769 / 62 / 70 | 92.54 / 91.66 / 92.10 | 19.84 |
+| 839 | Melody | 90 | 401 / 0 / 21 | 100.00 / 95.02 / 97.45 | 401 / 0 / 21 | 100.00 / 95.02 / 97.45 | 0.00 |
+| 839 | Melody | 50 | 399 / 2 / 23 | 99.50 / 94.55 / 96.96 | 401 / 0 / 21 | 100.00 / 95.02 / 97.45 | 0.00 |
+| 839 | Bass | 90 | 152 / 38 / 0 | 80.00 / 100.00 / 88.89 | 152 / 30 / 0 | 83.52 / 100.00 / 91.02 | 9.60 |
+| 839 | Bass | 50 | 146 / 44 / 6 | 76.84 / 96.05 / 85.38 | 146 / 36 / 6 | 80.22 / 96.05 / 87.43 | 11.52 |
+| 108 | Full | 90 | 106 / 10 / 2 | 91.38 / 98.15 / 94.64 | 106 / 10 / 2 | 91.38 / 98.15 / 94.64 | 18.97 |
+| 108 | Full | 50 | 104 / 12 / 4 | 89.66 / 96.30 / 92.86 | 106 / 10 / 2 | 91.38 / 98.15 / 94.64 | 18.97 |
+| 108 | Balanced | 90 | 104 / 9 / 4 | 92.04 / 96.30 / 94.12 | 104 / 9 / 4 | 92.04 / 96.30 / 94.12 | 17.07 |
+| 108 | Balanced | 50 | 102 / 11 / 6 | 90.27 / 94.44 / 92.31 | 104 / 9 / 4 | 92.04 / 96.30 / 94.12 | 17.07 |
+| 108 | Melody | 90 | 48 / 0 / 0 | 100.00 / 100.00 / 100.00 | 48 / 0 / 0 | 100.00 / 100.00 / 100.00 | 0.00 |
+| 108 | Melody | 50 | 46 / 2 / 2 | 95.83 / 95.83 / 95.83 | 48 / 0 / 0 | 100.00 / 100.00 / 100.00 | 0.00 |
+| 108 | Bass | 90 | 16 / 4 / 0 | 80.00 / 100.00 / 88.89 | 16 / 4 / 0 | 80.00 / 100.00 / 88.89 | 7.59 |
+| 108 | Bass | 50 | 16 / 4 / 0 | 80.00 / 100.00 / 88.89 | 16 / 4 / 0 | 80.00 / 100.00 / 88.89 | 7.59 |
+| 390 | Full | 90 | 366 / 48 / 24 | 88.41 / 93.85 / 91.04 | 366 / 45 / 24 | 89.05 / 93.85 / 91.39 | 24.71 |
+| 390 | Full | 50 | 365 / 49 / 25 | 88.16 / 93.59 / 90.80 | 365 / 46 / 25 | 88.81 / 93.59 / 91.14 | 25.25 |
+| 390 | Balanced | 90 | 361 / 39 / 29 | 90.25 / 92.56 / 91.39 | 361 / 36 / 29 | 90.93 / 92.56 / 91.74 | 19.76 |
+| 390 | Balanced | 50 | 360 / 40 / 30 | 90.00 / 92.31 / 91.14 | 360 / 37 / 30 | 90.68 / 92.31 / 91.49 | 20.31 |
+| 390 | Melody | 90 | 222 / 1 / 0 | 99.55 / 100.00 / 99.78 | 222 / 1 / 0 | 99.55 / 100.00 / 99.78 | 0.55 |
+| 390 | Melody | 50 | 222 / 1 / 0 | 99.55 / 100.00 / 99.78 | 222 / 1 / 0 | 99.55 / 100.00 / 99.78 | 0.55 |
+| 390 | Bass | 90 | 48 / 17 / 0 | 73.85 / 100.00 / 84.96 | 48 / 17 / 0 | 73.85 / 100.00 / 84.96 | 9.33 |
+| 390 | Bass | 50 | 48 / 17 / 0 | 73.85 / 100.00 / 84.96 | 48 / 17 / 0 | 73.85 / 100.00 / 84.96 | 9.33 |
+
+At 90 ms the following counts show unmatched octave substitutions, fragments inside a held key and extra repeated strikes. Some extra strikes fit more than one category. An additional octave over an otherwise matched note counts as an extra, so a zero in the first position can coexist with harmonic errors.
+
+| Notes | Full | Balanced | Melody | Bass | Chord accuracy |
+| ---: | --- | --- | --- | --- | ---: |
+| 356 | 0/10/3 → 0/9/3 | 0/10/3 → 0/9/3 | 0/0/0 → 0/0/0 | 0/0/1 → 0/0/1 | 87.10% → 87.10% |
+| 839 | 0/20/3 → 0/18/3 | 0/20/3 → 0/18/3 | 0/0/0 → 0/0/0 | 0/2/1 → 0/2/1 | 78.21% → 78.21% |
+| 108 | 0/0/1 → 0/0/1 | 0/0/1 → 0/0/1 | 0/0/0 → 0/0/0 | 0/0/0 → 0/0/0 | 81.25% → 81.25% |
+| 390 | 0/17/8 → 0/14/6 | 0/17/8 → 0/14/6 | 0/0/0 → 0/0/0 | 0/2/1 → 0/2/1 | 58.33% → 58.33% |
+
+No file lost a previously matched reference or gained extras at either tolerance on any of the four paths or the two solo controls. These are the per-file changes in extras at 90 ms. Unlisted files had unchanged counts at that tolerance.
+
+| Study | Full | Balanced |
+| --- | ---: | ---: |
+| chamber | 2 → 1 | 0 → 0 |
+| pedal-study | 6 → 5 | 4 → 3 |
+| plucked | 2 → 0 | 2 → 0 |
+| vowel-pairs | 2 → 1 | 1 → 1 |
+| reserve-keys | 4 → 3 | 4 → 3 |
+| reserve-vocal | 5 → 4 | 1 → 0 |
+| reserve-pickup | 1 → 0 | 1 → 0 |
+| reserve-pulse | 8 → 6 | 7 → 5 |
+| broken-sixths | 3 → 2 | 3 → 2 |
+| modulating-strings | 6 → 5 | 4 → 3 |
+| high-vowels | 8 → 7 | 5 → 4 |
+| steady-density | 3 → 0 | 3 → 0 |
+| lanterns | 25 → 22 | 19 → 16 |
+
+### Timing and tradeoffs
+
+I matched the same-pitch attacks at 90 ms and compared the gaps between lead notes, excluding gaps shorter than 100 ms and simultaneous chord members. Local speed error is the absolute difference between the ratio of reference spacing to detected spacing and 1. Drift is the change in signed onset error from the first to last matched lead. The figures describe the timing of transcribed notes, independent of the playback rate. Full and Balanced had zero lead ratios below 0.55 or above 1.8 and zero attacks inside annotated rests with 90 ms margins, on both versions.
+
+| Performance | Worst local speed error | Worst lead gap error, ms | Drift, ms |
+| --- | ---: | ---: | ---: |
+| Steady pulse with increasing density | 6.17% → 6.17% | 7.27 → 7.27 | 13.48 → 13.48 |
+| Quiet keys | 1.56% → 1.56% | 9.92 → 9.92 | 1.39 → 1.39 |
+| Pocket, steady with half-time drums | 3.22% → 3.22% | 9.87 → 9.87 | 11.37 → 11.37 |
+| Changing pulse | 31.64% → 18.60% | 68.89 → 49.85 | 30.10 → 30.10 |
+| Chamber | 22.58% → 5.41% | 44.57 → 27.69 | 8.89 → 8.89 |
+| Modulating strings | 6.65% → 5.12% | 22.13 → 33.06 | 30.70 → 0.70 |
+| String trio | 7.18% → 6.64% | 39.80 → 42.34 | 37.34 → −12.66 |
+| Silk | 10.16% → 10.16% | 40.48 → 40.44 | 20.91 → 0.91 |
+
+The 839-note set’s worst lead spacing error fell from 68.89 to 51.28 ms. Full onset mean absolute error fell from 10.85 to 9.79 ms and Balanced from 10.86 to 9.75 ms. Worst same-role spacing across all parts stayed at 71.18 ms. The fresh set reached 98.47 ms in an inner part. Two string performances had larger individual spacing errors even as worst local speed error and absolute drift fell. Full duration error rose from 95.18 to 95.20 ms on the 839 and from 94.59 to 95.30 ms on the 390. Balanced duration error fell from 87.71 to 87.47 ms and from 98.44 to 94.47 ms respectively. Beat estimation remains fallible. No uniform tempo or time stretching was applied.
+
+### What I kept and rejected
+
+The first bass check reduced Full extras on the 839 from 90 to 89. Checking the sliding transients brought the count to 77 and testing short partials to 75. Widening the partial tolerance in a diagnostic pass gave no further verified gain. I rejected the first gradual-rise trial because it separated a high partial from a chord in the arrangement, adding an extra Balanced attack in the chamber study. The final check requires a previously sounding octave that dies away while the third and fifth partials stay linked. This removed the regression and brought Full extras to 74. Tests retain separately tuned keys and independent releases.
+
+There is no demonstrated 99–100% result. In particular the 390-note set still has 17 extra bass detections. Dense accompaniment, overlapping voices and weak releases can produce both extra and missing notes. The same-pitch checks cannot tell whether a pianist would choose the same part reduction. The five new recordings are now published test material and should be excluded from future blind studies.
+
+### Local recording and piano output
+
+These are signal measurements. I used fresh localhost profiles with external requests blocked, the same complete 164.98-second recording and the default Balanced arrangement with Auto-play, Piano and 1.00×. I captured the C5 mix after the limiter, recorded note IDs, release IDs, buffer starts, effects and clock readings, and checked the score against each scheduled key. Analysis and playback ran locally. The private recordings, score data, samples and traces are excluded from this repository.
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Original detections | 1,984 | 1,984 |
+| Full / Balanced | 1,167 / 988 | 1,162 / 984 |
+| Melody / Bass / Chords controls | 374 / 292 / 501 | 374 / 290 / 498 |
+| Separate tracked lead | 313 | 313 |
+| Balanced releases shortened by over 60 ms from Full | 47 | 45 |
+| Scheduled Balanced attacks / matching key-ups | 988 / 988 | 984 / 984 |
+| Late sustained layers / missing samples / fallback strikes / clipped samples | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+
+The first count difference appeared in instrumental verification. Three of the four removed Balanced attacks carried an uncertain label. The fourth had initially been accepted. None showed a stable independent strike in the new two-signal check. Raw pitches, timing and durations and the tracked vocal notes were unchanged. Five retained Balanced attacks moved by at most 9 ms. Four retained keys gained more than 30 ms of sustain and none lost that much. Every arranged pitch and onset existed in Full. Proximity to a raw candidate alone cannot unambiguously identify the origin of a merged or recovered note.
+
+Both revised runs produced identical arrangements and 984 distinct C5 attacks. The baseline started 1,156 sustained layers. The revised runs started 1,152 and 1,134. Velocity blends can vary with sample availability. Grouping layers by pitch and scheduled time gave exactly one group per intended key with zero extra groups. Key releases, resonance and pedal sounds were logged separately. The absolute post-limiter peaks were 0.500 before and 0.502–0.503 after. There were no backward clock readings, rate changes or bunched scheduled intervals. Relative scheduled spacings and releases agreed with the score to within 0.001 ms. This checks Web Audio scheduling. Speaker latency and the audible prominence of a tail remain unmeasured.
+
+I aligned the separate piano performance by local spectral landmarks and compared visible key bars around the mapped attacks. Of 966 and 962 Balanced attacks with nearby visible bars, 451 and 448 shared the same register and key. A further 364 and 363 shared only a pitch class. The other performance uses different voicings and phrasing. The comparison cannot label a particular removal correct or establish accuracy on this recording. No subjective listening score was assigned.
+
+### Playback and endurance
+
+TypeScript, production packaging and 258 unit tests passed. The Chromium suite covered desktop and emulated touch, including the timed lesson followed by a different song, rapid seeks, visibility recovery, loop wrap, pitch and onset checks, repeat imports, A/B playback, saved revisions, MIDI, editing, microphone input and offline reload.
+
+The 30, 180, 300 and 600 second generated performances matched all 135, 810, 1,350 and 2,700 reference attacks at both tolerances. The ten-minute fit drifted −0.01 ms per minute. Full 1.00× playback on the revised transport ended with no backwards readings, missing samples, pending work or active voices at every length. These long playback runs preceded the last transcription refinements. The transcription checks were repeated after the timing change. The memory hint was 2 GiB and the requested V8 old-space limit was 384 MiB. Neither constrains all browser memory.
+
+The isolated reference benchmark passed. The four short studies matched 27, 33, 33 and 27 attacks with no extras or misses. The 92-second study matched 414 of 414, with 4.78 ms onset error, 13.95 ms duration error and −0.20 ms/min fitted drift. The bank stress test had zero clipped samples or fallback strikes.
+
+The contact sweep measures the first rendered sample above 2.5% of peak relative to the requested attack, then the delay until the key lights up. It used all 21 speeds in steps of 0.05× from 0.25× through 1.25×. At normal CPU speed the attack difference ranged from −1.80 to +1.38 ms and the highlight lag from 14.16 to 36.10 ms. With 6× throttling the ranges were −10.49 to +1.12 ms and 13.73 to 46.79 ms. All 42 trials used sampled audio without fallback.
+
+### Frame budget
+
+The strict full-frame test failed on both builds. I used the same 15.43-second MIDI, 6× Chromium CPU throttling, 1280×800 desktop and 390×844 touch display at DPR 2. Each profile started cold and played through twice more. I ran each timing test alone after the transcription jobs ended. Worker FPS counts moving paints. UI FPS counts animation callbacks. The values below are baseline → revised.
+
+| Profile | Roll FPS | UI FPS | Missed roll refreshes | Missed UI refreshes | Late sampled starts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop cold | 57.48 → 59.04 | 55.10 → 57.74 | 39 → 15 | 78 → 36 | 1 → 0 |
+| Desktop warm 1 | 58.78 → 59.42 | 59.10 → 58.51 | 19 → 9 | 14 → 25 | 0 → 0 |
+| Desktop warm 2 | 60.00 → 59.61 | 59.56 → 59.04 | 0 → 6 | 7 → 16 | 0 → 0 |
+| Touch cold | 59.29 → 56.86 | 58.01 → 56.15 | 11 → 49 | 31 → 61 | 0 → 0 |
+| Touch warm 1 | 57.82 → 58.38 | 58.18 → 58.56 | 34 → 25 | 29 → 23 | 0 → 0 |
+| Touch warm 2 | 59.03 → 57.95 | 58.50 → 58.75 | 15 → 32 | 24 → 20 | 0 → 0 |
+
+The six revised runs had 18 long tasks, down from 22. Estimated missed roll refreshes increased from 118 to 136, with one cold touch gap of 266.7 ms. Roll motion errors over 8 ms increased from one to three. Estimated missed UI refreshes fell from 183 to 181. These results are host-dependent. The worker and visual quality settings are unchanged. A visual stall can still make steady audio look uneven.
+
+The short check measured 59.11 FPS on desktop and 58.91 on touch, missing the 59 FPS floor on touch. Both had zero late starts. With the presentation-clock observer enabled in a separate six-run test, median roll lead was 8.00–8.20 ms. The change between the beginning and end of a performance ranged from −2.23 to +0.76 ms, but short stalls produced up to 218.14 ms of instantaneous error on touch. One cold desktop layer started with no scheduling lead. The six instrumented runs also failed the strict gate. Stable 60 FPS at 6× remains unresolved.
+
+Forcing the main-window canvas fallback for the same six runs yielded 14.11–19.81 moving FPS with 876 long tasks. It failed the same gate despite zero late sample starts. I kept the worker path and did not lower the frame requirements or visual detail.
+
+### Reproduce the comparison
+
+Use the [development setup](docs/development.md#build-and-deploy) with Node 24, Chromium and FFmpeg. Give each checkout the same prepared audio assets and dependencies. The commands copy the three revised harness files into the baseline checkout without changing its engine. The trace commands are for generated recordings only.
+
+```sh
+npm ci
+npm run build
+npx playwright install chromium
+git worktree add --detach ../baseline 7c5a7d9434f6c317ecbace7ecee4c7cdf1927d8c
+cp tests/{corpus,lab,paired}.mjs ../baseline/tests/
+cp -R public/. ../baseline/public/
+ln -s "$PWD/node_modules" ../baseline/node_modules
+npm test
+npm run test:browser
+for set in all recital sessions
+do
+  (cd ../baseline && CPU=1 TRACE_GENERATED=1 SET="$set" node tests/lab.mjs)
+  CPU=1 TRACE_GENERATED=1 SET="$set" node tests/lab.mjs
+  SET="$set" node tests/paired.mjs ../baseline/test-results
+done
+CPU=1 LONG=1 CONTACT_SWEEP=1 npm run benchmark
+for n in 30 180 300 600
+do
+  CPU=1 HEAP_MIB=384 PLAY_THROUGH=1 SECONDS_TO_TEST="$n" node tests/endurance.mjs
+done
+npm run benchmark:frames
+COMPLETE=1 npm run benchmark:frames
+COMPLETE=1 CLOCK_PROBE=1 npm run benchmark:frames
+COMPLETE=1 LOCAL_ROLL=1 npm run benchmark:frames
+```
+
 ## Attack verification and Natural Piano dynamics · mixed v39 and direct v38
 
 The comparison starts at [4a954ab](https://github.com/404MigzNotFound/LuminaKeys/commit/4a954ab814e18bb3d4476b15dccbd078da801e2c). Both engines used the same models, Yamaha bank, fixtures, MIDI labels and matching code in separate cloud Chromium profiles. These studies measure transcription against known notes. A pianist can make different voicing choices, so the Natural results show which original notes survive arrangement. They cannot grade artistry.

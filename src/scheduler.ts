@@ -207,12 +207,15 @@ export class Scheduler {
       }
       ++this.cursor
       const at = Math.max(now,when)
+      // When a poll overruns the horizon, apply the historical damping
+      // state without replaying a cluster of key-up and pedal sounds.
+      const quiet = now-when>.03 ? true : undefined
       if ('pedal' in e) {
         const {channel,value} = e.pedal
-        audio.pedal?.('file:'+channel,value>=.5,value,at)
+        audio.pedal?.('file:'+channel,value>=.5,value,at,quiet)
       } else {
         const pitch = clamp(e.note.pitchMidi,21,108)
-        if (e.up) audio.release(pitch,false,at,e.id)
+        if (e.up) audio.release(pitch,false,at,e.id,quiet)
         else if (when+e.note.durationSeconds/this.speed>now)
           audio.attack(pitch,e.note.amplitude,false,at,e.id,e.note.channel,at-when,e.note.lead)
       }

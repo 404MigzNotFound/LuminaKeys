@@ -4,7 +4,7 @@ import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {measure,evaluate,verifyMidi,summary} from './reference.mjs'
 import {exercise,transfer} from './transfer.mjs'
-import {score,render,corpus,studies,phrase,spacing,recital,recitalScore} from './corpus.mjs'
+import {score,render,corpus,studies,phrase,spacing,recital,recitalScore,sessions,sessionScore} from './corpus.mjs'
 
 // Concurrent studies must not replace each other's worker or model
 // files while Chromium is still importing successive recordings.
@@ -30,14 +30,14 @@ try{
     process.env.SET?[process.env.SET]:['development','held']
   const combined=[]
   for(const set of sets){
-    assert.ok(['development','held','transfer','validation','independent','reserve','spacing','recital'].includes(set))
+    assert.ok(['development','held','transfer','validation','independent','reserve','spacing','recital','sessions'].includes(set))
     const blind=set==='transfer'
-    const holdout=['held','transfer','independent','reserve','spacing','recital'].includes(set)
-    const extra=set==='recital'?recital:studies[set]
+    const holdout=['held','transfer','independent','reserve','spacing','recital','sessions'].includes(set)
+    const extra=set==='sessions'?sessions:set==='recital'?recital:studies[set]
     const results=[]
     for(const spec of extra??(blind?transfer:corpus(holdout))){
       const [style,,,rate,kind,codec]=spec
-      const ref=set==='recital'?recitalScore(spec):set==='spacing'?spacing(spec):extra?phrase(spec):blind?exercise(spec):score(spec,holdout)
+      const ref=set==='sessions'?sessionScore(spec):set==='recital'?recitalScore(spec):set==='spacing'?spacing(spec):extra?phrase(spec):blind?exercise(spec):score(spec,holdout)
       await verifyMidi(ref)
       body=render(ref,spec)
       const song=await page.evaluate(args=>window.runScore(args),{name:style+(codec?'.mp3':'.wav'),mixed:kind==='choir',trace:!!process.env.TRACE_GENERATED})

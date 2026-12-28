@@ -125,7 +125,7 @@ export function render(ref,spec) {
     const format=codec?['-c:a','libmp3lame','-b:a',codec==='stream'?'64k':'160k','-f','mp3']:
       ['-c:a',kind==='c5'?'pcm_s24le':'pcm_s16le','-f','wav']
     const r=spawnSync('ffmpeg',['-v','error','-f','s16le','-ar',String(rate),'-ac',String(channels),'-i','-',...format,out],
-      {input:data,maxBuffer:8e6})
+      {input:data,maxBuffer:16e6})
     if(r.status!==0)throw Error(String(r.stderr))
     return out==='-'?r.stdout:readFileSync(out)
   }finally{rmSync(tmp,{recursive:true,force:true})}
@@ -269,4 +269,53 @@ export function recitalScore([name,key,bpm,,kind]){
     }
   }
   return {...songFromNotes(name,'Generated',notes,t+.51,beat,'Audio'),beats,chords,rests}
+}
+
+// Frozen release partition. Keep its scores out of SET=all and do not
+// use these performances to select thresholds. The long takes cross a
+// 30 s analysis seam mid-phrase, with repeated keys and a held bass.
+export const sessions=[
+  ['lanterns',1,103,44100,'c5'],
+  ['silk',-2,115,32000,'strings'],
+  ['lift',0,138,44100,'choir','tagged'],
+  ['dotted',2,121,48000,'guitar','stream'],
+  ['pocket',-1,127,32000,'synth','tagged']
+]
+export function sessionScore([name,key,bpm,,kind]){
+  const beat=60/bpm,notes=[],beats=[],chords=[],rests=[],drums=[]
+  const add=(channel,pitch,at,length,level)=>notes.push({pitchMidi:pitch+key,channel,
+    role:['voice','bass','harmony'][channel],amplitude:level,startTimeSeconds:at,durationSeconds:length})
+  let at=.47
+  const long=kind==='c5' || kind==='synth'
+  const line={c5:[72,75,74,69,70,70,68,66,70,72,67,69,74,76,68,67],
+    synth:[67,74,71,70,67,68,66,66,65,67,68,71,72,74,68,72],
+    strings:[70,69,69,67,66,68,70,72,75,73,72,69,70,67,71,70],
+    guitar:[68,73,71,68,71,75,73,74,71,70,70,66,67,68,73,74],
+    choir:[66,71,73,73,69,70,72,71,74,73,70,68,66,70,67,68]}[kind]
+  for(let bar=0;bar<(long?18:4);bar++){
+    const pace=beat*(kind==='synth'?1:[1,.97,.84,1.12][bar%4])
+    if(bar%4===2){rests.push([at,at+beat]);at+=beat}
+    const root=[38,34,41,36][bar%4],quality=bar%4===0?'m':''
+    const tones=[0,quality?3:4,7]
+    chords.push({at,root:(root+key)%12,quality,pcs:tones.map(v=>(v+root+key)%12)})
+    add(1,root,at,pace*3.78,.55)
+    for(const [j,tone] of tones.entries()){
+      if(!j && bar%2)continue
+      const delay=(kind==='guitar'?.065:.012)*j
+      add(2,root+12+tone,at+delay,pace*3.49-delay,j===1?.19:.34)
+    }
+    for(let i=0;i<4;i++){
+      const index=bar*4+i
+      beats.push(at)
+      if(i%2===0)drums.push(at)
+      const count=kind==='synth' && (bar%4===3 || i===2)?2:1
+      const gap=pace/count
+      for(let j=0;j<count;j++){
+        const delay=kind==='guitar' && i%2?.24:0
+        add(0,line[(index+j+Math.floor(bar/4)*3)%line.length],at+gap*(j+delay),gap*(.82-delay),.62)
+      }
+      at+=pace
+    }
+  }
+  return {...songFromNotes(name,'Generated',notes,at+.64,beat,'Audio'),beats,chords,rests,drums}
 }

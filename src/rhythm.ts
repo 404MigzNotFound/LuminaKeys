@@ -115,20 +115,22 @@ export function rhythmOf(notes:Note[],duration:number,pulses:Pulse[]=[]) {
   return {beat,grid,rhythm}
 }
 
-// Only move uncertain instrument detections slightly toward a measured
-// transient when the local grid agrees. Keep the measured release time.
-export function adjustAttacks(notes:Note[],grid:BeatMark[],pulses:Pulse[]) {
-  let g=0,k=0
+// The tempo grid is descriptive. Only a measured, non-percussive
+// transient may refine an isolated, uncertain onset. Never move an
+// already corrected key or its release.
+export function adjustAttacks(notes:Note[],pulses:Pulse[]) {
+  let k=0
   return notes.map((n,i)=>{
     const time=n.startTimeSeconds
-    while(grid[g+1] && grid[g+1].time<time-.05) g++
     while(k<pulses.length && pulses[k].time<time-.025) k++
     const pulse=pulses[k]
-    if(!pulse || pulse.strength<3 || Math.abs(pulse.time-time)>.025 || !grid[g] ||
-      Math.abs(grid[g].time-pulse.time)>.032 || (n.confidence??1)>=.5 || n.lead ||
+    if(!pulse || pulse.noise || pulse.strength<3 || Math.abs(pulse.time-time)>.025 ||
+      (n.confidence??1)>=.5 || n.lead || n.reason?.startsWith('Corrected') ||
       (notes[i-1] && time-notes[i-1].startTimeSeconds<.03) ||
       (notes[i+1] && notes[i+1].startTimeSeconds-time<.03)) return n
     const shift=clamp((pulse.time-time)*.5,-.009,.009)
-    return {...n,startTimeSeconds:time+shift,durationSeconds:n.durationSeconds-shift}
+    if(!shift || n.durationSeconds-shift<.025)return n
+    return {...n,startTimeSeconds:time+shift,durationSeconds:n.durationSeconds-shift,
+      reason:'Corrected · nearby transient'}
   })
 }

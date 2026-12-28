@@ -605,7 +605,13 @@ try {
   await page.getByText('With help 100% · In time 0%').waitFor()
   await page.getByText('0% mastery',{exact:true}).waitFor()
   await button('Close').click()
-  console.log('Playlists, pedal, lessons, scoring, and mastery passed.')
+  await button('Try in time').click()
+  assert.equal(Number(await speed.inputValue()),.7)
+  await button('Library').click()
+  await page.locator('.song-choice').filter({hasText:'Ode to Joy'}).click()
+  await page.getByRole('heading',{name:'Ode to Joy'}).waitFor()
+  assert.equal(Number(await speed.inputValue()),1)
+  console.log('Playlists, pedal, lessons, tempo restoration, scoring, and mastery passed.')
 
   await button('Library').click()
   // Reproduce a transient Pages outage, then use the real cached bank.

@@ -672,7 +672,7 @@ export class Piano implements Instrument {
       const lift=clamp((when-voice.start)/.35,0,1)
       this.effect('up-'+rootOf(m),voice.velocity*(.032-.009*lift),when,manual)
     }
-    if (this.depth(voice)<.5) this.finish(id,true,when)
+    if (this.depth(voice)<.5) this.finish(id,!quiet,when)
   }
 
   private finish(id:number,resonance:boolean,when:number,steal=false) {
@@ -711,7 +711,7 @@ export class Piano implements Instrument {
     if (!quiet && previous!==current) this.effect(current?'pedal-D':'pedal-U',.048,when,!file)
     if (!current) for (const [id,v] of this.voices) {
       if (file && (v.manual || v.channel!==channel)) continue
-      if (!v.down && this.depth(v)<.5) this.finish(id,true,when)
+      if (!v.down && this.depth(v)<.5) this.finish(id,!quiet,when)
     }
   }
 

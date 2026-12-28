@@ -32,6 +32,7 @@ export class Transport {
   private scheduler = new Scheduler(at=>this.warmPhrase(at))
   private gate = new Map<number,number>()
   private passes = 0
+  private attempted = false
   private gateCursor = 0
   private manual = new Map<string,number>()
   wrongPitch?: number
@@ -111,6 +112,7 @@ export class Transport {
     if (this.coaching !== on) this.passes = 0
     this.confirmations.clear()
     this.coaching = on
+    this.attempted = false
     this.coach.reset(lowerBound(this.targets,this.time))
     this.wrongPitch = undefined
     this.wake()
@@ -123,20 +125,24 @@ export class Transport {
     if (!this.coach.correct && !this.coach.errors) return
     const result = this.coach.result(whole,this.wait)
     this.onTake(this.song, result)
+    // Expiring targets while listening is not an attempt. In a loop,
+    // adaptive practice would otherwise slow every pass without input.
+    if(!this.attempted){ this.passes=0; return }
     const strong = (this.autoSpeed || this.adaptive) && !this.wait && result.accuracy >= 90 &&
       (result.timing ?? 0) >= 85 && (result.expected ?? 0) >= 3
     this.passes = strong ? this.passes+1 : 0
     if(this.adaptive && !this.wait && (result.expected??0)>=3 &&
        (result.accuracy<70 || (result.timing??100)<60)) {
-      this.setSpeed(Math.max(.25,Math.round((this.speed-.05)*100)/100))
+      this.setSpeed(Math.max(.25,Math.round((this.speed-.05)*100)/100),true)
       return
     }
-    if (this.passes >= 2) this.setSpeed(Math.round((this.speed + .05) * 100) / 100)
+    if (this.passes >= 2) this.setSpeed(Math.round((this.speed + .05) * 100) / 100,true)
   }
   time = 0
   playing = false
   calibrationMs = calibration()
   speed = 1
+  private selectedSpeed = 1
   auto = true
   loop = false
   wait = false
@@ -243,8 +249,11 @@ export class Transport {
     this.voice?.volume(piano)
   }
 
-  load(song: Song) {
+  load(song: Song, samePerformance=false) {
     this.pause()
+    // A lesson count-in or an adaptive take owns only this performance.
+    // Keep that tempo across an arrangement change, not a new import.
+    if(!samePerformance)this.setSpeed(this.selectedSpeed)
     this.clearHands()
     if (!song.backing || this.song.backing !== song.backing) {
       this.releaseBacking()
@@ -336,8 +345,9 @@ export class Transport {
     if (this.playing) this.tick(now)
   }
 
-  setSpeed(value: number) {
+  setSpeed(value: number, practice=false) {
     const speed = clamp(value, .25, 1.25)
+    if (!practice) this.selectedSpeed = speed
     if (speed === this.speed) return
     ++this.clockRevision
     this.snapshot()
@@ -376,6 +386,7 @@ export class Transport {
 
   setWait(on: boolean) {
     if (this.wait === on) return
+    this.snapshot()
     this.wait = on
     this.passes = 0
     this.pending.clear()
@@ -437,6 +448,7 @@ export class Transport {
     const at=position-(id.startsWith('ear:') ? 0 : this.calibrationMs*this.speed/1000)
     if (!this.wait) {
       if (this.coaching) {
+        this.attempted = true
         const hits = this.coach.correct
         this.coach.strike(this.targets,p,at,this.speed,now,false)
         if (this.coach.correct > hits) this.confirmations.set(pianoPitch(p),detectedAt)

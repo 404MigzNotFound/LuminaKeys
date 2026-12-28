@@ -1,5 +1,5 @@
 import {probe} from './continuity.ts'
-import {clamp, endOf, type Note} from './music.ts'
+import {clamp, endOf, lowerBound, type Note} from './music.ts'
 
 type Signal=Float32Array|Int16Array
 const hz=(p:number)=>440*2**((p-69)/12)
@@ -141,7 +141,7 @@ export function delayedBass(x:Float32Array,mix:Signal,n:Note,other:Note){
 // third and fifth partial still disclose the same tuning and envelope.
 // Unlike octaves, a tempered major third two octaves up should drift
 // measurably against that fifth partial. Preserve unresolved cases.
-function sharedFifth(x:Signal,lower:Note,upper:Note){
+function sharedFifth(x:Signal,lower:Note,upper:Note,mask?:Note){
   const base=hz(lower.pitchMidi)
   const start=Math.max(lower.startTimeSeconds,upper.startTimeSeconds)
   const stop=Math.min(endOf(lower),endOf(upper))
@@ -166,14 +166,20 @@ function sharedFifth(x:Signal,lower:Note,upper:Note){
   const steps=Math.ceil((to-from)/.022)
   let a=third(from),b=fifth(from),phase=0
   const ratio=head.amp/third(mid).amp
-  if(ratio<.08 || ratio>1.65)return false
+  if(ratio<.08 || ratio>(mask?2:1.65))return false
+  // An earlier octave contributes its own fifth harmonic here. It must
+  // already be sounding and then disappear while the proposed key and
+  // the lower string still ring in phase.
+  if(mask && (octave(start-.052).amp<head.amp*.5 ||
+      octave(stop-.046).amp>head.amp*.12 || fifth(stop-.046).amp<head.amp*.42))return false
   for(let i=0;i<=steps;i++){
     const t=from+(to-from)*i/steps
     const u=third(t),v=fifth(t)
     phase+=wrap(v.phase-b.phase)-5/3*wrap(u.phase-a.phase)
     if(u.share<.001 || v.share<.00045 || Math.abs(phase)>.33 ||
        Math.abs(v.amp/u.amp-ratio)>ratio*.18 || v.amp>root(t).amp*.49 ||
-       octave(t).amp>v.amp*.17 || (next && next(t).amp>v.amp*.17))return false
+       (octave(t).amp>v.amp*.17 && (!mask || t>endOf(mask)+.025)) ||
+       (next && next(t).amp>v.amp*.17))return false
     a=u;b=v
   }
   return true
@@ -298,14 +304,17 @@ export function sharesAttack(x:Signal,upper:Note,lower:Note,neighbors:Note[]){
 // fundamental. Fit the stretch from odd harmonics (unaffected by an
 // octave doubling), then verify the even ones against the same string.
 // For small inharmonicity, partial frequency / index is linear in index².
-function oneString(x:Signal,lower:Note){
+function oneString(x:Signal,lower:Note,offset=0){
   const f=hz(lower.pitchMidi),t=lower.startTimeSeconds,d=lower.durationSeconds
   const width=clamp(13/f,.185,.24)
-  const start=t+.5*width+.025,stop=t+Math.min(.295,d-.5*width-.022)
+  const start=t+.5*width+.025+offset,stop=t+Math.min(.295+offset,d-.5*width-.022)
   const slope=[0],level=[0]
   if(stop-start<.12)return false
   for(let h=1;h<=7;h++){
     const band=probe(x,h*f,width),a=band(start),b=band(stop)
+    // A missing fundamental has no usable phase. Its amplitude still
+    // bounds this case. Odd partials 3, 5 and 7 establish the string.
+    if(h===1){level.push(a.amp);slope.push(0);continue}
     if(a.share<.00025 || b.share<.00012 || b.amp>a.amp*1.7 || b.amp<a.amp*.21)return false
     const count=Math.ceil((stop-start)/.036)
     let last=a,phase=0
@@ -330,9 +339,16 @@ function oneString(x:Signal,lower:Note){
   // Both ends must agree. Do not collapse an octave entering or
   // continuing on its own, even if most of the sustain is shared.
   const top=probe(x,2*f,.13)
-  let prior=top(stop)
-  for(let at=stop+.035;at<t+d-.055;at+=.035){
+  const center=top(t+.13)
+  let prior=center
+  if(prior.amp<level[2]*.45)return false
+  for(let at=t+.165;at<t+d-.055;at+=.035){
     const sample=top(at)
+    // A second string can enter after the fit and beat against a
+    // louder partial without making an obvious amplitude valley.
+    const expected=(at-t-.13)*4*Math.PI*slope[2]
+    if(sample.amp>level[2]*.25 &&
+       Math.abs(wrap(sample.phase-center.phase-expected))>.34)return false
     if(sample.amp>prior.amp*1.35 && sample.amp>level[2]*.18)return false
     if(sample.amp>level[2]*.2 && Math.abs(wrap(sample.phase-prior.phase))>.56)return false
     prior=sample
@@ -344,7 +360,13 @@ export function bassOvertone(x:Signal,upper:Note,lower:Note){
   return !upper.lead && !lower.lead && lower.pitchMidi<45 && lower.pitchMidi>=25 &&
     upper.pitchMidi===lower.pitchMidi+12 && Math.abs(upper.startTimeSeconds-lower.startTimeSeconds)<.058 &&
     lower.durationSeconds>.4 && lower.durationSeconds<2.5 &&
-    Math.abs(endOf(upper)-endOf(lower))<.145 && oneString(x,lower)
+    Math.abs(endOf(upper)-endOf(lower))<.145 &&
+    // A pluck or a beating neighbour may contaminate the first fit.
+    // Move the fit only. The attack and release checks stay in place.
+    [0,.06,.12,.18].some(offset=>{
+      const start=Math.min(upper.startTimeSeconds,lower.startTimeSeconds)
+      return oneString(x,{...lower,startTimeSeconds:start,durationSeconds:Math.max(endOf(lower),endOf(upper))-start},offset)
+    })
 }
 
 // A quiet fifth partial can outlast several other chord changes.
@@ -354,6 +376,13 @@ export function bassOvertone(x:Signal,upper:Note,lower:Note){
 export function heldFifth(x:Float32Array,lower:Note,upper:Note,rivals:Note[]){
   if(lower.lead || upper.lead || upper.pitchMidi-lower.pitchMidi!==28 ||
      (lower.confidence??0)<.55 || (upper.confidence??1)>.72 || upper.durationSeconds<.24)return false
+  if(Math.abs(lower.startTimeSeconds-upper.startTimeSeconds)<.08 &&
+     Math.abs(endOf(lower)-endOf(upper))<.08){
+    const mask=rivals.find(k=>k.pitchMidi===lower.pitchMidi+12 && (k.confidence??0)>.55 &&
+      k.startTimeSeconds<upper.startTimeSeconds-.02 && endOf(k)>upper.startTimeSeconds+.06 &&
+      endOf(k)<Math.min(endOf(lower),endOf(upper))-.1)
+    if(mask && sharedFifth(x,lower,upper,mask))return true
+  }
   const start=upper.startTimeSeconds-.115,stop=endOf(upper)+.115
   if(start<lower.startTimeSeconds+.095 || stop>endOf(lower)-.095)return false
   const base=hz(lower.pitchMidi)
@@ -389,4 +418,108 @@ export function heldFifth(x:Float32Array,lower:Note,upper:Note,rivals:Note[]){
     prev=v
   }
   return strong===0 || (strong>=6 && apart>strong*.7)
+}
+
+// A sustained key two octaves above a bass note can mask the usual
+// upper-partial veto. Follow the low note and its octave on both sides
+// of the reported fragment. Only discount a competing band if it is
+// already ringing or is independently accounted for by a longer key.
+function followsBass(x:Signal,bass:Note,octave:Note,neighbors:Note[]){
+  const f=hz(bass.pitchMidi),start=bass.startTimeSeconds,stop=endOf(bass)
+  const width=clamp(12/f,.13,.205)
+  const root=probe(x,f,width),upper=probe(x,2*f,width),third=probe(x,3*f,width)
+  const from=start+Math.max(.155,width*.83),to=Math.min(stop-width*.54,endOf(octave)-.043)
+  if(to-from<.12 || to-from>4)return false
+  const base=root(from),body=upper(from),ratio=body.amp/base.amp
+  if(base.share<.04 || body.share<.002 || ratio<.075 || ratio>.47 ||
+    third(from).amp<base.amp*.065)return false
+  const phase=body.phase-2*base.phase
+  const overtones=[4,6].map(h=>{
+    const band=probe(x,h*f,.108)
+    const other=neighbors.some(k=>k.pitchMidi===bass.pitchMidi+(h===4?24:31) &&
+      k.startTimeSeconds<from && endOf(k)>endOf(octave)+.09)
+    return {band,masked:band(start-.065).amp>body.amp*.34 || other}
+  })
+  const count=Math.ceil((to-from)/.033)
+  let last=body
+  for(let i=0;i<=count;i++){
+    const t=from+(to-from)*i/count
+    const a=root(t),b=upper(t)
+    if(a.share<.01 || b.share<.0007 || Math.abs(b.amp/a.amp-ratio)>ratio*.145 ||
+       Math.abs(wrap(b.phase-2*a.phase-phase))>.27 ||
+       Math.abs(wrap(b.phase-last.phase))>.038*2*Math.PI*f*.033 ||
+       b.amp>last.amp*1.25 || b.amp<last.amp*.68)return false
+    for(const {band,masked} of overtones){
+      const level=band(t).amp/b.amp
+      if(level>.14 && !(masked && level>1.05))return false
+    }
+    last=b
+  }
+  // Listen on the far side of an early key-up too. A genuine octave
+  // cutting off while the parent continues breaks their level ratio.
+  if(stop-endOf(octave)>.16){
+    const at=endOf(octave)+.084,a=root(at),b=upper(at)
+    if(a.share<.02 || Math.abs(b.amp/a.amp-ratio)>ratio*.14 ||
+       Math.abs(wrap(b.phase-2*a.phase-phase))>.28)return false
+  }
+  const edge=probe(x,2*f,.093)
+  if(edge(start-.06).amp>body.amp*.19)return false
+  // A bass detector can end early. Allow a common tail only while
+  // the same phase and level relation survives past the estimated end.
+  for(const dt of [.07,.15,.25]){
+    const t=stop+dt
+    const a=root(t),b=upper(t)
+    if(b.amp<body.amp*.18)return a.amp<base.amp*.29
+    if(Math.abs(b.amp/a.amp-ratio)>ratio*.17 || Math.abs(wrap(b.phase-2*a.phase-phase))>.3)return false
+  }
+  return false
+}
+
+export function coupledOctave(x:Float32Array,mix:Signal,n:Note,bass:Note,neighbors:Note[]){
+  if(n.lead || bass.lead || n.pitchMidi-bass.pitchMidi!==12 || bass.pitchMidi>=49 ||
+     (bass.confidence??0)<.48 || Math.abs(n.startTimeSeconds-bass.startTimeSeconds)>.074 ||
+     endOf(n)>endOf(bass)+.09 || bass.durationSeconds<.36)return false
+  return followsBass(x,bass,n,neighbors) && (mix===x || followsBass(mix,bass,n,neighbors))
+}
+
+// A detector can report just a slice of a ringing octave or twelfth.
+// Measure the band through the proposed boundaries. A distinct short
+// attack, beating partial or independent release must remain playable.
+function partialTrack(x:Signal,n:Note,k:Note,h:number) {
+  const f=hz(k.pitchMidi),start=n.startTimeSeconds,stop=endOf(n)
+  const width=clamp(14/f,.092,.162)
+  const a=probe(x,f,width),b=probe(x,f*h,width)
+  const from=Math.max(k.startTimeSeconds+width*.65,start-.09)
+  const to=Math.min(endOf(k)-width*.54,stop+.09)
+  if(to-from<.1)return false
+  const lead=start-k.startTimeSeconds>.16
+  const tail=endOf(k)-stop>.16
+  const mid=(from+to)/2,A=a(mid),B=b(mid)
+  const ratio=B.amp/A.amp,phase=B.phase-h*A.phase
+  if(A.share<.024 || B.share<.0005 || ratio>.54 || ratio<.02)return false
+  const limit=x instanceof Int16Array?5512:11025
+  const others=[2,3].filter(m=>m*h*f<limit).map(m=>probe(x,m*h*f,.076))
+  if(!others.length)return false
+  const count=Math.ceil((to-from)/.024)
+  for(let i=0;i<=count;i++){
+    const t=from+(to-from)*i/count,u=a(t),v=b(t)
+    if(u.share<.012 || v.share<.00027 || Math.abs(v.amp/u.amp-ratio)>ratio*.22 ||
+      Math.abs(wrap(v.phase-h*u.phase-phase))>.39)return false
+    if(others.some(c=>c(t).amp>v.amp*.22))return false
+  }
+  if(!lead && b(k.startTimeSeconds-.067).amp>B.amp*.25)return false
+  if(!tail && b(endOf(k)+.081).amp>B.amp*.25)return false
+  return true
+}
+export function partialFragment(x:Float32Array,mix:Signal,n:Note,notes:Note[]){
+  if(n.lead || (n.confidence??1)>.79 || n.durationSeconds>1.6)return false
+  const t=n.startTimeSeconds
+  const nearby=notes.slice(lowerBound(notes,t-2),lowerBound(notes,t+.065))
+  return nearby.some(k=>{
+    const delta=n.pitchMidi-k.pitchMidi
+    const h=delta===12?2:delta===19?3:0
+    return h!==0 && !k.lead && endOf(k)>endOf(n)-.045 &&
+      k.durationSeconds>.24 && (k.confidence??0)>.42 &&
+      partialTrack(x,n,k,h) && (mix===x || partialTrack(mix,n,k,h))
+  })
 }

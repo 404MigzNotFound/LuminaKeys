@@ -1,5 +1,5 @@
 import { reviewAttacks } from './attacks.ts'
-import {attackPrefix,chordEntrance} from './continuity.ts'
+import {attackPrefix,chordEntrance,gradualAttack} from './continuity.ts'
 import {hann} from './window.ts'
 import { sustain } from './sustain.ts'
 import { displacedBass, measuredAttack } from './partials.ts'
@@ -507,11 +507,12 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
   }
   const result=reviewAttacks(checked,pcm,reference)
   if(reference===pcm){
-    const last=new Map<number,number>()
+    const last=new Map<number,Note>()
     const candidates=raw.slice().sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
     for(const n of result){
       const t=n.startTimeSeconds,p=n.pitchMidi
-      const earliest=last.get(p)??0
+      const prev=last.get(p)
+      const earliest=prev?endOf(prev):0
       const hints:number[]=[]
       for(let j=lowerBound(candidates,Math.max(earliest,t-.22));j<candidates.length;j++){
         const fragment=candidates[j]
@@ -527,7 +528,7 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
             hints.push(at)
         }
       }
-      last.set(p,endOf(n))
+      last.set(p,n)
       for(const hint of hints){
         const start=attackPrefix(pcm,n,hint,earliest)
         if(start===undefined)continue
@@ -536,6 +537,18 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
         n.reason='Corrected · continuous rise before detector fragment'
         break
       }
+      if(n.startTimeSeconds!==t)continue
+      const start=gradualAttack(pcm,n,prev)
+      if(start===undefined)continue
+      // A repeat can share a detector boundary. Only trim that key if
+      // the measured valley is inside its very last frames.
+      if(prev && start<earliest){
+        if(earliest-start>.06 || prev.lead || prev.continuationOf!==undefined)continue
+        prev.durationSeconds=start-prev.startTimeSeconds
+      }
+      n.durationSeconds=endOf(n)-start
+      n.startTimeSeconds=start
+      n.reason='Corrected · gradual pitch rise'
     }
     result.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   }

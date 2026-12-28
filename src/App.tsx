@@ -360,7 +360,7 @@ function App() {
     select(lessons[index])
     currentOctave.current=4
     setOctave(4)
-    t.setSpeed(1)
+    t.setSpeed(1,true)
     t.play()
   }
   function retry(timed:boolean) {
@@ -376,7 +376,7 @@ function App() {
     t.setWait(!timed)
     t.setCoach(true)
     t.seek(0)
-    if (timed) { t.setSpeed(.7); count(2) }
+    if (timed) { t.setSpeed(.7,true); count(2) }
     else t.play()
     update()
   }
@@ -413,11 +413,13 @@ function App() {
   })
 
   function apply(level:Difficulty, side:Hands, inPlace=false, lead=includeLead, settings={...options,part:defaults.part,raw:false,basicBass:false}) {
-    const position = t.time, resume = inPlace && t.playing, coaching = t.coaching
+    const resume = inPlace && t.playing, coaching = t.coaching
     const range = t.loopRegion, active = t.loop
     const arrangement = arrangePart(song,level,side,lead,settings)
     if (!arrangement.notes.length) return
-    t.load(arrangement)
+    if (resume) t.pause()
+    const position = t.time
+    t.load(arrangement,true)
     t.loopRegion = range
     t.loop = active
     t.seek(inPlace ? position : range && active ? range[0] : 0)

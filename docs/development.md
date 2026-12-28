@@ -30,17 +30,18 @@ The setup script copies the bundled Basic Pitch model and prepares the piano ban
 | `src/PianoCanvas.tsx`, `src/roll.ts`, `src/rollScene.ts`, `src/roll.worker.ts`, `src/lanes.ts` | Touch controls, cached keyboard and animation |
 | `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-The [audio audit](../AUDIO_AUDIT.md) compares the current engines with `4a954ab`. These are pooled same-pitch F1 scores within 90 ms on generated recordings with verified MIDI. The 356 notes are included in the extended set.
+The [audio audit](../AUDIO_AUDIT.md) compares v41 and v40 with `7c5a7d9`. These are pooled same-pitch F1 scores within 90 ms on generated recordings with verified MIDI. The 356 notes are included in the extended set.
 
 | Study | Full score before → after | Natural Piano before → after | Full extras / misses after |
 | --- | ---: | ---: | ---: |
-| Historical, 356 notes | 94.32% → 95.24% | 93.37% → 93.92% | 29 / 6 |
-| Extended, 839 notes | 92.71% → 93.52% | 91.90% → 92.52% | 90 / 23 |
+| Historical, 356 notes | 95.24% → 95.89% | 93.92% → 94.32% | 24 / 6 |
+| Extended, 839 notes | 93.52% → 94.39% | 92.52% → 93.29% | 74 / 23 |
 | Separate recital, 108 notes | 94.64% → 94.64% | 94.12% → 94.12% | 10 / 2 |
+| Separate sessions, 390 notes | 91.04% → 91.39% | 91.39% → 91.74% | 45 / 24 |
 
-At 50 ms, Full score F1 rose from 90.89% to 91.92% across the 839 notes and from 91.96% to 92.86% on recital. Broader harmonic suppression lost genuine notes in a diagnostic trial. Quiet inner voices, backing vocals and extra bass strikes remain difficult. There is no verified 99% result.
+At 50 ms, Full score F1 rose from 91.92% to 93.23% across the 839 notes and from 92.86% to 94.64% on recital. Broader harmonic suppression lost genuine notes in a diagnostic trial. Quiet inner voices, backing vocals and extra bass strikes remain difficult. There is no verified 99% result.
 
-In the isolated dense MIDI test at 6× CPU throttling, the revised roll ran at 59.94–60.00 FPS across six whole performances, with three missed refreshes. The main window stalled for up to 116.7 ms. With the queue prepared on load and less work per voice, measured main-thread task time went from 18.23 to 17.50 seconds. Neither build passed the strict frame gate. The audit includes the slower runs, memory checks and independent audio timing measurements.
+In the earlier v39 and v38 dense MIDI test at 6× CPU throttling, the roll ran at 59.94–60.00 FPS across six whole performances, with three missed refreshes. The main window stalled for up to 116.7 ms. With the queue prepared on load and less work per voice, measured main-thread task time went from 18.23 to 17.50 seconds. Neither build passed the strict frame gate. The audit includes the slower runs, memory checks and independent audio timing measurements.
 
 In the V2 audit on a 92-second generated study, both earlier versions matched 414 attacks with zero extras. Mean absolute duration error fell from 58.13 to 13.95 ms. On the hosted syncopated stream, extra attacks fell from 16 to 6 while both versions matched 33 of 34 notes. Long chords, weak bass, percussion and dense mixes remain difficult. Review **Original detections** and solo the bass and chord parts before exporting.
 
@@ -67,9 +68,11 @@ CPU=1 SET=reserve npm run benchmark:extended
 CPU=1 SET=spacing npm run benchmark:extended
 CPU=1 TRACE_GENERATED=1 SET=all npm run benchmark:extended
 CPU=1 TRACE_GENERATED=1 SET=recital npm run benchmark:extended
+CPU=1 TRACE_GENERATED=1 SET=sessions npm run benchmark:extended
 # With the same harness run on a separate baseline checkout
 node tests/paired.mjs ../baseline/test-results
 SET=recital node tests/paired.mjs ../baseline/test-results
+SET=sessions node tests/paired.mjs ../baseline/test-results
 COMPLETE=1 npm run benchmark:frames
 COMPLETE=1 CLOCK_PROBE=1 npm run benchmark:frames
 CPU=1 LONG=1 CONTACT_SWEEP=1 npm run benchmark
@@ -79,7 +82,7 @@ do
 done
 ```
 
-The `recital` set adds four independent performances outside `SET=all`. The `spacing` set combines rising note density, half-time percussion, rests, quiet keys, tempo changes and a vocal double. The optional trace command writes only the generated study events to the ignored `test-results` directory. The paired check flags a lost matching reference or an increase in false positives for any file at either tolerance.
+The `sessions` set adds five MIDI-verified performances, including two that cross analysis windows. The `recital` set adds four independent performances outside `SET=all`. The `spacing` set combines rising note density, half-time percussion, rests, quiet keys, tempo changes and a vocal double. The optional trace command writes only the generated study events to the ignored `test-results` directory. The paired check flags a lost matching reference or an increase in false positives for any file at either tolerance.
 
 Run `npm run benchmark:frames` after a production build to measure the roll and the main window separately under Chromium’s 6× CPU throttle. The probe imports a generated MIDI study and reports frame intervals, motion jitter and late sample starts. Set `PROBE_SECONDS` for a longer run. Supply a local file with `PROBE_MIDI` or use `PROBE_AUDIO` for an MP3. The MP3 path waits for local transcription before throttling playback of Natural Piano on both viewports. Leave at least three extra seconds in the recording for startup and shutdown. Results depend on the host. See [the audio audit](../AUDIO_AUDIT.md) for the measurement limits.
 

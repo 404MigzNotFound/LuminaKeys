@@ -66,6 +66,8 @@ Choose **Left** or **Right** in [Practice](docs/player-guide.md#choose-an-arrang
 
 <a name="verification"></a>
 
-[Run locally](docs/development.md#run-locally) · [Build and test](docs/development.md#verification) · [Audio audit](AUDIO_AUDIT.md) · [Version 1.0.0](package.json) · [Mixed recordings v39 and direct recordings v38](docs/player-guide.md)
+[Balanced playback test](AUDIO_AUDIT.md) · 66 → 52 extra attacks with the same 779 matches across 839 generated notes at 90 ms. [Refresh a saved recording](docs/player-guide.md#refresh-a-saved-recording).
+
+[Run locally](docs/development.md#run-locally) · [Build and test](docs/development.md#verification) · [Audio audit](AUDIO_AUDIT.md) · [Version 1.0.0](package.json) · [Mixed recordings v41 and direct recordings v40](docs/player-guide.md)
 
 [Salamander Grand Piano](public/credits.txt) by Alexander Holm · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)

@@ -96,7 +96,7 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
   const {result:cleaned,audit}=verify(detected,refine(notes,pcm,mixed,side,pulses),pcm,pulses,reference)
   postMessage({stage:'Checking rhythm, bass and chord changes'})
   const timing=rhythmOf([...cleaned,...guide].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm.length/rate,pulses)
-  const result=adjustAttacks(cleaned,timing.grid,pulses)
+  const result=adjustAttacks(cleaned,pulses)
   // Classify the instrumental bed first. A secondary singer, like the
   // tracked lead, can move over a held chord without changing its name.
   const chords=chordsOf(result,timing.beat)
