@@ -272,6 +272,6 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
     const amplitude=mode==='Faithful' ? n.amplitude : clamp(n.amplitude-.065-(durationSeconds<.14 ? .05 : 0),.5,.825)
     const reason=n.reason??(confidence!==undefined && confidence<.5 ? 'Uncertain · harmonic recovery' :
       Math.abs((n.center??pitchMidi)-pitchMidi)>.5 ? 'Corrected · vocal center and harmony' : 'Accepted · vocal phrase')
-    return {pitchMidi,startTimeSeconds,durationSeconds,confidence,amplitude,lead:true,hand:'Right' as const,reason}
+    return {pitchMidi,startTimeSeconds,durationSeconds,confidence,amplitude,sourceLevel:n.strength,lead:true,hand:'Right' as const,reason}
   })
 }

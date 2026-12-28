@@ -1,3 +1,4 @@
+import { shapePerformance, inferPedal } from './expression.ts'
 import { naturalPiano, type Density } from './natural.ts'
 import { playable } from './voicing.ts'
 import { scoreParts } from './lead.ts'
@@ -344,7 +345,7 @@ export function voices(notes:Note[],beat:number) {
 // A chord considered on its own can fit both hands but still conflict
 // with a key held over from the previous beat. Try moving one inner note
 // to the free hand without changing pitch, onset, duration or dynamics.
-function redistribute(notes:Note[],source:Note[]){
+function redistribute(notes:Note[],source:Note[],expressive=false){
   const assigned=new Set(source.filter(n=>n.hand || n.finger).map(n=>n.pitchMidi+'@'+n.startTimeSeconds))
   let changed=false
   let held:Note[]=[]
@@ -364,12 +365,30 @@ function redistribute(notes:Note[],source:Note[]){
     const same=neighbors.filter(k=>k.hand===other)
     // An idle hand can take the key too. Stay on the appropriate
     // side of the held voice and respect explicit hands and fingers.
-    if(same.length>=5)continue
+    if(same.length>=5){
+      if(!expressive)continue
+      // Five successive keys under a long sustain can use the same
+      // finger. Count only the keys down together on the receiving hand.
+      let active:Note[]=[]
+      for(const k of same){
+        const at=Math.max(start,k.startTimeSeconds)
+        active=active.filter(v=>endOf(v)>at+.025)
+        active.push(k)
+        if(active.length>=5)break
+      }
+      if(active.length>=5)continue
+    }
     n.hand=other
     delete n.finger
     changed=true
   }
-  if(changed)for(const hand of ['Left','Right'] as const)
+  // A provisional fingering belongs to the full chord. Recalculate
+  // after reduction and legato, preserving every explicit digit.
+  if(expressive){
+    const fixed=new Set(source.filter(n=>n.finger).map(n=>n.pitchMidi+'@'+n.startTimeSeconds))
+    for(const n of notes)if(!fixed.has(n.pitchMidi+'@'+n.startTimeSeconds))delete n.finger
+  }
+  if(changed || expressive)for(const hand of ['Left','Right'] as const)
     fingers(notes.filter(n=>n.hand===hand),hand)
 }
 
@@ -378,9 +397,14 @@ export function arrangement(song:Song,difficulty:Difficulty,hands:Hands,lead:boo
   if(options.raw && song.detected?.length) return input
   if(options.natural && audioScore(song) && difficulty==='Original' && options.part==='All'){
     const full=arrange(input,'Original','Both')
-    const notes=naturalPiano(full.notes,voices(full.notes,song.beat),song.beat,options.density??'Balanced')
-    if(song.kind==='Audio' && options.density!=='Detailed')redistribute(notes,input.notes)
-    return {...full,notes:notes.filter(n=>hands==='Both'||n.hand===hands)}
+    const parts=voices(full.notes,song.beat)
+    const notes=naturalPiano(full.notes,parts,song.beat,options.density??'Balanced')
+    const expressive=song.kind==='Audio' && (song.analysisVersion??0)>=38
+    if(expressive)shapePerformance(notes,parts,song)
+    if(song.kind==='Audio' && options.density!=='Detailed')redistribute(notes,input.notes,expressive)
+    const selected=notes.filter(n=>hands==='Both'||n.hand===hands)
+    const pedals=expressive && !song.pedals ? inferPedal(selected,song) : song.pedals
+    return {...full,notes:selected,pedals}
   }
   if(options.part!=='All') {
     const full=arrange(input,'Original','Both')

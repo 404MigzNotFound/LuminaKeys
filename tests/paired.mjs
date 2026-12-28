@@ -4,12 +4,12 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {evaluate} from './reference.mjs'
-import {corpus,studies} from './corpus.mjs'
+import {corpus,studies,recital} from './corpus.mjs'
 import {transfer} from './transfer.mjs'
 
 const [baseline,candidate='test-results']=process.argv.slice(2)
 assert.ok(baseline,'Pass the baseline test-results directory, then the candidate directory')
-const groups={development:corpus(false),held:corpus(true),transfer,...studies}
+const groups=process.env.SET==='recital'?{recital}:{development:corpus(false),held:corpus(true),transfer,...studies}
 const time=n=>n.startTimeSeconds
 const byTime=(a,b)=>time(a)-time(b)
 const parts={

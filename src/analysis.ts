@@ -1,5 +1,5 @@
 import { reviewAttacks } from './attacks.ts'
-import {chordEntrance} from './continuity.ts'
+import {attackPrefix,chordEntrance} from './continuity.ts'
 import {hann} from './window.ts'
 import { sustain } from './sustain.ts'
 import { displacedBass, measuredAttack } from './partials.ts'
@@ -506,6 +506,39 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
     checked.push(n)
   }
   const result=reviewAttacks(checked,pcm,reference)
+  if(reference===pcm){
+    const last=new Map<number,number>()
+    const candidates=raw.slice().sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+    for(const n of result){
+      const t=n.startTimeSeconds,p=n.pitchMidi
+      const earliest=last.get(p)??0
+      const hints:number[]=[]
+      for(let j=lowerBound(candidates,Math.max(earliest,t-.22));j<candidates.length;j++){
+        const fragment=candidates[j]
+        if(fragment.startTimeSeconds>t-.05)break
+        if(fragment.pitchMidi===p && fragment.durationSeconds<.105 &&
+           (fragment.confidence??0)>.58)hints.push(fragment.startTimeSeconds)
+      }
+      if(n.durationSeconds>.36 && p<=67){
+        for(let j=lowerBound(anchors,Math.max(earliest,t-.85));j+1<anchors.length;j++){
+          const at=anchors[j].startTimeSeconds
+          if(t-at<.14)break
+          if(anchors[j+1].startTimeSeconds-at<.038 && anchors[j+1].pitchMidi!==anchors[j].pitchMidi)
+            hints.push(at)
+        }
+      }
+      last.set(p,endOf(n))
+      for(const hint of hints){
+        const start=attackPrefix(pcm,n,hint,earliest)
+        if(start===undefined)continue
+        n.durationSeconds=endOf(n)-start
+        n.startTimeSeconds=start
+        n.reason='Corrected · continuous rise before detector fragment'
+        break
+      }
+    }
+    result.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+  }
   // Rare, quiet short strikes can be lost at the amplitude gate. Require
   // an isolated attack, a stable tone and a real release in both views.
   for(const n of result) {
@@ -534,4 +567,32 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
   }
   result.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
   return {result,audit:{counts,timing}}
+}
+
+// Keep acoustic level separate from model salience. Compare within
+// register so the level of the bass cannot set the touch of the treble.
+export function measureTouch(notes:Note[],pcm:Float32Array){
+  const groups:Note[][]=[[],[],[]]
+  for(const n of notes){
+    const p=n.pitchMidi,t=n.startTimeSeconds
+    const width=Math.min(n.durationSeconds*.8,p<48?.16:.095)
+    const body=band(pcm,p,t+.012,width)
+    if(body.share<.006 || body.power<1e-10)continue
+    n.sourceLevel=Math.sqrt(body.power)
+    groups[p<48?0:p<65?1:2].push(n)
+    if(n.durationSeconds<.17)continue
+    const edge=band(pcm,p,endOf(n)-width,width)
+    const tail=band(pcm,p,endOf(n)+.012,width)
+    // Rising energy after release is more likely a different attack.
+    if(edge.share>.006 && tail.share>.001 && tail.power<edge.power &&
+       edge.power>body.power*.018)n.decayRatio=Math.sqrt(tail.power/edge.power)
+  }
+  for(const group of groups){
+    group.sort((a,b)=>a.sourceLevel!-b.sourceLevel!)
+    const strong=group[Math.floor(.9*group.length)]?.sourceLevel
+    for(const n of group){
+      if(strong && group.length>=5)n.sourceLevel=n.sourceLevel!/strong
+      else delete n.sourceLevel
+    }
+  }
 }

@@ -4,6 +4,39 @@ import type { Instrument } from './transport.ts'
 
 type Event = { time:number, id:number, note:Note, up:boolean } | { time:number, pedal:PedalEvent }
 
+// A comparison may start after key-up while the strings are still
+// ringing. Extend only the sample reservations, never the score or the
+// scheduler's own release events. CC64 changes apply after same-time keys.
+export function captureKeys(song:Song,from:number,until:number){
+  const intervals=new Map<number,{start:number,end:number}[]>()
+  for(const {time,value,channel} of song.pedals??[]){
+    if(time>=until)break
+    let row=intervals.get(channel)
+    if(!row)intervals.set(channel,row=[])
+    const last=row.at(-1)
+    if(last?.end===until){
+      if(value<.5)last.end=time
+    }else if(value>=.5)row.push({start:time,end:until})
+  }
+  const keys:Note[]=[]
+  for(const n of song.notes){
+    if(n.startTimeSeconds>=until)break
+    let end=endOf(n)
+    const row=intervals.get(n.channel??0)
+    if(row){
+      let lo=0,hi=row.length
+      while(lo<hi){
+        const mid=(lo+hi)>>1
+        if(row[mid].start<end)lo=mid+1
+        else hi=mid
+      }
+      if(lo)end=Math.max(end,row[lo-1].end)
+    }
+    if(end>from)keys.push(end===endOf(n)?n:{...n,durationSeconds:end-n.startTimeSeconds})
+  }
+  return keys
+}
+
 // A separate cursor owns future audio. Neither painting nor grading dispatches
 // these notes. A new run cancels even voices already queued in Web Audio.
 export class Scheduler {
@@ -36,14 +69,9 @@ export class Scheduler {
     if (!this.audio?.clock || this.media) return undefined
     return this.offset + Math.max(0,(this.audio.presentationClock?.()??this.audio.clock())-this.anchor)*this.speed
   }
-  start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement, epoch?:number) {
-    this.cancel()
-    if (!audio.clock) return
-    this.audio = audio
-    this.media = media
-    this.offset = from
-    this.speed = speed
-    this.stop = stop
+  // Prepare on load. Sorting a long score in the Play gesture competes
+  // with constructing the first chord and painting the first frame.
+  prepare(song:Song) {
     if (song !== this.song) {
       this.song = song
       const events: Event[] = []
@@ -53,6 +81,16 @@ export class Scheduler {
       for (const pedal of song.pedals ?? []) events.push({time:pedal.time,pedal})
       this.events = events.sort((a,b)=>a.time-b.time)
     }
+  }
+  start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement, epoch?:number) {
+    this.cancel()
+    if (!audio.clock) return
+    this.audio = audio
+    this.media = media
+    this.offset = from
+    this.speed = speed
+    this.stop = stop
+    this.prepare(song)
     if (this.media && (this.media.paused || this.media.seeking || this.media.readyState<3)) this.stalled=true
     else this.restore(from,epoch)
     this.fill()
@@ -70,8 +108,15 @@ export class Scheduler {
         pedals.set(channel,value)
         if (value < .5) for (const [id,n] of sustained)
           if ((n.channel ?? 0) === channel && endOf(n) <= e.time) sustained.delete(id)
-      } else if (!e.up) sustained.set(e.id,e.note)
-      else if ((pedals.get(e.note.channel ?? 0) ?? 0) < .5) sustained.delete(e.id)
+      } else if (!e.up) {
+        // A later hammer damps the old, lifted key on this channel.
+        // Seeking past that strike must not revive both voices.
+        const channel=e.note.channel??0
+        if((pedals.get(channel)??0)>=.5)for(const [id,n] of sustained)
+          if((n.channel??0)===channel && n.pitchMidi===e.note.pitchMidi && endOf(n)<=e.time)
+            sustained.delete(id)
+        sustained.set(e.id,e.note)
+      } else if ((pedals.get(e.note.channel ?? 0) ?? 0) < .5) sustained.delete(e.id)
     }
     // Scan history before reading the clock. A long seek can otherwise
     // exhaust the attack budget before we even construct a source.

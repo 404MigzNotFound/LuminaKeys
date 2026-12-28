@@ -3,7 +3,7 @@
 import {build,preview} from 'vite'
 import {writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
-import {study,synth,verifyMidi} from './reference.mjs'
+import {study,synth,verifyMidi,evaluate} from './reference.mjs'
 import assert from 'node:assert/strict'
 
 const seconds=Number(process.env.SECONDS_TO_TEST??30)
@@ -53,6 +53,12 @@ try {
   const at=result.notes.at(-1).startTimeSeconds
   assert.ok(at>seconds-2 && at<seconds+1)
   console.log(JSON.stringify({seconds,attacks:result.notes.length,last:at,ms:result.ms,heapMiB:result.heapMiB}))
+  // A repeated key and a lost key can cancel in a total note count.
+  // Match each MIDI attack, including around the 30-second seams.
+  for(const tolerance of [.05,.09]){
+    const {hits,falsePositive,falseNegative,f1,durationMs,driftMsPerMinute}=evaluate(ref.notes,result.notes,tolerance)
+    console.log('Endurance matches',JSON.stringify({tolerance,hits,falsePositive,falseNegative,f1,durationMs,driftMsPerMinute}))
+  }
   if(process.env.PLAY_THROUGH){
     const passes=process.env.REPLAY==='1'?2:1
     for(let pass=1;pass<=passes;pass++){

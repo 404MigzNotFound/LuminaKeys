@@ -50,8 +50,8 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
           view.animating(t,now)))
         frame=requestAnimationFrame(redraw)
     }
-    t.wake=()=>{
-      dirty=true
+    t.wake=(paintOnly=false)=>{
+      if(!paintOnly)dirty=true
       if (!frame) frame=requestAnimationFrame(redraw)
     }
     const resize=()=>{ view.resize(); t.wake() }

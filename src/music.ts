@@ -6,6 +6,8 @@ export interface Note {
   channel?: number
   confidence?: number
   continuationOf?: number
+  sourceLevel?: number
+  decayRatio?: number
   reason?:string
   lead?: boolean
   hand?: Hand

@@ -33,12 +33,14 @@ The [Salamander Grand Piano v3](https://archive.org/details/SalamanderGrandPiano
 
 The bank has 84 sustained recordings (21 roots at four strengths), 21 key releases, 18 resonance recordings and two pedal sounds. Manual keys use Tone.js Sampler. Scheduled playback shares the decoded recordings and uses individually cancellable Web Audio sources. In piano-only playback the scheduler queues 800–1,400 ms of audio on larger devices. It warms future samples from the audio clock even when the canvas stalls. It respects playback speed and the end of a selected loop. Playback with a backing track uses a shorter queue to follow the media clock. Each scheduled key compensates for its remaining hammer lead, pitch shift and the browser’s measured compressor delay. On constrained devices piano-only playback queues 760 ms of audio and adapts up to 1,140 ms after a long rendering delay. Live key presses still sound immediately. The engine preloads middle C, keeps upcoming layers in playing order and rechecks the next three when a key sounds. It blends nearby velocity layers when both are cached and capacity permits. A failed fetch gets one immediate retry after a short delay, then a cooldown. Nearby samples or a lightweight synth cover cold starts and unavailable samples. A compressor and a smooth peak ceiling protect the piano bus. The ceiling leaves normal levels unchanged. The bank is about 19.5 MiB compressed. To avoid repeatedly fetching evicted layers, the player keeps up to 12 MiB of encoded samples (6 MiB on constrained devices). The decoded sample cache targets 128 MiB or 88 MiB on constrained devices. Active voices can temporarily exceed the target. Scheduled notes use buffer offsets to skip leading silence without duplicating stereo samples.
 
+Scheduled playback blends adjacent velocities smoothly when both layers are available. Bass and treble releases decay at different rates. A new strike damps a lifted key still sounding under pedal on the same channel. Repeated notes can still share a take because the bank has four recorded strengths per root and no alternate strikes.
+
 ## Learn and correct music
 
 - **Upload audio** or drop an MP3, WAV, MID or MIDI file. The [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model runs in a worker on 22,050 Hz mono audio. It checks for stereo cancellation, combines overlapping analysis windows, refines attacks from local energy and filters weak harmonics and duplicate tails. A local WebAssembly backend runs first, with WebGL and JavaScript fallbacks. The verifier follows the level and phase of individual pitches, checks short low notes for swept drum energy and looks for releases on either side of the model estimate. It compares phase and amplitude to distinguish overtones from separately played high notes and checks the original mix for quiet bass fundamentals. MIDI import skips percussion channel 10.
 - **Live mic** captures pitch events for a new score. Press Stop to keep the notes. Raw microphone audio is never saved. Mic Wait mode listens for your playing during an existing lesson without echoing the detected keys. Use headphones and play each note again for repeated pitches.
 - **Natural Piano** opens by default for newly analyzed MP3 and WAV files. In **Practice → Original**, switch between Minimal, Balanced and Detailed. Each density uses the same detected notes. Disable Natural Piano or press **Full score** to play every interpreted note. Use **Original detections** for the earlier detector output. **Melody** follows the sung part, including short syllables, and uses the instrumental line during breaks. For just the two outer parts, choose **Intermediate** in Practice and enable **Bass + lead** when chords are available. Switching preserves the playback position. Choose **Solo piano** to skip vocal separation. **Mixed recording** creates a separate instrumental backing that can be played alone or with the piano. The [Spleeter](https://github.com/deezer/spleeter) two-stem model runs locally before pitch detection. Basic Pitch transcribes the instruments. A separate pitch tracker follows the sung tune and plays it on piano. Turn off **Sung melody on piano** in Practice to keep just the accompaniment. Some vocals can bleed through and some instruments can lose detail.
-- The detector checks changes in bass energy and phase before splitting a sustained note. Older mixed scores with a saved backing get this check in memory when opened, along with melody recovery if the original file is available. The saved score and manual edits stay unchanged. The version label distinguishes this review from a new analysis. Musical Intelligence V3 uses **v35** for mixed recordings and **v34** for direct recordings. It follows tuning through sustained notes, checks weak upper harmonics and looks for a late bass entrance after a quiet gap. Look for **Older analysis** in Practice to see when a full refresh is available. The numbers identify different analysis paths. Older scores remain playable.
+- The detector checks changes in bass energy and phase before splitting a sustained note. Older mixed scores with a saved backing get this check in memory when opened, along with melody recovery if the original file is available. The saved score and manual edits stay unchanged. The version label distinguishes this review from a new analysis. New imports use **v39** for mixed recordings and **v38** for direct recordings. They check whether a suspected high key follows the tuning and decay of a lower string. On direct recordings, a rejected early fragment can help locate a quiet attack when phase and harmonics support the earlier start. Look for **Older analysis** in Practice to see when a full refresh is available. The numbers identify different analysis paths. Older scores remain playable.
 - On a fresh mixed recording, [CREPE Tiny](https://github.com/marl/crepe) checks three points inside each detected vocal note. Three short checks of the original vocal signal guard against spurious low pitches when voices overlap. If the model is unavailable, the local tracker still works. The model runs in a worker and is included in **Save offline**. To apply V3 to a saved track, reanalyze the original and save the revision separately.
 - For MP3s, the studio checks the encoder metadata against the length returned by the browser before removing padding. It preserves musical rests. The verifier measures the rise and decay of individual pitches, checks overlapping bass notes together and follows quiet chord tones under louder instruments. The sung line uses pitch stability and brief closures between syllables to separate repeated notes from vibrato.
 
@@ -59,6 +61,12 @@ A moving backing voice needs a matching pair of harmonics and its own attack and
 - Amber edges flag lower-confidence notes. For new audio analyses, apply **Original detections** to inspect the pitch candidates before the final cleanup and arrangement. This view can contain duplicate or overlapping notes. It includes the tracked vocal line on mixed recordings.
 - **Edit notes** opens the full interpreted score or the applied detection view. Adjust pitch, hand, fingering, onset, length and velocity. Audition, add or delete notes, then use **Undo** and **Redo** for up to 150 changes per editing session. Save a new song to keep the original. **Export MIDI** uses the applied arrangement, grouped by hand and channel. MIDI import preserves tempo changes, meter and CC64 sustain. Other controllers and pitch bends are omitted.
 - Pitch detection, hand selection, tempo, key and finger suggestions are estimates. Solo instruments work best. Noise, octave doublings and dense mixes can confuse the microphone. For audio uploads the piano plays the original pitches from A0 to C8. The visual keyboard and practice targets fold notes outside C2 to C7 by octaves. Simultaneous octaves that land on the same compact key share one bar and one practice target. Turn on **Full-range MIDI** to practice the original octaves with an external keyboard. Original pitches remain available for editing and export.
+
+### Natural Piano performance
+
+New audio opens in **Natural Piano → Balanced**. The sung line follows the measured level of each syllable, including quiet phrase endings. The player shapes melody and backing separately, leaves space before a repeated key and preserves short connections between steps. The player never randomizes timing or forces a beat grid.
+
+When a low harmony is still decaying, Natural Piano can catch it with a short half or full pedal. The pedal clears for a new bass, conflicting key or change of harmony. Explicit pedal events take priority. Switch to **Full score** to check the underlying attacks and to **Original detections** to review ambiguous pitches. Use **Reanalyze from Original** and save a new revision to apply the performance changes to an older recording. Existing edits keep their score.
 
 ### Choose an arrangement
 
@@ -98,13 +106,21 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | `src/lead.ts`, `src/lead.worker.ts`, `src/vocalCheck.ts`, `src/vocalModel.ts`, `scripts/voice.py` | Sung pitch tracking and piano melody recovery |
 | `src/comparison.ts`, `src/capture.js`, `src/trim.ts` | Local A/B playback and sample alignment |
 | `src/stems.ts`, `src/stems.worker.ts`, `scripts/separator.py` | Stereo vocal separation and model conversion |
-| `src/music.ts`, `src/arrange.ts`, `src/natural.ts`, `src/voicing.ts`, `src/midi.ts`, `src/practice.ts` | Demos, arrangements, file interchange and scoring |
+| `src/music.ts`, `src/arrange.ts`, `src/natural.ts`, `src/expression.ts`, `src/voicing.ts`, `src/midi.ts`, `src/practice.ts` | Demos, arrangements, file interchange and scoring |
 | `src/PianoCanvas.tsx`, `src/roll.ts`, `src/rollScene.ts`, `src/roll.worker.ts`, `src/lanes.ts` | Touch controls, cached keyboard and animation |
 | `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-The [audio audit](AUDIO_AUDIT.md) compares mixed v37 and direct v36 against `7a76fcb`. On the original 356 generated notes, Full score at 90 ms went from 38 extras and 8 misses to 35 extras and 7 misses. F1 rose from 93.80% to 94.32%. Natural Piano rose from 92.83% to 93.37%. Across 28 generated files the new Full score F1 was 92.71%. The four newest files were unchanged. The 99% accuracy and sustained 60 FPS targets remain open.
+The [audio audit](AUDIO_AUDIT.md) compares the current engines with `4a954ab`. These are pooled same-pitch F1 scores within 90 ms on generated recordings with verified MIDI. The 356 notes are included in the extended set.
 
-To hear the new analysis on an old recording, use **Practice → Reanalyze from Original** and save a separate revision. The verifier checks for a continuous bass under a kick and for upper notes that follow a lower string’s harmonics. **Original detections** retains the candidates. Balanced playback preserves overlapping bass octaves that sustain together. Leaving a loop keeps the existing piano clock, and selecting the current speed again leaves queued keys alone.
+| Study | Full score before → after | Natural Piano before → after | Full extras / misses after |
+| --- | ---: | ---: | ---: |
+| Historical, 356 notes | 94.32% → 95.24% | 93.37% → 93.92% | 29 / 6 |
+| Extended, 839 notes | 92.71% → 93.52% | 91.90% → 92.52% | 90 / 23 |
+| Separate recital, 108 notes | 94.64% → 94.64% | 94.12% → 94.12% | 10 / 2 |
+
+At 50 ms, Full score F1 rose from 90.89% to 91.92% across the 839 notes and from 91.96% to 92.86% on recital. Broader harmonic suppression lost genuine notes in a diagnostic trial. Quiet inner voices, backing vocals and extra bass strikes remain difficult. There is no verified 99% result.
+
+In the isolated dense MIDI test at 6× CPU throttling, the revised roll ran at 59.94–60.00 FPS across six whole performances, with three missed refreshes. The main window stalled for up to 116.7 ms. With the queue prepared on load and less work per voice, measured main-thread task time went from 18.23 to 17.50 seconds. Neither build passed the strict frame gate. The audit includes the slower runs, memory checks and independent audio timing measurements.
 
 In the V2 audit on a 92-second generated study, both earlier versions matched 414 attacks with zero extras. Mean absolute duration error fell from 58.13 to 13.95 ms. On the hosted syncopated stream, extra attacks fell from 16 to 6 while both versions matched 33 of 34 notes. Long chords, weak bass, percussion and dense mixes remain difficult. Review **Original detections** and solo the bass and chord parts before exporting.
 
@@ -130,16 +146,20 @@ CPU=1 SET=independent npm run benchmark:extended
 CPU=1 SET=reserve npm run benchmark:extended
 CPU=1 SET=spacing npm run benchmark:extended
 CPU=1 TRACE_GENERATED=1 SET=all npm run benchmark:extended
+CPU=1 TRACE_GENERATED=1 SET=recital npm run benchmark:extended
 # With the same harness run on a separate baseline checkout
 node tests/paired.mjs ../baseline/test-results
+SET=recital node tests/paired.mjs ../baseline/test-results
+COMPLETE=1 npm run benchmark:frames
+COMPLETE=1 CLOCK_PROBE=1 npm run benchmark:frames
 CPU=1 LONG=1 CONTACT_SWEEP=1 npm run benchmark
 for seconds in 30 180 300 600
 do
-  SECONDS_TO_TEST=$seconds npm run benchmark:endurance
+  CPU=1 PLAY_THROUGH=1 SECONDS_TO_TEST=$seconds npm run benchmark:endurance
 done
 ```
 
-The `spacing` set combines rising note density, half-time percussion, rests, quiet keys, tempo changes and a vocal double. The optional trace command writes only the generated study events to the ignored `test-results` directory. The paired check flags a lost matching reference or an increase in false positives for any file at either tolerance.
+The `recital` set adds four independent performances outside `SET=all`. The `spacing` set combines rising note density, half-time percussion, rests, quiet keys, tempo changes and a vocal double. The optional trace command writes only the generated study events to the ignored `test-results` directory. The paired check flags a lost matching reference or an increase in false positives for any file at either tolerance.
 
 Run `npm run benchmark:frames` after a production build to measure the roll and the main window separately under Chromium’s 6× CPU throttle. The probe imports a generated MIDI study and reports frame intervals, motion jitter and late sample starts. Set `PROBE_SECONDS` for a longer run. Supply a local file with `PROBE_MIDI` or use `PROBE_AUDIO` for an MP3. The MP3 path waits for local transcription before throttling playback of Natural Piano on both viewports. Leave at least three extra seconds in the recording for startup and shutdown. Results depend on the host. See [the audio audit](AUDIO_AUDIT.md) for the measurement limits.
 

@@ -231,3 +231,42 @@ export function spacing([name,key,bpm,,kind]){
   const drums=beats.filter((_,i)=>i%2===0)
   return {...songFromNotes(name,'Generated',notes,t+.65,beat,'Audio'),beats,chords,rests,drums}
 }
+
+// Independent release studies. Keep outside SET=all so the 839-reference
+// comparison stays reproducible. The melody, bass inversions and rests
+// below are specified before synthesis and before running either engine.
+export const recital=[
+  ['waltz',2,109,44100,'c5'],
+  ['string-trio',-3,97,32000,'strings'],
+  ['answer',0,125,48000,'choir','tagged'],
+  ['fingerstyle',1,133,44100,'guitar','stream']
+]
+export function recitalScore([name,key,bpm,,kind]){
+  const beat=60/bpm,notes=[],beats=[],chords=[],rests=[]
+  const lines={
+    c5:[72,74,75,75,77,79,80,79,75,74,72,72],
+    strings:[69,72,76,77,76,74,74,73,72,71,72,69],
+    choir:[71,69,71,74,73,71,67,69,67,65,67,69],
+    guitar:[76,74,72,71,72,74,77,76,74,72,71,72]
+  }
+  const add=(channel,pitch,time,length,level)=>notes.push({channel,pitchMidi:pitch+key,
+    role:['voice','bass','harmony'][channel],startTimeSeconds:time,durationSeconds:length,amplitude:level})
+  let t=.43
+  for(let bar=0;bar<4;bar++){
+    const [bass,root,quality,...keys]=[[40,0,'',48,55],[41,5,'',53,57,60],[38,7,'',50,55,59],[45,9,'m',52,57,60]][bar]
+    const pace=beat*[1,.96,1.03,1.1][bar]
+    if(bar===2){rests.push([t,t+beat]);t+=beat}
+    chords.push({at:t,root:(root+key)%12,quality,pcs:[0,quality?3:4,7].map(v=>(v+key+root)%12)})
+    add(1,bass,t,2.75*pace,.52)
+    keys.forEach((p,j)=>{
+      const roll=kind==='guitar'?.075*j:.012*j
+      add(2,p,t+roll,2.51*pace-roll,.28+.04*j)
+    })
+    for(let i=0;i<3;i++){
+      beats.push(t)
+      add(0,lines[kind][3*bar+i],t,pace*(i===1?.58:.91),[.48,.61,.74,.63][bar]+[.06,0,-.06][i])
+      t+=pace
+    }
+  }
+  return {...songFromNotes(name,'Generated',notes,t+.51,beat,'Audio'),beats,chords,rests}
+}

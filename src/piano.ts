@@ -12,6 +12,14 @@ const dynamics = [4, 8, 11, 15]
 // remaining piano octaves instead of inventing out-of-bank URLs.
 const rootOf = (m: number) => clamp(Math.round(m / 3) * 3, 36, 96)
 const layerOf = (v: number) => v < .37 ? 4 : v < .59 ? 8 : v < .79 ? 11 : 15
+// Cross the velocity boundaries with an equal-power fade and a flat
+// slope at both ends. The requested layer is always loaded first.
+const thresholds=[.37,.59,.79]
+const blendWidth=.037
+const blendAt=(v:number)=>{
+  for(let i=0;i<thresholds.length;i++)if(Math.abs(v-thresholds[i])<blendWidth)return i
+  return -1
+}
 const hz = (p: number) => Frequency(p, 'midi').toFrequency()
 
 interface Entry {
@@ -492,8 +500,8 @@ export class Piano implements Instrument {
     if (this.requested.size > 12) this.requested.delete(this.requested.values().next().value!)
     this.want(key,'phrase')
     if(!this.small) {
-      const blend=[.37,.59,.79].findIndex(x=>Math.abs(x-v)<.025)
-      if(blend>=0) for(const layer of dynamics.slice(blend,blend+2)) this.want(root+'-'+layer)
+      const blend=blendAt(v)
+      if(blend>=0) this.want(root+'-'+dynamics[blend+Number(v<thresholds[blend])])
     }
     this.want('up-' + root)
     if (root <= 87) this.want('ring-' + root)
@@ -509,13 +517,14 @@ export class Piano implements Instrument {
     const skip=e ? e.skip/e.pcm.sampleRate : 0
     const life = e ? (e.pcm.duration-skip)/rate-offset : 2.5
     if (life<=0) { gain.disconnect(); source.disconnect(); return }
-    // A separate release gain leaves an in-flight attack ramp or synth
-    // decay intact on browsers without AudioParam.cancelAndHoldAtTime.
-    const gate=ctx.createGain()
-    source.connect(gain)
-    gain.connect(gate)
-    gate.connect((e?.pan ?? this.aux).input)
+    // Native hold preserves the current point on the attack, including
+    // cancellation during a seek ramp. Keep the independent gate for
+    // compatibility contexts and oscillator decay.
     const level = gain.gain
+    const gate=e && typeof level.cancelAndHoldAtTime==='function' ? gain : ctx.createGain()
+    source.connect(gain)
+    if(gate!==gain)gain.connect(gate)
+    gate.connect((e?.pan ?? this.aux).input)
     level.setValueAtTime(0,when)
     level.linearRampToValueAtTime(volume,when+(offset > .01 ? .008 : .001))
     const item = {
@@ -525,7 +534,8 @@ export class Piano implements Instrument {
         if (item.end <= at) return
         item.end = Math.min(item.end,at+tail)
         const release=gate.gain
-        release.cancelScheduledValues(at)
+        if(gate===gain && at>when)release.cancelAndHoldAtTime(at)
+        else release.cancelScheduledValues(at)
         if (at<=when) release.setValueAtTime(0,at)
         else release.setTargetAtTime(0,at,Math.max(.001,tail/6))
         source.stop(item.end)
@@ -536,7 +546,7 @@ export class Piano implements Instrument {
       this.scheduled.delete(item)
       source.disconnect()
       gain.disconnect()
-      gate.disconnect()
+      if(gate!==gain)gate.disconnect()
       if (!this.closed) this.trim()
     }
     if ('buffer' in source && e) {
@@ -604,7 +614,14 @@ export class Piano implements Instrument {
       }
     }
     if(!entry) this.missingSamples++
-    const tail = (m < 55 ? .46 : .27) * (this.preset === 'Cinematic Piano' ? 1.6 : 1)
+    // A second hammer shares the strings of a pedal-held key. Let
+    // the old vibration decay under it instead of stacking full voices.
+    if(!manual && !offset && (this.filePedals.size || this.pedals.size)){
+      for(const [key,old] of this.voices)
+        if(!old.down && !old.manual && old.pitch===m && old.channel===channel)
+          this.finish(key,false,when)
+    }
+    const tail = (.27+.19*clamp((64-m)/18,0,1)) * (this.preset === 'Cinematic Piano' ? 1.6 : 1)
     const voice:Voice = { entries:[], stops:[], pitch:m, channel, manual, lead, down:true, start:when-offset, velocity:v, tail }
     // Leave headroom for coincident accompaniment while the lead stays
     // articulated. Use scheduled times, independent of the polling interval.
@@ -623,7 +640,7 @@ export class Piano implements Instrument {
         if (stop) voice.stops.push(stop)
       }
     }
-    const blend = [.37,.59,.79].findIndex(x=>Math.abs(x-v)<.025)
+    const blend = blendAt(v)
     if (blend>=0 && this.voices.size<limit*.65 && this.scheduled.size<limit) {
       const layerAt=(i:number)=>{
         const name=root+'-'+dynamics[i]
@@ -631,7 +648,8 @@ export class Piano implements Instrument {
       }
       const lo=layerAt(blend),hi=layerAt(blend+1)
       if (lo && hi) {
-        const angle=(v-[.37,.59,.79][blend]+.025)*Math.PI/.1
+        const mix=.5+.5*(v-thresholds[blend])/blendWidth
+        const angle=mix*mix*(3-2*mix)*Math.PI*.5
         play(lo,gain*Math.cos(angle))
         play(hi,gain*Math.sin(angle))
       }
@@ -650,7 +668,10 @@ export class Piano implements Instrument {
     const voice = this.voices.get(id)
     if (!voice?.down) return
     voice.down = false
-    if (!quiet) this.effect('up-'+rootOf(m),voice.velocity*.028,when,manual)
+    if (!quiet) {
+      const lift=clamp((when-voice.start)/.35,0,1)
+      this.effect('up-'+rootOf(m),voice.velocity*(.032-.009*lift),when,manual)
+    }
     if (this.depth(voice)<.5) this.finish(id,true,when)
   }
 
@@ -680,7 +701,10 @@ export class Piano implements Instrument {
   pedal(source:string,down:boolean,depth=Number(down),when=this.clock(),quiet=false) {
     const file=source.startsWith('file:'), channel=Number(source.slice(5))
     const previous=file ? (this.filePedals.get(channel) ?? 0)>=.5 : this.sustained
-    if (file) this.filePedals.set(channel,depth)
+    if (file) {
+      if(depth>0)this.filePedals.set(channel,depth)
+      else this.filePedals.delete(channel)
+    }
     else if (depth>0) this.pedals.set(source,depth)
     else this.pedals.delete(source)
     const current=file?down:this.sustained

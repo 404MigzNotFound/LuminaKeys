@@ -1,4 +1,4 @@
-import {heldBass,delayedBass,embeddedPartial,uninterrupted} from './resonance.ts'
+import {heldFifth,sharesAttack,bassOvertone,heldBass,delayedBass,embeddedPartial,uninterrupted} from './resonance.ts'
 import {probe} from './continuity.ts'
 import {clamp,endOf,lowerBound,type Note} from './music.ts'
 
@@ -171,7 +171,7 @@ function restoreOctaves(notes:Note[],pcm:Float32Array){
     const upper=independentOctave(pcm,n,stop)
     if(upper){additions.push(upper);held.set(p+12,endOf(upper))}
   }
-  return sorted.concat(additions)
+  return additions.length ? sorted.concat(additions).sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds) : sorted
 }
 
 // A harmonic locked to another key has a fixed phase relationship and
@@ -183,6 +183,10 @@ function lockedPartial(x:Signal,n:Note,lower:Note,h:number) {
   const root=probe(x,f,clamp(16/f,.09,.18))
   const partial=probe(x,h*f,clamp(21/(h*f),.076,.14))
   const odd=probe(x,3*h*f,.072)
+  // A fifth partial with an independent octave above it may be a
+  // real upper key. At lower orders this bin is also a strong,
+  // ordinary fourth or sixth partial of the bass itself.
+  const octave=h===5 ? probe(x,2*h*f,.088) : undefined
   const head=partial(at+.09)
   if(head.share<.001 || partial(at-.046).amp>head.amp*.32)return false
   let phase=0,ratio=0
@@ -190,7 +194,7 @@ function lockedPartial(x:Signal,n:Note,lower:Note,h:number) {
     const t=at+.09+i*Math.min(.048,(n.durationSeconds-.14)/5)
     const a=root(t),b=partial(t)
     const scale=b.amp/a.amp
-    if(a.share<.04 || b.share<.001 || scale>.46 || odd(t).amp>b.amp*.1)return false
+    if(a.share<.04 || b.share<.001 || scale>.46 || (octave && octave(t).amp>b.amp*.16) || odd(t).amp>b.amp*.1)return false
     const difference=wrap(b.phase-h*a.phase)
     if(!i){phase=difference;ratio=scale}
     else if(Math.abs(wrap(difference-phase))>.25 || Math.abs(scale-ratio)>.12*ratio)return false
@@ -250,6 +254,73 @@ function bassBreak(x:Signal,f:number,t:number){
   return release
 }
 
+// In close bass harmony a neighbouring key leaks into a short window.
+// Use a longer window for pitch isolation, and require two independently
+// stable partials to change phase across a deep, short valley.
+function maskedBassBreak(x:Float32Array,f:number,t:number){
+  const root=probe(x,f,.102),third=probe(x,3*f,.084)
+  for(const band of [root,third]){
+    const a=band(t-.12),b=band(t+.115)
+    const floor=band===root?.065:.0015
+    if(a.share<floor || b.share<floor || b.amp<a.amp*.62 || b.amp>a.amp*3 ||
+       Math.abs(wrap(a.phase-b.phase))<.85)return
+    for(const offset of [-.032,.032]){
+      if(Math.abs(wrap(band(t-.12+offset).phase-a.phase))>.18 ||
+         Math.abs(wrap(band(t+.115+offset).phase-b.phase))>.18)return
+    }
+  }
+  const level=Math.min(root(t-.12).amp,root(t+.115).amp)
+  let low=Infinity,at=t
+  for(let i=1;i<14;i++){
+    const time=t-.005*i,a=root(time).amp
+    if(a<low){low=a;at=time}
+  }
+  if(low>level*.25 || root(at-.005).amp>level*.32 || root(at+.005).amp>level*.32 ||
+     root(t+.03).amp<level*.67)return
+  return at
+}
+
+// A short bass prediction can cover the *release* of the preceding
+// bass. Only dismiss it if there is no rising fundamental or upper
+// partial, a clear gap, and a separate strong entrance in the chord.
+function bassPrecursor(x:Float32Array,n:Note,notes:Note[],index:number){
+  const t=n.startTimeSeconds,p=n.pitchMidi
+  if(n.lead || p>=48 || n.durationSeconds>.115 || (n.confidence??1)>.68)return false
+  let next:Note|undefined,other=false
+  for(let j=index+1;j<notes.length && notes[j].startTimeSeconds<=t+.13;j++){
+    const k=notes[j]
+    if(k.pitchMidi===p)next??=k
+    else if(k.pitchMidi>p && Math.abs(k.startTimeSeconds-endOf(n))<.027)other=true
+  }
+  if(!next || !other || next.startTimeSeconds-t<.06 || Math.abs(next.startTimeSeconds-endOf(n))>.021 ||
+     next.durationSeconds<.28 || (next.confidence??0)<.75)return false
+  let fading=false
+  for(let j=index-1;j>=0 && notes[j].startTimeSeconds>=t-2;j--){
+    const earlier=notes[j]
+    if(earlier.pitchMidi!==p && earlier.pitchMidi<48 && !earlier.lead &&
+       endOf(earlier)>=t-.015 && endOf(earlier)<next.startTimeSeconds){
+      fading=true
+      break
+    }
+  }
+  if(!fading)return false
+  const at=next.startTimeSeconds,f=440*2**((p-69)/12)
+  const root=probe(x,f,.078),body=root(at+.08)
+  if(body.share<.065 || root(at+.13).amp<body.amp*.64 || root(t).amp>body.amp*.18)return false
+  const gap=probe(x,f,.036)
+  if(Math.min(gap(at-.036).amp,gap(at-.029).amp)>body.amp*.038)return false
+  for(const h of [1,2,3]){
+    const a=probe(x,f*h,h===1?.063:.045)
+    let prior=a(t-.014).amp
+    for(let time=t;time<at-.027;time+=.009){
+      const value=a(time).amp
+      if(value>body.amp*(h===1?.17:.060) || value>prior+body.amp*.025)return false
+      prior=value
+    }
+  }
+  return true
+}
+
 function restoreBassAttacks(notes:Note[],pcm:Float32Array,mix:Signal){
   const result:Note[]=[]
   for(const n of notes){
@@ -260,7 +331,7 @@ function restoreBassAttacks(notes:Note[],pcm:Float32Array,mix:Signal){
         const t=notes[j].startTimeSeconds
         if(t>endOf(n)-.21)break
         if(t-current.startTimeSeconds<.24 || notes[j].pitchMidi<=n.pitchMidi)continue
-        const release=bassBreak(pcm,f,t)
+        const release=bassBreak(pcm,f,t)??(pcm===mix?maskedBassBreak(pcm,f,t):undefined)
         if(!release || (mix!==pcm && !bassBreak(mix,f,t)))continue
         result.push({...current,durationSeconds:release-current.startTimeSeconds})
         current={...n,startTimeSeconds:t,durationSeconds:endOf(n)-t,reason:'Recovered · bass reattack'}
@@ -468,5 +539,21 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
     resolved.push(n)
   }
   const restored=restoreBassAttacks(resolved.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm,mix)
-  return restoreOctaves(joinMasked(restored,pcm,mix),pcm)
+  const voices=restoreOctaves(joinMasked(restored,pcm,mix),pcm)
+  // Evaluate both sides of a simultaneous chord, including a lower
+  // key reported a few frames later. Keep raw detector events intact.
+  return voices.filter((n,i)=>{
+    if(pcm===mix && bassPrecursor(pcm,n,voices,i))return false
+    if(n.lead || n.durationSeconds<.24)return true
+    const t=n.startTimeSeconds
+    if(pcm===mix && (n.confidence??1)<=.72){
+      const rivals=voices.slice(lowerBound(voices,t-1.5),lowerBound(voices,t+.081))
+      if(rivals.some(k=>heldFifth(pcm,k,n,rivals)))return false
+    }
+    if(n.durationSeconds<.31)return true
+    const group=voices.slice(lowerBound(voices,t-.058),lowerBound(voices,t+.058))
+    return !group.some(k=>k.pitchMidi<=n.pitchMidi-12 && (
+      (sharesAttack(pcm,n,k,group) && (pcm===mix || sharesAttack(mix,n,k,group))) ||
+      (bassOvertone(pcm,n,k) && (pcm===mix || bassOvertone(mix,n,k)))))
+  })
 }

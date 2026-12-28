@@ -129,3 +129,43 @@ export function sustainedEnd(x:Float32Array,n:Note,next:number){
   }
   return end
 }
+
+// A slowly swelling key can have several rejected onset fragments
+// before the first usable sustain. A second entry point is a chord
+// where the detector only acquired the key well into the held sound.
+// Neither candidate can move a note without a measured rise and a
+// continuous phase trajectory through the reported attack.
+export function attackPrefix(x:Float32Array,n:Note,hint:number,earliest:number){
+  const p=n.pitchMidi,t=n.startTimeSeconds
+  if(n.lead || p<52 || p>80 || t-hint<.05 || t-hint>.85 || n.durationSeconds<.1)return
+  const f=freq(p),width=clamp(16/f,.055,.084)
+  const band=probe(x,f,width)
+  const begin=band(hint+.043),body=band(t+.025)
+  if(begin.share<.018 || body.share<.015 || begin.amp<body.amp*.56 ||
+     begin.amp>body.amp*1.65 || band(hint-.065).amp>begin.amp*.15)return
+  const overtone=probe(x,2*f,.064)
+  if(overtone(hint+.048).amp<begin.amp*.09 || overtone(t+.023).amp<body.amp*.08)return
+  const start=hint+.041
+  const steps=Math.ceil((t+.035-start)/.014)
+  const hop=(t+.035-start)/steps
+  let prev=band(start),angle=0
+  const phase=[0]
+  for(let i=1;i<=steps;i++){
+    const row=band(start+i*hop)
+    if(row.share<.008 || row.amp<prev.amp*.78 || row.amp>prev.amp*1.46 ||
+        row.amp<begin.amp*.56)return
+    angle+=wrap(row.phase-prev.phase)
+    phase.push(angle)
+    prev=row
+  }
+  if(Math.abs(angle)>2*Math.PI*f*.024*hop*steps ||
+     phase.some((v,i)=>Math.abs(v-i*angle/steps)>.24))return
+  const quick=probe(x,f,clamp(15/f,.061,.079))
+  const peak=quick(hint+.047).amp
+  for(let k=-15;k<=11;k++){
+    const at=hint+k*.004
+    if(at<earliest || t-at<.045)continue
+    if(quick(at).amp>=.21*peak && quick(at-.022).amp<.095*peak &&
+       quick(at+.04).amp>.67*peak && quick(at+.055).amp>.69*peak)return at
+  }
+}

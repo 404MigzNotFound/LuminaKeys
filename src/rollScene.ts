@@ -79,6 +79,9 @@ export class Scene {
   protected labels = true
   protected targets?: Transport['targets']
   private ends: number[] = []
+  // Each entry skips a block whose last release has passed, even
+  // while a long pedal point pins the global prefix search in place.
+  private releases: number[] = []
   private fade!: CanvasGradient
   private rim?: CanvasGradient
   private lanes:Lane[]=[]
@@ -481,7 +484,12 @@ export class Scene {
       this.bars.clear()
       this.targets = t.targets
       let end=0
-      this.ends=t.targets.map(n=>end=Math.max(end,endOf(n)))
+      this.releases.length=0
+      this.ends=t.targets.map((n,i)=>{
+        const until=endOf(n),block=i>>4
+        this.releases[block]=Math.max(this.releases[block]??0,until)
+        return end=Math.max(end,until)
+      })
       this.lanes=lanePlan(t.targets,t.fullRange)
       this.impacts.clear()
       this.beams.clear()
@@ -551,6 +559,7 @@ export class Scene {
       while(first<last) { const j=(first+last)>>1; if(this.ends[j]<=time) first=j+1; else last=j }
       const targets=t.gateNotes
       for (let i = first; i < notes.length; i++) {
+        if(!(i&15) && this.releases[i>>4]<=time){i+=15;continue}
         const n = notes[i], start = n.startTimeSeconds
         if (start > time + ahead) break
         if (endOf(n) <= time) continue
@@ -560,6 +569,8 @@ export class Scene {
         const side = (n.hand ?? (n.pitchMidi < MIDDLE ? 'Left':'Right')) === 'Left' ? 0 : 1
         if (start <= time && !waiting && !t.wait && (!t.coaching || t.auto)) active.add(p)
         if (start <= time || waiting) this.byNote.set(p,side)
+        const key=this.keys[p-LOW],center=key.x+key.w/2
+        if(center<0 || center>w)continue
         this.bar(c, p, n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi, i, (n.confidence??1)<.5)
       }
 
@@ -583,6 +594,7 @@ export class Scene {
         const age = Math.max(0, (now-stamp)/560)
         if (age >= 1) { this.impacts.delete(m); continue }
         const k = this.keys[m-LOW]
+        if(k.x+2.5*k.w+2<0 || k.x-1.5*k.w>w)continue
         const tint=this.palette(m)[0]
         c.globalAlpha = (1-age) ** 1.3
         for (let i=0;i<16;i++) {
@@ -597,10 +609,12 @@ export class Scene {
     c.fillStyle = this.fade
     c.fillRect(0, 0, w, Math.min(94,line*.32))
     c.restore()
-    for (const k of this.keys) if (!k.black && active.has(k.midi))
-      this.stamp(c, k, active.has(k.midi))
+    for (const m of active) {
+      const k=this.keys[m-LOW]
+      if(!k.black && k.x+k.w>=-4 && k.x<=w+4)this.stamp(c,k,true)
+    }
     // Redraw black keys over their neighbours whenever a white key lights.
-    for (const k of this.keys) if (k.black && (active.has(k.midi) ||
+    for (const k of this.keys) if (k.black && k.x+k.w>=-4 && k.x<=w+4 && (active.has(k.midi) ||
       active.has(k.midi - 1) || active.has(k.midi + 1))) this.stamp(c, k, active.has(k.midi))
     for (const p of pending) {
       const k=this.keys[p-LOW]

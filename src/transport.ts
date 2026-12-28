@@ -36,7 +36,7 @@ export class Transport {
   private manual = new Map<string,number>()
   wrongPitch?: number
   heard = ''
-  wake = () => {}
+  wake = (_paintOnly=false) => {}
   get gateNotes() { return [...this.gate.values()].map(i=>this.targets[i]) }
   get nextTarget() { return this.targets[this.gateCursor] }
   setFullRange(value:boolean) {
@@ -251,6 +251,7 @@ export class Transport {
       this.mix = 'Piano'
     }
     this.scheduler.reset()
+    this.scheduler.prepare(song)
     this.song = song
     this.targets = targetsFor(song.notes,this.fullRange)
     this.loopRegion = undefined
@@ -275,7 +276,9 @@ export class Transport {
     if (this.time >= this.song.duration) this.seek(this.loop && this.loopRegion ? this.loopRegion[0] : 0,now,true)
     this.previousTick = now
     this.playing = true
-    this.wake()
+    // The Play gesture already updates its controls. Only the canvas
+    // needs another frame unless a practice prompt or grade changes.
+    this.wake(!this.coaching && !this.wait)
     this.resumeClock(now)
     this.restoreSustains()
     this.tick(now)

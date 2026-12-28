@@ -1,5 +1,5 @@
 import { backingVoices } from './backing.ts'
-import { verify } from './analysis.ts'
+import { verify, measureTouch } from './analysis.ts'
 import { chordsOf } from './harmony.ts'
 import * as tf from '@tensorflow/tfjs'
 import {configureWasm} from './wasm.ts'
@@ -108,6 +108,7 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
       audit.counts.Recovered=(audit.counts.Recovered??0)+extra.length
     }
   }
+  measureTouch(result,pcm)
   postMessage({notes:result,detected,audit,...timing,chords})
 }
 

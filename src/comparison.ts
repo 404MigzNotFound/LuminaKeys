@@ -2,7 +2,7 @@ import { decodeRecording } from './recording.ts'
 import { centered } from './evidence.ts'
 import { getContext } from 'tone'
 import captureURL from './capture.js?url&no-inline'
-import { Scheduler } from './scheduler.ts'
+import { Scheduler, captureKeys } from './scheduler.ts'
 import type { Piano } from './piano.ts'
 import type { Song } from './music.ts'
 
@@ -69,12 +69,13 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   piano.resetPhrase()
   // Use the same rolling working set as the transport. Preloading the
   // entire excerpt can evict its opening notes on a small device.
+  const keys=captureKeys(song,from,from+duration)
   let cursor=0
   function warm(at:number) {
     const stop=Math.min(from+duration,at+piano.preloadSeconds(true))
-    while(cursor<song.notes.length && song.notes[cursor].startTimeSeconds<stop) {
-      const n=song.notes[cursor++]
-      if(n.startTimeSeconds+n.durationSeconds>from) piano.prefetch(n.pitchMidi,n.amplitude)
+    while(cursor<keys.length && keys[cursor].startTimeSeconds<stop) {
+      const n=keys[cursor++]
+      piano.prefetch(n.pitchMidi,n.amplitude)
     }
   }
   warm(from)
@@ -89,7 +90,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
   }
   signal.throwIfAborted()
   const scheduler = new Scheduler()
-  const release=await piano.prepareCapture(signal,song.notes,from,from+duration)
+  const release=await piano.prepareCapture(signal,keys,from,from+duration)
   try {
     const fallbacks=piano.missingSamples
     const epoch=piano.clock()+.05

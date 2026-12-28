@@ -88,7 +88,9 @@ function stats(times,worker=false){
   const cost=times.map(([,t])=>t).sort((a,b)=>a-b)
   const q=(v,f)=>+v[Math.ceil(v.length*f)-1].toFixed(2)
   return {fps:+((unique-1)*1000/(times.at(-1)[0]-times[0][0])).toFixed(2),
-    duplicatePositions:times.length-unique,p95:q(dt,.95),p99:q(dt,.99),worst:q(dt,1),late:dt.filter(t=>t>25).length,
+    duplicatePositions:times.length-unique,
+    missedRefreshes:dt.reduce((n,ms)=>n+Math.max(0,Math.round(ms*60/1000)-1),0),
+    p95:q(dt,.95),p99:q(dt,.99),worst:q(dt,1),late:dt.filter(t=>t>25).length,
     ...(worker ? {p95Draw:q(cost,.95),maxDraw:q(cost,1),p95Jitter:q(step,.95),
       maxJitter:q(step,1),jumps:step.filter(t=>t>8).length} :
       {p95DispatchLag:q(cost,.95),maxDispatchLag:q(cost,1)})}

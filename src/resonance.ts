@@ -247,3 +247,146 @@ function carriedPartial(x:Signal,parent:Note,n:Note,h:number){
   }
   return Math.abs(drift)<.27
 }
+
+// After the attack transient, test a simultaneous partial
+// against the measured tuning of the bass. A drum, a staggered attack,
+// independently moving overtones or a different release veto the match.
+export function sharesAttack(x:Signal,upper:Note,lower:Note,neighbors:Note[]){
+  const h=Math.round(2**((upper.pitchMidi-lower.pitchMidi)/12))
+  const start=Math.max(upper.startTimeSeconds,lower.startTimeSeconds)
+  const end=Math.min(endOf(upper),endOf(lower))
+  if(h<2 || h>5 || Math.abs(upper.pitchMidi-lower.pitchMidi-12*Math.log2(h))>.2 ||
+     Math.abs(upper.startTimeSeconds-lower.startTimeSeconds)>.058 || end-start<.31 ||
+     endOf(upper)>endOf(lower)+.085 || lower.lead || upper.lead ||
+     lower.pitchMidi>60 || (lower.confidence??0)<.56 || (upper.confidence??1)>.84)return false
+  const f=hz(lower.pitchMidi),width=clamp(25/f,.13,.255)
+  const mid=(start+end)/2,center=probe(x,f,width)
+  const drift=wrap(center(mid+.02).phase-center(mid-.02).phase)/(.04*2*Math.PI)
+  if(Math.abs(drift)>f*.026 || (f+drift)*h*3>=(x instanceof Int16Array?5512:11025))return false
+  const root=probe(x,f+drift,width)
+  const partial=probe(x,(f+drift)*h,width)
+  const second=probe(x,(f+drift)*h*2,width)
+  const third=probe(x,(f+drift)*h*3,width)
+  const body=partial(mid),base=root(mid)
+  const scale=body.amp/base.amp
+  if(base.share<.055 || body.share<.001 || scale<.045 || scale>.52)return false
+  const from=start+Math.max(.14,width*.62),to=end-width*.47
+  if(to-from<.075)return false
+  // At the fifth harmonic the next two partials can be the fifths
+  // of the octave and twelfth already ringing in the chord. Require
+  // those pitches to outlast this candidate before discounting them.
+  const masks=(interval:number)=>h===5 && neighbors.some(n=>
+    n.pitchMidi===lower.pitchMidi+interval && n.startTimeSeconds<=from &&
+    endOf(n)>end+.12 && (n.confidence??0)>.55)
+  const octave=masks(12),twelfth=masks(19)
+  const phase=body.phase-h*base.phase
+  const count=Math.ceil((to-from)/.036)
+  for(let i=0;i<=count;i++){
+    const t=from+(to-from)*i/count
+    const a=root(t),b=partial(t)
+    if(a.share<.02 || b.share<.0006 || Math.abs(b.amp/a.amp-scale)>scale*.14 ||
+       Math.abs(wrap(b.phase-h*a.phase-phase))>.24 ||
+       (!octave && second(t).amp>b.amp*.16) || (!twelfth && third(t).amp>b.amp*.16))return false
+  }
+  const edge=probe(x,(f+drift)*h,.1)
+  const attack=lower.startTimeSeconds,release=endOf(lower)
+  if(edge(attack-.064).amp>body.amp*.16 || edge(release+.09).amp>body.amp*.2)return false
+  return root(release+.115).amp<base.amp*.2
+}
+
+// Some wound bass strings have a much louder second partial than
+// fundamental. Fit the stretch from odd harmonics (unaffected by an
+// octave doubling), then verify the even ones against the same string.
+// For small inharmonicity, partial frequency / index is linear in index².
+function oneString(x:Signal,lower:Note){
+  const f=hz(lower.pitchMidi),t=lower.startTimeSeconds,d=lower.durationSeconds
+  const width=clamp(13/f,.185,.24)
+  const start=t+.5*width+.025,stop=t+Math.min(.295,d-.5*width-.022)
+  const slope=[0],level=[0]
+  if(stop-start<.12)return false
+  for(let h=1;h<=7;h++){
+    const band=probe(x,h*f,width),a=band(start),b=band(stop)
+    if(a.share<.00025 || b.share<.00012 || b.amp>a.amp*1.7 || b.amp<a.amp*.21)return false
+    const count=Math.ceil((stop-start)/.036)
+    let last=a,phase=0
+    const path=[]
+    for(let j=1;j<=count;j++){
+      const row=band(start+(stop-start)*j/count)
+      if(row.amp<last.amp*.73 || row.amp>last.amp*1.19)return false
+      phase+=wrap(row.phase-last.phase)
+      path.push(phase)
+      last=row
+    }
+    if(path.some((v,i)=>Math.abs(v-phase*(i+1)/count)>.31))return false
+    slope.push(phase/(2*Math.PI*h*(stop-start)))
+    level.push(a.amp)
+  }
+  if(level[1]>.2*level[2] || level[4]>.52*level[2] || level[6]>.22*level[2] ||
+     level[3]<.1*level[2] || level[5]<.07*level[2] || level[7]<.04*level[2])return false
+  const stretch=(slope[7]-slope[3])/40
+  if(stretch<.0004 || stretch>.014 || Math.abs(slope[3])>.025*f)return false
+  for(const h of [2,4,5,6])
+    if(Math.abs(slope[h]-slope[3]-(h*h-9)*stretch)>.12)return false
+  // Both ends must agree. Do not collapse an octave entering or
+  // continuing on its own, even if most of the sustain is shared.
+  const top=probe(x,2*f,.13)
+  let prior=top(stop)
+  for(let at=stop+.035;at<t+d-.055;at+=.035){
+    const sample=top(at)
+    if(sample.amp>prior.amp*1.35 && sample.amp>level[2]*.18)return false
+    if(sample.amp>level[2]*.2 && Math.abs(wrap(sample.phase-prior.phase))>.56)return false
+    prior=sample
+  }
+  return top(t-.069).amp<.1*level[2] && top(t+d+.095).amp<.12*level[2]
+}
+
+export function bassOvertone(x:Signal,upper:Note,lower:Note){
+  return !upper.lead && !lower.lead && lower.pitchMidi<45 && lower.pitchMidi>=25 &&
+    upper.pitchMidi===lower.pitchMidi+12 && Math.abs(upper.startTimeSeconds-lower.startTimeSeconds)<.058 &&
+    lower.durationSeconds>.4 && lower.durationSeconds<2.5 &&
+    Math.abs(endOf(upper)-endOf(lower))<.145 && oneString(x,lower)
+}
+
+// A quiet fifth partial can outlast several other chord changes.
+// Estimate tuning from the upper signal itself, then require the root
+// to follow it through both boundaries. Use narrow, recentered probes
+// to separate a near miss in the tenth or fifteenth harmonic.
+export function heldFifth(x:Float32Array,lower:Note,upper:Note,rivals:Note[]){
+  if(lower.lead || upper.lead || upper.pitchMidi-lower.pitchMidi!==28 ||
+     (lower.confidence??0)<.55 || (upper.confidence??1)>.72 || upper.durationSeconds<.24)return false
+  const start=upper.startTimeSeconds-.115,stop=endOf(upper)+.115
+  if(start<lower.startTimeSeconds+.095 || stop>endOf(lower)-.095)return false
+  const base=hz(lower.pitchMidi)
+  if(base*15>10500)return false
+  const fine=probe(x,5*base,.082)
+  const drift=wrap(fine(start+.017).phase-fine(start-.017).phase)/(.034*2*Math.PI*5)
+  if(Math.abs(drift)>base*.025)return false
+  const f=base+drift,root=probe(x,f,.184),band=probe(x,5*f,.104)
+  const octave=probe(x,10*f,.148),third=probe(x,15*f,.148)
+  const a=root(start),b=band(start),ratio=b.amp/a.amp
+  if(a.share<.02 || b.share<.0008 || ratio<.04 || ratio>.38)return false
+  const count=Math.ceil((stop-start)/.018)
+  // The upper key's third partial can be the fifth of a sounding
+  // twelfth. Only discount it when we can see the competing key and
+  // measure sustained phase drift away from the proposed upper key.
+  const other=rivals.find(n=>n.pitchMidi===lower.pitchMidi+19 &&
+    n.startTimeSeconds<stop && endOf(n)>start && (n.confidence??0)>.55)
+  let prev=b,prior=third(start),strong=0,apart=0
+  for(let i=1;i<=count;i++){
+    const t=start+(stop-start)*i/count
+    const u=root(t),v=band(t)
+    if(u.share<.012 || v.share<.00045 || Math.abs(v.amp/u.amp-ratio)>ratio*.12 ||
+       Math.abs(wrap(v.phase-b.phase-5*(u.phase-a.phase)))>.3 ||
+       Math.abs(wrap(v.phase-prev.phase))>.067 || v.amp>prev.amp*1.05 || v.amp<prev.amp*.92 ||
+       octave(t).amp>v.amp*.14)return false
+    const high=third(t)
+    if(high.amp>v.amp*.14){
+      if(!other || t<other.startTimeSeconds-.075 || t>endOf(other)+.075)return false
+      strong++
+      if(prior.amp>prev.amp*.14 && Math.abs(wrap(high.phase-prior.phase-3*(v.phase-prev.phase)))>.16)apart++
+    }
+    prior=high
+    prev=v
+  }
+  return strong===0 || (strong>=6 && apart>strong*.7)
+}

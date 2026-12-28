@@ -177,7 +177,10 @@ function App() {
   const [countIn,count]=useState(0)
   const [dropped,setDropped]=useState<File>()
   const [narrow,setNarrow]=useState(()=>window.innerWidth<=700)
+  const showIntro=useRef(intro)
   const hideIntro=useCallback(()=>{
+    if(!showIntro.current)return
+    showIntro.current=false
     setIntro(false)
     try {localStorage.setItem('lumina-keys:intro','1')} catch { /* tab only */ }
   },[])
