@@ -1,10 +1,27 @@
 # Lumina Keys
 
-[Open the piano studio](https://404migznotfound.github.io/LuminaKeys/)
+[Open the piano studio ↗](https://404migznotfound.github.io/LuminaKeys/) · [Version 1.0.0](package.json) · Mixed recordings v39 · Direct recordings v38
 
-Learn from an MP3, WAV, MIDI file, microphone performance, or a built-in score. All transcription and playback run on your device. The public GitHub Pages build uses no paid API, account, external sample service or application backend.
+Turn a favorite recording into a piano lesson. Drop in an MP3, WAV or MIDI file, play into the microphone, or start with a built-in score. Follow the purple notes with your left hand and the cyan notes with your right.
 
-![Choose Moonlight Sonata, play the demo and zoom in on the keys](docs/media/demo-walkthrough.gif)
+<a href="https://404migznotfound.github.io/LuminaKeys/">
+  <picture>
+    <source type="image/webp" srcset="docs/media/demo-walkthrough.webp">
+    <img src="docs/media/demo-walkthrough.gif" width="900" alt="Lumina Keys plays Moonlight Sonata while the walkthrough selects Minimal note density, switches to Cinematic Piano and slows practice to half speed.">
+  </picture>
+</a>
+
+[View the GIF](docs/media/demo-walkthrough.gif) · [Practice controls](#start-playing) · [Save offline](#local-storage-and-offline-use)
+
+Transcription and playback run on your device. The studio needs no account, paid API or application backend.
+
+## What’s new in v39 and v38
+
+Mixed recordings use v39 after vocal separation. Solo piano recordings go directly to v38. Both check whether a high note is a separate keystroke or an overtone of a lower string. The direct path also checks for quiet notes that begin before the first strong sound.
+
+Natural Piano follows changes in loudness, leaves room to strike repeated keys and adds pedal where a harmony is still ringing. Try **Practice → Note density → Minimal** to hear the tune and bass with fewer inner notes.
+
+For a saved song, use [Reanalyze from Original](#refresh-a-saved-recording) to compare the new performance with your previous score before saving a separate revision. See the [audio audit](AUDIO_AUDIT.md) for the measurements and their limits.
 
 ## Start playing
 
@@ -169,7 +186,7 @@ For complete playback use `COMPLETE=1 npm run benchmark:frames`. To transcribe a
 
 For a half-hour endurance check, run `CPU=1 PLAY_THROUGH=1 SECONDS_TO_TEST=1800 npm run benchmark:endurance`. Substitute 30, 180, 300 or 600 for shorter checks. This adds real-time piano playback with a memory checkpoint every 30 seconds to the processing test. Set `REPLAY=1` for a second continuous play of the same analysis and `HEAP_MIB=384` to request a V8 old-space limit in MiB. The test logs the reported heap limit. The simulated device memory hint and V8 setting cannot cap native audio buffers or total browser memory. Allow enough time for analysis and both passes.
 
-To regenerate the walkthrough, install FFmpeg and run `node tests/capture.js` after the build. The capture uses a fresh browser profile and the built-in Moonlight Sonata demo.
+To regenerate the 18-second walkthrough, install Playwright Chromium and FFmpeg with animated WebP support, then run `node tests/capture.js` after the build. It uses a fresh profile, a generated audio study for the controls and the built-in Moonlight Sonata score for the piano roll. Both animations use 60 frames per second. GIF stores delays in hundredths of a second, so the GIF alternates 10 and 20 ms delays. The README prefers animated WebP for browsers that extend short GIF delays.
 
 Run `npm run benchmark` with FFmpeg on the path for the four generated audio cases. The test verifies the MIDI reference, runs the real models in Chromium and writes local analysis to ignored `test-results/`. Set `AUDITION=1` for paired WAV comparisons or `LONG=1` for the extended study. Use **Actions → Extended audio regression → Run workflow** or include `[audio-lab]` in the tip commit to run all eight jobs. The transfer job also checks out the previous engine and compares it against the same five MIDI-verified exercises on the same runner. The long study measures actual rendered piano against highlight timing across all 21 speeds. The endurance studies use 30, 180, 300 and 600 seconds of generated audio with an emulated mobile viewport and memory hint. They test cancellation and recovery before transcription. Keep personal recordings and listening exports outside version control.
 
