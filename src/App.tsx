@@ -221,7 +221,7 @@ function App() {
 
   // The worker may update in the background. Preserve live and paused takes,
   // a staged arrangement, MIDI input and any in-memory-only library changes.
-  const safeToRefresh = useRef(() => false)
+  const safeToRefresh = useRef<() => boolean>(() => false)
   useLayoutEffect(() => {
     safeToRefresh.current = () => !panel && !draft && !task && !dragging && !expanded &&
       !countIn && !live && !earPending && !calibrating && !t.ear && !t.listening &&
