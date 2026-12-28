@@ -4,7 +4,7 @@ import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import {measure,evaluate,verifyMidi,summary} from './reference.mjs'
 import {exercise,transfer} from './transfer.mjs'
-import {score,render,corpus,studies,phrase} from './corpus.mjs'
+import {score,render,corpus,studies,phrase,spacing} from './corpus.mjs'
 
 // Concurrent studies must not replace each other's worker or model
 // files while Chromium is still importing successive recordings.
@@ -25,22 +25,28 @@ try{
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto(origin+'/bench')
-  const sets=process.env.SET==='historical'?['development','held','transfer']:
+  const sets=process.env.SET==='all'?['development','held','transfer','validation','independent','reserve','spacing']:
+    process.env.SET==='historical'?['development','held','transfer']:
     process.env.SET?[process.env.SET]:['development','held']
   const combined=[]
   for(const set of sets){
-    assert.ok(['development','held','transfer','validation','independent','reserve'].includes(set))
+    assert.ok(['development','held','transfer','validation','independent','reserve','spacing'].includes(set))
     const blind=set==='transfer'
-    const holdout=['held','transfer','independent','reserve'].includes(set)
+    const holdout=['held','transfer','independent','reserve','spacing'].includes(set)
     const extra=studies[set]
     const results=[]
     for(const spec of extra??(blind?transfer:corpus(holdout))){
       const [style,,,rate,kind,codec]=spec
-      const ref=extra?phrase(spec):blind?exercise(spec):score(spec,holdout)
+      const ref=set==='spacing'?spacing(spec):extra?phrase(spec):blind?exercise(spec):score(spec,holdout)
       await verifyMidi(ref)
       body=render(ref,spec)
-      const song=await page.evaluate(args=>window.runScore(args),{name:style+(codec?'.mp3':'.wav'),mixed:kind==='choir'})
+      const song=await page.evaluate(args=>window.runScore(args),{name:style+(codec?'.mp3':'.wav'),mixed:kind==='choir',trace:!!process.env.TRACE_GENERATED})
       const {ms,heapMiB}=song
+      if(process.env.TRACE_GENERATED){
+        const dir='test-results/events-'+set
+        await mkdir(dir,{recursive:true})
+        await writeFile(dir+'/'+style+'.json',JSON.stringify({ref,song}))
+      }
       const genre={guitar:'Guitar',c5:'Piano',synth:'Electronic',choir:'Vocals',strings:'Strings'}[kind]
       const report={style,genre,set,holdout,rate,ms,heapMiB,chordCount:ref.chords.length,
         strict:{...measure(ref,song,song.line,song.chords,.05),natural:evaluate(ref.notes,song.natural,.05)},

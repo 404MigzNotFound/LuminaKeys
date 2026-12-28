@@ -65,6 +65,9 @@ export function embeddedPartial(x:Float32Array,mix:Signal,n:Note,parent:Note){
   // An exact octave or twelfth starting together is ambiguous. Keep
   // those for the full attack/release test in the main verifier.
   if(h!==5 && n.startTimeSeconds-parent.startTimeSeconds<.12)return false
+  if(n.startTimeSeconds-parent.startTimeSeconds>.19 && endOf(parent)-endOf(n)>.19 &&
+     carriedPartial(x,parent,n,h) && (mix===x || carriedPartial(mix,parent,n,h)))return true
+  if(h===5 && sharedFifth(x,parent,n) && (mix===x || sharedFifth(mix,parent,n)))return true
   return follows(x,parent,n,h) && (mix===x || follows(mix,parent,n,h))
 }
 
@@ -132,4 +135,115 @@ export function delayedBass(x:Float32Array,mix:Signal,n:Note,other:Note){
      (other.confidence??0)<.65 || other.durationSeconds<.13)return false
   const f=hz(n.pitchMidi)
   return bassEntrance(x,f,t,at) && (mix===x || bassEntrance(mix,f,t,at))
+}
+
+// A close neighbour can distort the fundamental's phase. A common
+// third and fifth partial still disclose the same tuning and envelope.
+// Unlike octaves, a tempered major third two octaves up should drift
+// measurably against that fifth partial. Preserve unresolved cases.
+function sharedFifth(x:Signal,lower:Note,upper:Note){
+  const base=hz(lower.pitchMidi)
+  const start=Math.max(lower.startTimeSeconds,upper.startTimeSeconds)
+  const stop=Math.min(endOf(lower),endOf(upper))
+  const mid=(start+stop)/2
+  const nyquist=x instanceof Int16Array?5512.5:11025
+  if(base*10.3>=nyquist || stop-start<.228)return false
+  const guide=probe(x,3*base,.105)
+  const drift=wrap(guide(mid+.01).phase-guide(mid-.01).phase)/(2*Math.PI*.02*3)
+  if(Math.abs(drift)>base*.025)return false
+  const f=base+drift
+  const third=probe(x,3*f,.095),fifth=probe(x,5*f,.095)
+  const root=probe(x,f,clamp(28/f,.095,.21))
+  const octave=probe(x,10*f,.065)
+  const next=15*f<nyquist ? probe(x,15*f,.065) : undefined
+  const head=fifth(mid)
+  if(head.share<.001 || head.amp<1e-6 || root(mid).amp<2.3*head.amp ||
+     fifth(lower.startTimeSeconds-.052).amp>head.amp*.18 ||
+     fifth(endOf(lower)+.068).amp>head.amp*.18)return false
+  // Check both sides of a detector fragment, not just its centre.
+  const from=Math.max(lower.startTimeSeconds+.095,start-.06)
+  const to=Math.min(endOf(lower)-.075,stop+.032)
+  const steps=Math.ceil((to-from)/.022)
+  let a=third(from),b=fifth(from),phase=0
+  const ratio=head.amp/third(mid).amp
+  if(ratio<.08 || ratio>1.65)return false
+  for(let i=0;i<=steps;i++){
+    const t=from+(to-from)*i/steps
+    const u=third(t),v=fifth(t)
+    phase+=wrap(v.phase-b.phase)-5/3*wrap(u.phase-a.phase)
+    if(u.share<.001 || v.share<.00045 || Math.abs(phase)>.33 ||
+       Math.abs(v.amp/u.amp-ratio)>ratio*.18 || v.amp>root(t).amp*.49 ||
+       octave(t).amp>v.amp*.17 || (next && next(t).amp>v.amp*.17))return false
+    a=u;b=v
+  }
+  return true
+}
+
+// A kick can bend the apparent fundamental of an already sounding
+// bass. Require two independently resolved partials to run through the
+// seam without a new rise, a phase reset, or a short gap in the root.
+function bassThrough(x:Signal,f:number,t:number){
+  const low=probe(x,f,clamp(4/f,.05,.085))
+  const before=low(t-.043),after=low(t+.043)
+  if(Math.min(before.share,after.share)<.006 || after.amp>before.amp*1.52)return false
+  const floor=Math.min(before.amp,after.amp)
+  let last=before
+  for(let i=-3;i<=4;i++){
+    const row=low(t+i*.011)
+    if(row.amp<floor*.57 || Math.abs(wrap(row.phase-last.phase))>.37)return false
+    last=row
+  }
+  for(const h of [2,3]){
+    const sample=probe(x,h*f,clamp(10/(h*f),.058,.118))
+    const first=sample(t-.052)
+    if(first.amp<floor*.105 || first.amp>before.amp*2.5)return false
+    let previous=first
+    for(let i=-3;i<=5;i++){
+      const r=sample(t+i*.013)
+      if(r.share<.001 || r.amp<first.amp*.44 || r.amp>first.amp*1.28 ||
+         r.amp>previous.amp*1.145 || Math.abs(wrap(r.phase-previous.phase))>.185)return false
+      previous=r
+    }
+  }
+  return true
+}
+
+export function heldBass(x:Float32Array,mix:Signal,left:Note,right:Note){
+  const p=right.pitchMidi,t=right.startTimeSeconds
+  if(left.lead || right.lead || p<27 || p>=48 || left.durationSeconds<.105 ||
+     right.durationSeconds<.11 || Math.abs(t-endOf(left))>.03)return false
+  const f=hz(p)
+  return bassThrough(x,f,t) && (x===mix || bassThrough(mix,f,t))
+}
+
+// A brief detection inside a much longer tone may have unrelated
+// energy in its own harmonics. Look for changes at either edge and
+// require the upper frequency to follow the measured lower string.
+function carriedPartial(x:Signal,parent:Note,n:Note,h:number){
+  const f=hz(parent.pitchMidi),start=n.startTimeSeconds-.112
+  const stop=endOf(n)+.112
+  const sr=x instanceof Int16Array?11025:22050
+  if(f*h*3>=sr*.48 || f*h<180)return false
+  const root=probe(x,f,.17),top=probe(x,h*f,.09)
+  const second=probe(x,2*h*f,.067),third=probe(x,3*h*f,.067)
+  const first=top(start)
+  if(first.share<.0006 || first.amp<1e-6 || first.amp>root(start).amp*.47)return false
+  let a=root(start),b=first,drift=0
+  const count=Math.ceil((stop-start)/.016)
+  const slope=wrap(top(start+(stop-start)/count).phase-first.phase)
+  let prev=Math.max(second(start).amp,third(start).amp)
+  for(let i=1;i<=count;i++){
+    const t=start+(stop-start)*i/count
+    const u=root(t),v=top(t)
+    const step=wrap(v.phase-b.phase)
+    drift+=step-h*wrap(u.phase-a.phase)
+    if(u.share<.012 || v.share<.00035 || v.amp>u.amp*.5 ||
+       Math.abs(drift)>1.35 || Math.abs(step-slope)>.065 ||
+       v.amp<first.amp*.6 || v.amp>b.amp*1.042 || v.amp<b.amp*.93)return false
+    const high=Math.max(second(t).amp,third(t).amp)
+    if(high>first.amp*.13 && high>prev+first.amp*.065)return false
+    prev=high
+    a=u;b=v
+  }
+  return Math.abs(drift)<.27
 }

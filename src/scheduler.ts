@@ -173,6 +173,11 @@ export class Scheduler {
       }
     }
   }
+  extendTo(end:number) {
+    if (!this.audio || end<=this.stop) return
+    this.stop=end
+    this.fill()
+  }
   reset() {
     this.cancel()
     this.events = []

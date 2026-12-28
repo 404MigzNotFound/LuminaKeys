@@ -334,10 +334,12 @@ export class Transport {
   }
 
   setSpeed(value: number) {
+    const speed = clamp(value, .25, 1.25)
+    if (speed === this.speed) return
     ++this.clockRevision
     this.snapshot()
     this.passes = 0
-    this.speed = clamp(value, .25, 1.25)
+    this.speed = speed
     this.anchor = performance.now()
     this.offset = this.time
     if (this.backing) this.backing.playbackRate = this.speed
@@ -348,13 +350,20 @@ export class Transport {
     this.loop = on
     this.passes = 0
     if (on && this.loopRegion) this.seek(this.loopRegion[0])
-    else this.schedule()
+    // Removing the loop only opens the scheduling horizon. Restarting
+    // from the previous draw replays keys already heard since that frame.
+    else if (!on) this.scheduler.extendTo(this.song.duration)
   }
 
   setAuto(on: boolean) {
-    if (this.scheduler.active) {
-      this.anchor = performance.now()
+    if (this.auto === on) return
+    const now = performance.now()
+    if (this.playing && !this.wait && !this.pending.size) {
+      if (this.useBacking || this.scheduler.active) this.snapshot()
+      else this.time = Math.min(this.song.duration,this.offset+Math.max(0,now-this.anchor)*this.speed/1000)
+      this.anchor = now
       this.offset = this.time
+      ++this.clockRevision
     }
     this.auto = on
     this.wake()

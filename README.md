@@ -102,7 +102,9 @@ Use Node.js 22.18+ and npm. The setup script copies the bundled Basic Pitch mode
 | `src/PianoCanvas.tsx`, `src/roll.ts`, `src/rollScene.ts`, `src/roll.worker.ts`, `src/lanes.ts` | Touch controls, cached keyboard and animation |
 | `src/library.ts`, `scripts/`, `public/` | Local data, sample packaging, attribution and offline caching |
 
-The [audio audit](AUDIO_AUDIT.md) compares this version with a fresh run of `02cf856`. On 356 generated reference notes, full-score F1 at 90 ms rose from 93.42% to 93.80% with 38 extra detections and 8 misses. At 50 ms it rose from 91.28% to 91.64%. Natural Piano reached 92.83% at 90 ms. Melody stayed at 96.47% and bass at 92.00%. Most of the note improvement came from a single string study. Results vary on other music. Both 99% accuracy and sustained 60 FPS under 6× throttling remain open targets.
+The [audio audit](AUDIO_AUDIT.md) compares mixed v37 and direct v36 against `7a76fcb`. On the original 356 generated notes, Full score at 90 ms went from 38 extras and 8 misses to 35 extras and 7 misses. F1 rose from 93.80% to 94.32%. Natural Piano rose from 92.83% to 93.37%. Across 28 generated files the new Full score F1 was 92.71%. The four newest files were unchanged. The 99% accuracy and sustained 60 FPS targets remain open.
+
+To hear the new analysis on an old recording, use **Practice → Reanalyze from Original** and save a separate revision. The verifier checks for a continuous bass under a kick and for upper notes that follow a lower string’s harmonics. **Original detections** retains the candidates. Balanced playback preserves overlapping bass octaves that sustain together. Leaving a loop keeps the existing piano clock, and selecting the current speed again leaves queued keys alone.
 
 In the V2 audit on a 92-second generated study, both earlier versions matched 414 attacks with zero extras. Mean absolute duration error fell from 58.13 to 13.95 ms. On the hosted syncopated stream, extra attacks fell from 16 to 6 while both versions matched 33 of 34 notes. Long chords, weak bass, percussion and dense mixes remain difficult. Review **Original detections** and solo the bass and chord parts before exporting.
 
@@ -126,12 +128,18 @@ CPU=1 SET=historical npm run benchmark:extended
 CPU=1 SET=validation npm run benchmark:extended
 CPU=1 SET=independent npm run benchmark:extended
 CPU=1 SET=reserve npm run benchmark:extended
+CPU=1 SET=spacing npm run benchmark:extended
+CPU=1 TRACE_GENERATED=1 SET=all npm run benchmark:extended
+# With the same harness run on a separate baseline checkout
+node tests/paired.mjs ../baseline/test-results
 CPU=1 LONG=1 CONTACT_SWEEP=1 npm run benchmark
 for seconds in 30 180 300 600
 do
   SECONDS_TO_TEST=$seconds npm run benchmark:endurance
 done
 ```
+
+The `spacing` set combines rising note density, half-time percussion, rests, quiet keys, tempo changes and a vocal double. The optional trace command writes only the generated study events to the ignored `test-results` directory. The paired check flags a lost matching reference or an increase in false positives for any file at either tolerance.
 
 Run `npm run benchmark:frames` after a production build to measure the roll and the main window separately under Chromium’s 6× CPU throttle. The probe imports a generated MIDI study and reports frame intervals, motion jitter and late sample starts. Set `PROBE_SECONDS` for a longer run. Supply a local file with `PROBE_MIDI` or use `PROBE_AUDIO` for an MP3. The MP3 path waits for local transcription before throttling playback of Natural Piano on both viewports. Leave at least three extra seconds in the recording for startup and shutdown. Results depend on the host. See [the audio audit](AUDIO_AUDIT.md) for the measurement limits.
 

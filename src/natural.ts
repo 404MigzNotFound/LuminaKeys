@@ -70,8 +70,13 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
         // point. Keep its measured end instead of cutting off the foundation.
         const pickup=lastBass && bottom.durationSeconds<beat*.34 &&
           endOf(bottom)<endOf(lastBass)-.045 && bottom.amplitude<lastBass.amplitude*.8
+        // A later octave can share most of the original sustain. Keep
+        // both measured releases instead of chopping the lower key at
+        // the upper entrance and leaving a hole after a merged repeat.
         const octave=lastBass && Math.abs(lastBass.pitchMidi-bottom.pitchMidi)===12 &&
-          bassAt-lastBass.startTimeSeconds<.13 && endOf(lastBass)-bassAt>.1
+          endOf(lastBass)-bassAt>.1 && (bassAt-lastBass.startTimeSeconds<.13 ||
+            (bottom.pitchMidi>lastBass.pitchMidi && Math.min(endOf(lastBass)-bassAt,bottom.durationSeconds)>
+              Math.max(lastBass.durationSeconds,bottom.durationSeconds)*.6))
         const abovePedal=lastBass && bottom.pitchMidi>=48 && bottom.pitchMidi-lastBass.pitchMidi>12 &&
           endOf(bottom)<endOf(lastBass)-.045
         if(!pickup && !octave && !abovePedal && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)

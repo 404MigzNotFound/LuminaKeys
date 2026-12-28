@@ -104,7 +104,7 @@ export function render(ref,spec) {
       right[i]+=v*(1+pan)
     }
   }
-  if(kind==='synth'||kind==='choir') for(const at of ref.beats) {
+  if(kind==='synth'||kind==='choir') for(const at of ref.drums??ref.beats) {
     for(let j=0;j<rate*.18;j++){
       const i=Math.round(at*rate)+j,t=j/rate
       const kick=.19*Math.exp(-21*t)*Math.sin(2*Math.PI*t*(115-248*t))
@@ -188,4 +188,46 @@ export function phrase([name,key,bpm,,kind,,line]){
     t+=pace
   }
   return {...songFromNotes(name,'Generated',notes,t+.34,beat,'Audio'),beats,chords}
+}
+
+// Separate release checks. Keep the score and synthesis parameters fixed
+// when comparing builds. Drum accents below are never MIDI key targets.
+studies.spacing=[
+  ['steady-density',0,120,32000,'synth','tagged'],
+  ['quiet-keys',2,96,44100,'c5'],
+  ['changing-pulse',-2,112,44100,'strings'],
+  ['doubled-voice',1,108,44100,'choir','tagged']
+]
+
+export function spacing([name,key,bpm,,kind]){
+  const beat=60/bpm,notes=[],beats=[],chords=[],rests=[]
+  const add=(channel,pitch,time,length,amplitude)=>notes.push({
+    channel,role:['voice','bass','harmony','backing'][channel],
+    pitchMidi:pitch+key,startTimeSeconds:time,durationSeconds:length,amplitude})
+  const expressive=kind==='strings',quiet=kind==='c5'
+  let t=.52
+  for(let bar=0;bar<4;bar++){
+    const root=[36,41,38,43][bar],minor=bar===2
+    const pace=beat*(expressive?[1,.8,.95,1.22][bar]:1)
+    const triad=[0,minor?3:4,7]
+    if(bar===2){rests.push([t,t+beat*2]);t+=beat*2}
+    add(1,root,t,pace*3.85,.63)
+    if(!quiet || bar%2){
+      chords.push({at:t,root:(root+key)%12,quality:minor?'m':'',pcs:triad.map(v=>(v+root+key)%12)})
+      for(const [j,v] of triad.entries()) add(2,root+12+v,t+.014*j,pace*3.55,j===1?.19:.37)
+    }
+    for(let i=0;i<4;i++){
+      beats.push(t)
+      const count=kind==='synth'?bar+1:quiet?1:i===2?3:1
+      const step=pace/count
+      for(let j=0;j<count;j++){
+        const pitch=[69,71,71,72,76,74,72,69][(4*bar+i+j)%8]
+        add(0,pitch,t+j*step,step*.81,.69)
+        if(kind==='choir' && i===1)add(3,pitch-4,t+.023,step*.77,.26)
+      }
+      t+=pace
+    }
+  }
+  const drums=beats.filter((_,i)=>i%2===0)
+  return {...songFromNotes(name,'Generated',notes,t+.65,beat,'Audio'),beats,chords,rests,drums}
 }

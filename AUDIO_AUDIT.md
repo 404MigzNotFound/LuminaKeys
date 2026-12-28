@@ -1,5 +1,136 @@
 # Lumina Keys audio audit
 
+## Attack evidence and playback continuity · mixed v37 and direct v36
+
+The 356-note benchmark reproduced **38 extra notes and 8 misses** on [7a76fcb](https://github.com/404MigzNotFound/LuminaKeys/commit/7a76fcba4d9bcba885c04ed97b6d45a49a56bbe1). The revision had **35 extras and 7 misses** at 90 ms. Full F1 rose from 93.80% to 94.32%, Natural Piano from 92.83% to 93.37%, and bass from 92.00% to 93.33%. Melody remained at 96.47%. At 50 ms Full went from 340 hits, 46 extras and 16 misses to 341, 43 and 15. F1 went from 91.64% to 92.16%. The historical gains all come from the chamber study.
+
+The broader test had 839 MIDI reference notes over 187.46 seconds. **No previously matched reference was lost** at either tolerance for Full, Natural, melody or bass, including the solo controls. Four files improved. The four new files were unchanged with Full F1 of 94.12% at 90 ms and 91.76% at 50 ms. These results fall short of 99% and give no accuracy percentage for an unlabelled mix.
+
+### What changed and what failed
+
+* A high key can be the fifth harmonic of another note. Measuring its phase only against the fundamental missed a case where an adjacent pitch distorted that fundamental. Comparing the third and fifth partials of the same string at their measured tuning exposed a shared envelope and phase slope. Separate energy, motion or release can veto suppression. The first end-to-end trial removed a high strike on the historical strings but left the early bass and another interior fragment.
+* The remaining early bass had a real entrance about 160 ms later. Its supporting note was split, so the original duration test failed. Revisiting the evidence after the upper note joins aligns the bass to the ensemble rise. The same order matters for rejecting a faint upper fragment when the parent originally looked too short. On chamber, the revised verifier removed two false high keys and recovered one correct bass onset. It left three extras at 90 ms, including overlapping partials with conflicting evidence. A broad veto on notes near a strong harmonic would also affect real octave doublings and independent high attacks. Those controls remain in the tests.
+* For a repeated bass, track the fundamental through the proposed seam and check for a common uninterrupted second and third harmonic. A dip, reset or independent rise in either the separated track or original can preserve a repeat. This reduced fragmentation in high-vowels. In Balanced playback an upper octave could shorten the lower sustain even when the two keys shared most of their duration. Preserve that overlap. Replaying the final arrangement over all 28 generated traces reproduced the same Natural notes and durations as before the overlap adjustment.
+* Leaving a section between draws used to rebuild the queue at the last displayed position. In the regression, the score was already 128 ms ahead, enough to replay a short key. Opening the scheduler's end boundary in place keeps the existing anchor and IDs. Reapplying 1.00× and Auto-play to a held key used to trigger three attack calls in total. Now there is one. A genuine Auto-play switch reads the current clock before changing ownership. Explicit speed changes, practice grading, MIDI tempo maps and the media clock remain separate.
+* Returning to an unchanged rate does not correct a bad performance estimate. The piano uses absolute score seconds, with AudioContext render time for scheduling and presentation time for the cursor. The media element owns accompaniment playback. No pulse tracker change was justified by the steady-clock experiments. The existing transient correction for uncertain isolated notes still requires a measured onset. No beat-only retiming was added.
+
+### Paired results
+
+Every fixture has generated or CC BY Salamander audio paired with a score that round-trips through MIDI. Matching is chronological, one-to-one, same MIDI pitch. Substitutions count on both sides. Octaves count displaced matches among misses, so zero octave substitutions can coexist with extra octave doubles. Fragments and repeats are overlapping diagnostics. For comparability the historical melody metric uses the beginner line and bass uses keys below MIDI 48. Natural is a reduction evaluated against all keys. Its omissions include intentional simplifications. The actual Solo Melody gave the same pooled counts as the beginner line. Solo Bass at 90 ms went from 151/29/1 to 152/27/0 (precision 84.92%, recall 100%, F1 91.84%). At 50 ms it went from 145/35/7 to 146/33/6 (81.56%, 96.05%, 88.22%). Chord labels remained 60/78 overall and 26/31 historically.
+
+| Part and tolerance | Matches / extras / misses | Precision / recall / F1 (%) | Octaves / fragments / repeats | Extras/min |
+| --- | --- | --- | --- | --- |
+| Full · 90 ms | 813/110/26 → 814/103/25 | 88.08/96.90/92.28 → 88.77/97.02/92.71 | 0/23/6 → 0/22/5 | 35.21 → 32.97 |
+| Natural · 90 ms | 776/82/63 → 777/75/62 | 90.44/92.49/91.46 → 91.20/92.61/91.90 | 0/21/6 → 0/20/5 | 26.25 → 24.01 |
+| Melody · 90 ms | 400/1/22 | 99.75/94.79/97.21 | 0/0/1 | 0.32 |
+| Bass · 90 ms | 151/43/1 → 152/41/0 | 77.84/99.34/87.28 → 78.76/100.00/88.12 | 0/3/2 → 0/2/1 | 13.76 → 13.12 |
+| Full · 50 ms | 797/126/42 → 798/119/41 | 86.35/94.99/90.47 → 87.02/95.11/90.89 | 4/35/22 → 4/34/21 | 40.33 → 38.09 |
+| Natural · 50 ms | 760/98/79 → 761/91/78 | 88.58/90.58/89.57 → 89.32/90.70/90.01 | 3/33/22 → 3/32/21 | 31.37 → 29.13 |
+| Melody · 50 ms | 397/4/25 | 99.00/94.08/96.48 | 0/1/4 | 1.28 |
+| Bass · 50 ms | 145/49/7 → 146/47/6 | 74.74/95.39/83.82 → 75.65/96.05/84.64 | 2/8/8 → 2/7/7 | 15.68 → 15.04 |
+
+The first 13 files reproduce the 356-note benchmark. The next 11 are previously published tests. The last four use new scores frozen before measurement. Each cell below gives extras / misses. Unchanged pairs appear once. The chord column counts recognized labels against annotated changes.
+
+| Study | Full 50 | Full 90 | Natural 90 | Chords |
+| --- | --- | --- | --- | --- |
+| rubato | 3/0 | 3/0 | 1/0 | 1/2 |
+| swing-jazz | 0/0 | 0/0 | 0/2 | 2/2 |
+| triplets | 3/1 | 2/0 | 2/1 | 2/2 |
+| quiet-pop | 0/0 | 0/0 | 0/5 | 2/2 |
+| concert | 5/2 | 4/1 | 3/2 | 1/2 |
+| soul | 0/1 | 0/1 | 0/6 | 2/2 |
+| chamber | 11/6 → 8/5 | 6/1 → 3/0 | 4/1 → 1/0 | 2/2 |
+| syncopated | 0/0 | 0/0 | 0/0 | 2/2 |
+| pedal-study | 8/2 | 7/1 | 5/3 | 2/3 |
+| bowed-duet | 8/1 | 8/1 | 5/1 | 1/3 |
+| plucked | 2/1 | 2/1 | 2/1 | 3/3 |
+| vowel-pairs | 2/2 | 2/2 | 1/4 | 3/3 |
+| broken-beat | 4/0 | 4/0 | 2/0 | 3/3 |
+| broken-sixths | 5/3 | 5/3 | 4/3 | 1/3 |
+| low-vowels | 7/3 | 7/3 | 5/3 | 2/3 |
+| modulating-strings | 10/2 → 9/2 | 8/0 → 7/0 | 6/0 → 5/0 | 2/3 |
+| offbeat-rock | 2/1 | 1/0 | 1/1 | 3/3 |
+| high-vowels | 9/2 → 8/2 | 9/2 → 8/2 | 6/5 → 5/5 | 3/3 |
+| electric-pickup | 3/0 | 3/0 | 2/0 | 3/3 |
+| reserve-keys | 5/2 | 5/2 | 5/3 | 0/3 |
+| reserve-strings | 7/2 → 5/2 | 6/1 → 4/1 | 6/2 → 4/2 | 2/3 |
+| reserve-vocal | 5/1 | 5/1 | 1/5 | 3/3 |
+| reserve-pickup | 1/0 | 1/0 | 1/2 | 2/3 |
+| reserve-pulse | 8/0 | 8/0 | 7/0 | 2/3 |
+| steady-density | 3/2 | 3/2 | 3/3 | 3/4 |
+| quiet-keys | 1/1 | 1/1 | 1/1 | 2/2 |
+| changing-pulse | 10/5 | 6/1 | 6/2 | 2/4 |
+| doubled-voice | 4/2 | 4/2 | 3/7 | 4/4 |
+
+### Attack spacing and tempo
+
+At 1.00×, group simultaneous keys and compare consecutive matched lead landmarks in score seconds. The local speed error is the absolute deviation of reference interval divided by detected interval from one. Drift is the signed change in onset error from first to last matched lead. Exclude intervals below 100 ms. These are transcription errors. They do not measure the hardware clock. The two builds gave the same results on the new set, and Natural preserved those same matched lead times.
+
+| Fixture | Worst local speed error | Worst spacing error | End drift | Estimated beat intervals |
+| --- | ---: | ---: | ---: | ---: |
+| Steady pulse, increasing density, half-time drums | 6.17% | 7.27 ms | +13.48 ms | 490–510 ms |
+| Quiet C5 | 1.56% | 9.92 ms | +1.39 ms | 620–630 ms |
+| Expressive strings | 31.64% | 68.89 ms | +30.10 ms | 470–540 ms |
+| Doubled vocal over sustained bass | 2.31% | 5.90 ms | +0.27 ms | 530–570 ms |
+
+There were no half/double switches (ratio below 0.55 or above 1.8) on those matched lead intervals, and zero attacks inside the four annotated rests after allowing 90 ms at either edge. The strings performance changed from 536 to 429 to 509 to 654 ms per beat. Its four bars retained mean lead spacing of 544, 439, 517 and 655 ms at the main beats. The grid missed the full slowdown. A single BPM summary remains unreliable on expressive material. Across all parts the steady-density fixture still had three extras and two misses, which can sound like changes of pace.
+
+The deterministic transport test spans all 21 speed settings, chords, subdivisions, a long pause and the 30-second analysis boundary. Scheduled offsets from the first attack agree within 0.0001 ms, with no additional or late attacks. A separate simulated underrun deliberately exceeds the queue. One expired note is skipped, two held samples resume 148 and 108 ms into their sounds, and the next key keeps its original deadline. A stall that exhausts the queue can still cause a gap. The test does not establish audibility after arbitrary system stalls.
+
+### Private performance and sample accounting
+
+Both fresh Chromium profiles decoded the original recording in a loopback-only production preview. They reported mixed v35 and v37, 164.978 seconds, byte-identical separated backing, and 1,984 original candidate events each. The original scores, stems, audio, event IDs and comparison artifacts stay out of the repository. This is signal analysis without a listening panel or speaker loopback.
+
+| View | Old → revised attacks |
+| --- | ---: |
+| Natural Piano, Balanced | 991 → 988 |
+| Full score | 1,169 → 1,167 |
+| Original detections | 1,984 → 1,984 |
+| Melody | 374 → 374 |
+| Bass | 294 → 292 |
+| Chords | 501 → 501 |
+
+Two apparent bass reattacks were joined where the root and upper partials continued through the boundary in both signals. The longer bass also caused the existing Balanced octave rule to leave one overlapping upper key in Full only. That octave's independent status is uncertain. These three changes cannot be scored as three corrected errors without matched MIDI. No new pitch/onset pairs or identical key/time duplicates appeared in the arranged views. No score attack was inserted into the opening rest or the long final decay. All five gaps above 750 ms survived. The adaptive beat grid varied widely, with intervals of about 504 to 889 ms on the baseline, despite the single selected playback rate.
+
+For each playback ID the probe recorded score onset, pitch, duration, source, confidence and reason when available, plus the attack call, sample offset and source starts. Raw-to-score linkage used same-key proximity within 90 ms, which can be ambiguous for repeats. Of the revised Full events, 1,123 have such a neighbor. Other onsets can move during correction or recovery. The original observations include 346 without a reason label. Lineage is incomplete at that stage. The complete default play used 1.00× auto-play in Piano mode. Separate four-second captures near the opening, middle and ending also exercised Full, Original, Melody, Bass and Chords. All 30 excerpts used the C5 bank without fallback. The lookahead queue can include notes past the capture end, so only the full run is used to count strikes. A seek into a held key starts partway into its sample.
+
+The independent cover's decoded audio was aligned using centered chroma at 100 ms intervals and a local dynamic programming path. Mean similarity was 0.782. Zero transposition scored highest, and the median offset moved from approximately −100 ms early in the song to zero later on. For Natural keys in the comparable range, 524 coincided with prominent same-register energy and 653 with energy an octave above. The cover often plays higher, especially around the lead, and upper harmonics can count as matches. The mix ends before the cover. These diagnostics supply neither pitch labels nor grounds for an octave shift.
+
+The complete Natural renders each produced 7,286,545 mono samples including capture margins. In the first run 991 unique score strikes generated 1,136 sustained sample starts and 1,799 auxiliary starts. The revised run had 988 unique strikes, 1,127 sustained starts and 1,837 auxiliary starts. The additional sustained layers share the same key ID. Release and resonance voices are counted separately. Neither run had a missing key ID, duplicate strike ID, late sustained source, fallback, backwards clock step or speed change. The start timestamps led the requested strikes by up to 9.16 ms for graph and hammer compensation. Each requested time minus the epoch matched the score within 0.001 ms, and both transports ended at 164.978 seconds.
+
+The audio worklet captured the post-limiter signal. The opening 900 ms stayed silent. Absolute peak changed from 0.551 to 0.548, and full-song 10 ms RMS envelope correlation was 0.926. This establishes no extra scheduled hammer, but it cannot identify every audible transient. In these instrumented runs the latest UI time trailed sampled presentation time by about 23 ms at P95, with worst gaps of 158 and 267 ms. These runs included other workloads. A delayed visual update can still resemble a tempo change. The rendering tests below use separate runs.
+
+### Release checks
+
+The production build and 232 unit tests passed. Chromium exercised rapid seeks, looping, resumed playback, repeated imports, revision comparisons, microphone and MIDI controls, mobile touch and offline reload. The generated 30-second run and replay each played 135 attacks and drained to zero scheduled and active voices, with no missing or backward events. The first contact sweep under concurrent load missed a rendered key at 0.80×. Retain that failure when interpreting timing variability.
+
+The isolated long benchmark passed. All four short studies and the 414-note, 92-second performance matched every reference in Full at 90 ms with zero extras. All 21 rates from 0.25× to 1.25× passed the post-limiter C5 contact checks, both normally and with 6× CPU throttling. Median / worst absolute hammer timing was 1.11 / 1.38 ms normally and 1.11 / 12.72 ms throttled. Median / worst measured visual contact delay was 25.57 / 151.26 ms and 27.26 / 48.70 ms respectively. The contact probe times observed highlights, not physical display presentation.
+
+**The isolated complete 6× frame test failed all six passes.** The generated dense MIDI piece lasts 15.43 seconds. On desktop the cold and two warm roll rates were 44.76, 45.97 and 53.66 FPS. On emulated touch they were 39.00, 42.40 and 41.04 FPS. Worst moving-frame gaps were 250.1 and 350.0 ms. No sustained sample start was late among 1,242 observed starts. Long tasks and display gaps remain visible even when queued audio is on time. No improvement in graphics performance is claimed. Resolution, artwork, effects, bank and roll renderer are unchanged. These figures measure an emulated browser on shared infrastructure, with other test workloads stopped. They do not establish physical phone performance.
+
+### Reproducing the comparison
+
+Use Node 24, FFmpeg, Chromium, the same model assets and identical C5 files in both builds. The bank can differ across encoder versions. A preliminary run mixing locally converted samples with distributed ones gave 39 extras. Repeating with the same distributed bank for all generated pairs reproduced 38. The private playback comparison uses the same frozen bank on both sides. The browser executable here was Chromium 158.0.8127.0 with Playwright and CPU/WASM inference. To use a local Chromium, set `CHROMIUM_PATH` to its executable.
+
+From a checkout containing the revision, with dependencies and public assets prepared, use a separate worktree. The only files copied from the revision into the old source are the test harness and identical static inputs.
+
+```sh
+git worktree add --detach ../baseline 7a76fcba4d9bcba885c04ed97b6d45a49a56bbe1
+cp tests/{corpus,lab,probe}.mjs ../baseline/tests/
+cp -R public/. ../baseline/public/
+(cd ../baseline && npm ci && npm run build && CPU=1 SET=all TRACE_GENERATED=1 npm run benchmark:extended)
+npm test
+npm run build
+npm run test:browser
+CPU=1 SET=all TRACE_GENERATED=1 npm run benchmark:extended
+node tests/paired.mjs ../baseline/test-results
+CPU=1 PLAY_THROUGH=1 REPLAY=1 SECONDS_TO_TEST=30 npm run benchmark:endurance
+CPU=1 LONG=1 CONTACT_SWEEP=1 npm run benchmark
+COMPLETE=1 CLOCK_PROBE=1 npm run benchmark:frames
+```
+
+The paired checker uses the generated traces in the two ignored results directories. It fails on a newly lost same-pitch match or a higher false-positive count for any song, tolerance or part. Inspect `lost` and compare attacks from the two traces before accepting a change. The historical studies have been used in development. The new four-file partition is small and is now public. More independent recordings with verified performance MIDI are needed, especially for low octaves, masked chord tones and vocals. On older recordings reanalyze the original and save a separate version to keep edits and the original detections available.
+
 ## Sustains, chord names and piano scheduling · mixed v35 and direct v34
 
 **Both strict targets remain open.** The fresh comparison is against [02cf856](https://github.com/404MigzNotFound/LuminaKeys/commit/02cf856c4e3b29915d9947208d413d5b2c8ac92a), using a separate copy of its production build. Historical full-score F1 rose from 93.42% to 93.80% at 90 ms and from 91.28% to 91.64% at 50 ms. There were three fewer false detections, all on one string study. Natural Piano recovered one correct attack. Melody and bass F1 did not change. On the five new files, the detector produced one fewer false positive and recognized two more chords. This is a small improvement on generated music. The tests cannot establish 99% accuracy on arbitrary recordings or a locked 60 Hz display.

@@ -130,7 +130,7 @@ window.auditBank=async ()=>{
   return rows
 }
 let song
-window.runScore=async ({name,mixed})=>{
+window.runScore=async ({name,mixed,trace})=>{
   const file=new File([await (await fetch('/fixture')).blob()],name)
   let heap=0
   const poll=()=>{heap=Math.max(heap,performance.memory?.usedJSHeapSize??0)}
@@ -140,6 +140,8 @@ window.runScore=async ({name,mixed})=>{
     song=await detector.transcribe(file,poll,mixed)
     poll()
     return {ms:Math.round(performance.now()-start),heapMiB:heap?+(heap/1048576).toFixed(1):null,
+      ...(trace && {analysisVersion:song.analysisVersion,detected:song.detected,
+        parts:voices(arrange(song,'Original','Both').notes,song.beat)}),
       audit:song.audit,notes:song.notes,beat:song.beat,grid:song.grid,chords:song.chords,
       natural:arrangement(song,'Original','Both',true,{...defaults,natural:true}).notes,
       residualLine:song.vocalLine,

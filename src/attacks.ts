@@ -1,4 +1,4 @@
-import {delayedBass,embeddedPartial,uninterrupted} from './resonance.ts'
+import {heldBass,delayedBass,embeddedPartial,uninterrupted} from './resonance.ts'
 import {probe} from './continuity.ts'
 import {clamp,endOf,lowerBound,type Note} from './music.ts'
 
@@ -355,6 +355,11 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
       const rivals=sorted.slice(lowerBound(sorted,t-1.5),lowerBound(sorted,t+.081))
       if(rivals.some(parent=>embeddedPartial(pcm,mix,n,parent)))continue
     }
+    if(prev && heldBass(pcm,mix,prev,n)){
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · continuous bass harmonics'
+      continue
+    }
     if(prev && uninterrupted(pcm,mix,prev,n)){
       prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
       prev.reason='Merged · continuous phase and level'
@@ -396,17 +401,6 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
       if(single(pcm) && (pcm===mix || single(mix))){
         prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
         prev.reason='Merged · single attack envelope'
-        continue
-      }
-    }
-    if(!n.lead && p<48 && n.durationSeconds>.35){
-      const later=sorted.slice(lowerBound(sorted,t+.115),lowerBound(sorted,t+.256))
-        .find(k=>delayedBass(pcm,mix,n,k))
-      if(later){
-        const start=later.startTimeSeconds
-        const bass={...n,startTimeSeconds:start,durationSeconds:endOf(n)-start,reason:'Corrected · delayed bass rise'}
-        out.push(bass)
-        last.set(p,bass)
         continue
       }
     }
@@ -453,6 +447,26 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
     out.push(note)
     last.set(p,note)
   }
-  const restored=restoreBassAttacks(out.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm,mix)
+  // Resolve the supporting voices before judging their neighbours.
+  // A split upper key may only reveal its sustained onset after joining.
+  out.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+  const resolved:Note[]=[]
+  for(const n of out){
+    const t=n.startTimeSeconds
+    if(!n.lead && n.pitchMidi<48 && n.durationSeconds>.35){
+      const later=out.slice(lowerBound(out,t+.115),lowerBound(out,t+.256))
+        .find(k=>delayedBass(pcm,mix,n,k))
+      if(later){
+        const start=later.startTimeSeconds
+        resolved.push({...n,startTimeSeconds:start,durationSeconds:endOf(n)-start,reason:'Corrected · delayed bass rise'})
+        continue
+      }
+    }
+    if(!n.lead && (n.confidence??1)<=.72 && n.durationSeconds>=.24 &&
+       out.slice(lowerBound(out,t-1.5),lowerBound(out,t)).some(parent=>
+         parent.reason?.startsWith('Merged') && embeddedPartial(pcm,mix,n,parent)))continue
+    resolved.push(n)
+  }
+  const restored=restoreBassAttacks(resolved.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm,mix)
   return restoreOctaves(joinMasked(restored,pcm,mix),pcm)
 }
