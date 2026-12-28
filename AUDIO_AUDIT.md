@@ -128,7 +128,16 @@ A separate presentation-clock probe, including the position observer, gave 59.87
 
 A separate six-pass trial reduced each dispatch slice from 3 to 1.25 ms and the urgent horizon from 300 to 140 ms. Long tasks dropped from six to four, but estimated missed refreshes climbed from 3 to 13 on the roll and 37 to 62 in the window. Minimum source lead fell from 146.3 to 1.2 ms. This configuration was rejected. The release keeps the longer urgency margin. Further work needs to distinguish compositor waits, initial decoding and browser collection from the time spent drawing. Reducing artwork or polyphony would not resolve the evidence of main-window stalls.
 
-As a separate stress check, three complete plays of a privately reanalyzed mix on desktop at 6× measured 59.99, 59.99 and 59.98 changed-position FPS. The respective maximum worker intervals were 50.0, 49.9 and 49.9 ms, and the longest window interval was 150 ms. There were zero late sustained starts. This check also failed the uninterrupted pacing target.
+**Full-length private playback at 6×.** A separate run reanalyzed the mix in each fresh profile and observed the presentation clock. All six performances reached the end. Neither viewport met the uninterrupted pacing target. The UI missed an estimated 270 refreshes on desktop and 265 on touch across three passes each. No sustained sample start was late among 6,951 source starts including blends. Layer availability can change the number of sources for the same score.
+
+| Profile / pass | Moving FPS | Worst roll gap, ms | Missed roll refreshes | UI FPS | Worst UI gap, ms | Long tasks | Worst clock difference, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop 1 | 59.99 | 50.0 | 2 | 59.46 | 116.7 | 23 | 15.57 |
+| Desktop 2 | 59.99 | 49.9 | 2 | 59.44 | 150.0 | 25 | 18.94 |
+| Desktop 3 | 59.98 | 49.9 | 3 | 59.48 | 116.7 | 24 | 56.38 |
+| Touch 1 | 59.96 | 33.4 | 7 | 59.51 | 116.7 | 20 | 72.81 |
+| Touch 2 | 59.98 | 33.4 | 3 | 59.42 | 133.3 | 23 | 22.72 |
+| Touch 3 | 59.97 | 33.4 | 5 | 59.48 | 133.3 | 17 | 17.98 |
 
 ### Full sessions and regression coverage
 
@@ -149,6 +158,8 @@ The complete real-time playback sessions below used separate concurrent Chromium
 | 600 | 600.46 | 21.51 | 15.77 / 14.39 | 83.89 |
 
 The reference files include 350 ms of trailing space. Checkpoints were sampled every 30 seconds. Heap measurements exclude native audio storage and cannot bound total browser memory.
+
+A separate transcription rerun on the final bass verifier matched 135, 810, 1,350 and 2,700 reference attacks for the four lengths. There were no extras or misses at 50 or 90 ms. Mean absolute duration errors were 31.92, 35.04, 34.96 and 34.54 ms respectively. These lengths share the same music and must not be pooled as independent examples.
 
 ### Reproduction
 
