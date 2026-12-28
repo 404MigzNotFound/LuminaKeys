@@ -169,25 +169,35 @@ test('offline upgrades activate only after a complete shell and retain the previ
   const scope='https://example.test/studio/',prefix='lumina:'+scope+':shell:'
   const files=new Map([[prefix+'expired',new Map()],[prefix+'old',new Map([[scope+'assets/old.js','old code']])],
     ['other-app',new Map()]])
-  const listeners={},history=[]
+  const listeners={},history=[],versions=[]
+  const client={id:'studio-1',url:scope,postMessage:data=>versions.push(data.revision)}
+  const clients=[client]
   let broken=true
   const caches={
     keys:async()=>[...files.keys()],
+    match:async(key,{cacheName})=>files.get(cacheName)?.get(String(key)),
     delete:async k=>files.delete(k),
     open:async k=>{
       if(!files.has(k))files.set(k,new Map())
       return {
-        addAll:async()=>{if(broken)throw Error('interrupted');history.push('filled')},
+        addAll:async requests=>{
+          assert.equal(requests[0].integrity,'sha256-expected')
+          if(broken)throw Error('interrupted')
+          files.get(k).set(requests[0].url,'new HTML')
+          history.push('filled')
+        },
+        put:async(key,value)=>files.get(k).set(String(key),value),
         match:async key=>files.get(k).get(String(key))
       }
     }
   }
   const self={registration:{scope},addEventListener:(name,fn)=>listeners[name]=fn,
-    skipWaiting:async()=>history.push('activate'),clients:{claim:async()=>history.push('claimed')}}
-  runInNewContext(readFileSync('scripts/sw.js','utf8'),{self,caches,revision:'new',shell:['index.html'],URL,Request})
+    skipWaiting:async()=>history.push('activate'),clients:{matchAll:async()=>clients,claim:async()=>history.push('claimed')}}
+  runInNewContext(readFileSync('scripts/sw.js','utf8'),{self,caches,revision:'new',shell:{'index.html':'expected'},URL,Request,Response})
   const run=name=>new Promise((resolve,reject)=>listeners[name]({waitUntil:p=>p.then(resolve,reject)}))
   await assert.rejects(run('install'),/interrupted/)
   assert.deepEqual(history,[])
+  assert.ok(!files.has(prefix+'new') && files.has(prefix+'old'))
   broken=false
   await run('install')
   await run('activate')
@@ -196,6 +206,14 @@ test('offline upgrades activate only after a complete shell and retain the previ
   let response
   listeners.fetch({request:new Request(scope+'assets/old.js'),respondWith:p=>response=p})
   assert.equal(await response,'old code')
+  assert.deepEqual(versions,['new'])
+  listeners.fetch({clientId:client.id,request:new Request(scope+'assets/old.js'),respondWith:p=>response=p})
+  assert.equal(await response,'old code')
+  listeners.fetch({request:{url:scope,mode:'navigate',method:'GET',headers:new Headers()},respondWith:p=>response=p})
+  assert.equal(await response,'new HTML')
+  await new Promise((resolve,reject)=>listeners.message({source:client,data:{type:'lumina:ready',revision:'new'},
+    waitUntil:p=>p.then(resolve,reject)}))
+  assert.ok(!files.has(prefix+'old') && files.has(prefix+'new') && files.has('other-app'))
 })
 
 test('sample loading follows the audio clock during a stalled canvas and stops on pause',ctx=>{

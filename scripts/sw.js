@@ -105,10 +105,20 @@ self.addEventListener('fetch', event => {
     })())
   } else if (file.startsWith('assets/') || Object.hasOwn(shell, file)) {
     event.respondWith((async () => {
-      const previous = event.clientId && (await getPins())[event.clientId]
+      const map = await getPins()
+      const previous = event.clientId && map[event.clientId]
       if (previous) {
         const saved = await match(previous, key)
         if (saved) return saved
+      }
+      // Nested workers can request a Vite chunk without the window's ID.
+      // Only search retained releases for paths absent from this build.
+      if (!Object.hasOwn(shell, file)) {
+        for (const old of new Set(Object.values(map))) {
+          const saved = await match(old, key)
+          if (saved) return saved
+        }
+        return fetch(r)
       }
       return await match(name, key) || fetch(r)
     })())
