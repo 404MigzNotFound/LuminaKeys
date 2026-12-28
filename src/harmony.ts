@@ -27,10 +27,16 @@ function identify(notes:Note[],time:number,span:number,last?:Chord,moving?:Note)
   }
   // Short high melody notes can make a held triad look like an
   // extension. Only discount them above an independently complete bed.
-  const lasting=weight.filter((w,i)=>w>.035 && ends[i]-time>=span*1.12).length
-  if(lasting>=3)for(const n of notes){
+  const lasting=new Set(Array.from(weight.keys()).filter(i=>weight[i]>.035 && ends[i]-time>=span*1.12))
+  if(lasting.size>=3)for(const n of notes){
     const pc=n.pitchMidi%12
-    if(n.pitchMidi-low>=19 && ends[pc]-time<span*.52) weight[pc]=Math.min(weight[pc],.03)
+    if(n.pitchMidi-low<19 || (lasting.has(pc) && lasting.size<=3))continue
+    if(ends[pc]-time<span*.7 ||
+       ((n.confidence??1)<.45 && ends[pc]-time<2*span &&
+        !notes.some(m=>m!==n && m.pitchMidi%12===pc))){
+      weight[pc]=Math.min(weight[pc],.03)
+      lasting.delete(pc)
+    }
   }
   // A separated, moving top voice may be louder than the entire
   // accompaniment. Only demote its pitch class if three other classes
@@ -67,7 +73,7 @@ export function chordsOf(notes:Note[],beat:number){
   const span=clamp(beat*.72,.23,.5)
   let held:Note[]=[]
   for(let i=0;i<notes.length;){
-    const time=notes[i].startTimeSeconds
+    const first=i,time=notes[i].startTimeSeconds
     held=held.filter(n=>endOf(n)>time+.045)
     while(i<notes.length && notes[i].startTimeSeconds<time+.10) {
       const n=notes[i++]
@@ -81,13 +87,29 @@ export function chordsOf(notes:Note[],beat:number){
       const top=held.reduce((a,b)=>a.pitchMidi>b.pitchMidi ? a : b)
       const until=endOf(top)
       const bed=held.filter(n=>n!==top && endOf(n)>time+.12)
+      const breath=Math.min(.24,span*.64)
       if(until-time<2.4*span && bed.length>=3 &&
           bed.every(n=>n.pitchMidi<=top.pitchMidi-8) &&
           bed.filter(n=>endOf(n)>until+.11).length>=2){
-        for(let j=i;j<notes.length && notes[j].startTimeSeconds<=until+.1;j++){
+        for(let j=i;j<notes.length && notes[j].startTimeSeconds<=until+breath;j++){
           const next=notes[j],step=Math.abs(next.pitchMidi-top.pitchMidi)
           if(!next.lead && step>0 && step<=7 && next.startTimeSeconds>=until-.085 &&
              bed.every(n=>next.pitchMidi>=n.pitchMidi+5)){
+            moving=top
+            break
+          }
+        }
+      }
+      // The final note of a phrase has no next attack. Look back only
+      // when the entire chord under it is still held from that phrase.
+      if(!moving && last && last.end>=time-.045 && top.startTimeSeconds>=time &&
+         top.durationSeconds<2.4*span && bed.length>=3 &&
+         bed.every(n=>n.startTimeSeconds<time-.1 && n.pitchMidi<=top.pitchMidi-8)){
+        for(let j=first-1;j>=0 && notes[j].startTimeSeconds>=time-3*span;j--){
+          const previous=notes[j],step=Math.abs(previous.pitchMidi-top.pitchMidi)
+          const gap=time-endOf(previous)
+          if(!previous.lead && step>0 && step<=7 && gap>=-.085 && gap<=breath &&
+             bed.every(n=>previous.pitchMidi>=n.pitchMidi+5)){
             moving=top
             break
           }

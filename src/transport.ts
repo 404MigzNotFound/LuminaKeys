@@ -83,6 +83,7 @@ export class Transport {
     for (const depth of this.pedals.values()) if (depth >= .5) return true
     return false
   }
+  get pianoStart() { return this.scheduler.startPosition }
   get pianoRunning() { return this.scheduler.active && this.voice?.clockRunning===true }
   level() { return this.voice?.level?.() ?? 0 }
 

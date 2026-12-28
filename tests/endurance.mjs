@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 
 const seconds=Number(process.env.SECONDS_TO_TEST??30)
 assert.ok([30,180,300,600,1800].includes(seconds))
+const heap=Number(process.env.HEAP_MIB??0)
+assert.ok(!heap || (Number.isInteger(heap) && heap>=64))
 const outDir='test-results/endurance-'+seconds
 await build({logLevel:'error',build:{outDir,rollupOptions:{input:'tests/probe.mjs',output:{entryFileNames:'probe.js'}}}})
 // Serve PCM directly. A half-hour WAV expanded to a base64 CDP
@@ -28,12 +30,15 @@ try {
   const ref=study('ballad',-1,120,seconds/2)
   await verifyMidi(ref)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
-    args:[process.env.CPU?'--disable-webgl':'--enable-unsafe-swiftshader','--enable-precise-memory-info','--autoplay-policy=no-user-gesture-required']})
+    args:[...(heap?['--js-flags=--max-old-space-size='+heap]:[]),process.env.CPU?'--disable-webgl':'--enable-unsafe-swiftshader','--enable-precise-memory-info','--autoplay-policy=no-user-gesture-required']})
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
   await page.addInitScript(()=>Object.defineProperty(navigator,'deviceMemory',{value:2}))
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/bench')
+  const limits=await page.evaluate(()=>({deviceGiB:navigator.deviceMemory,
+    heapLimitMiB:(performance.memory?.jsHeapSizeLimit??0)/1048576}))
+  console.log('Memory hints and V8 limit',limits)
   const run=()=>page.evaluate(async()=>{
     const {notes,ms,heapMiB}=await window.runScore({name:'generated.wav',mixed:false})
     return {notes,ms,heapMiB}
@@ -49,11 +54,19 @@ try {
   assert.ok(at>seconds-2 && at<seconds+1)
   console.log(JSON.stringify({seconds,attacks:result.notes.length,last:at,ms:result.ms,heapMiB:result.heapMiB}))
   if(process.env.PLAY_THROUGH){
-    const playback=await page.evaluate(()=>window.playThrough())
-    await writeFile('test-results/playback-'+seconds+'.json',JSON.stringify(playback,null,2))
-    console.log('Playback',JSON.stringify({...playback,checkpoints:playback.checkpoints.length}))
-    assert.ok(playback.last>=seconds && playback.elapsed>=seconds-.1)
-    assert.equal(playback.backwards,0)
-    assert.equal(playback.missing,0)
+    const passes=process.env.REPLAY==='1'?2:1
+    for(let pass=1;pass<=passes;pass++){
+      const playback=await page.evaluate(()=>window.playThrough())
+      playback.drained=await page.evaluate(()=>window.drained())
+      const label=pass===1?'':'-replay'
+
+      await writeFile('test-results/playback-'+seconds+label+'.json',JSON.stringify(playback,null,2))
+      console.log('Playback',pass,JSON.stringify({...playback,checkpoints:playback.checkpoints.length}))
+      assert.ok(playback.last>=seconds && playback.elapsed>=seconds-.1)
+      assert.equal(playback.backwards,0)
+      assert.equal(playback.missing,0)
+      assert.equal(playback.drained.scheduled,0)
+      assert.equal(playback.drained.active,0)
+    }
   }
 }finally{await browser?.close();await server.close()}

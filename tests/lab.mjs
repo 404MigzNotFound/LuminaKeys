@@ -29,9 +29,9 @@ try{
     process.env.SET?[process.env.SET]:['development','held']
   const combined=[]
   for(const set of sets){
-    assert.ok(['development','held','transfer','validation','independent'].includes(set))
+    assert.ok(['development','held','transfer','validation','independent','reserve'].includes(set))
     const blind=set==='transfer'
-    const holdout=['held','transfer','independent'].includes(set)
+    const holdout=['held','transfer','independent','reserve'].includes(set)
     const extra=studies[set]
     const results=[]
     for(const spec of extra??(blind?transfer:corpus(holdout))){

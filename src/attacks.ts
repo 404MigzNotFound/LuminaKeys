@@ -1,3 +1,4 @@
+import {delayedBass,embeddedPartial,uninterrupted} from './resonance.ts'
 import {probe} from './continuity.ts'
 import {clamp,endOf,lowerBound,type Note} from './music.ts'
 
@@ -48,7 +49,7 @@ function thump(x:Signal,f:number,t:number){
 // Follow the note back to the attack of its chord. Compare phase in a
 // common reference frame, checking for rests, phase resets and renewed
 // energy. A neighboring onset alone must never pull a rolled chord early.
-function origin(x:Float32Array,n:Note,f:number,anchors:Note[],prior?:Note) {
+function origin(x:Signal,n:Note,f:number,anchors:Note[],prior?:Note) {
   const t=n.startTimeSeconds
   const width=clamp(22/f,.084,.22),sample=probe(x,f,width)
   const after=sample(t+.036),edge=sample(t),before=sample(t-.04)
@@ -350,6 +351,15 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
     const p=n.pitchMidi,t=n.startTimeSeconds,f=440*2**((p-69)/12)
     const prev=last.get(p)
     const confidence=n.confidence??1
+    if(!n.lead && confidence<=.72 && n.durationSeconds>=.24){
+      const rivals=sorted.slice(lowerBound(sorted,t-1.5),lowerBound(sorted,t+.081))
+      if(rivals.some(parent=>embeddedPartial(pcm,mix,n,parent)))continue
+    }
+    if(prev && uninterrupted(pcm,mix,prev,n)){
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · continuous phase and level'
+      continue
+    }
     if(!n.lead && confidence<.79 && n.durationSeconds>=.24 && p<73){
       const group=sorted.slice(lowerBound(sorted,t-.07),lowerBound(sorted,t+.07))
       if(p>=30 && p<48 && group.some(k=>k.pitchMidi===p+12 && k.durationSeconds>.2) &&
@@ -389,6 +399,17 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
         continue
       }
     }
+    if(!n.lead && p<48 && n.durationSeconds>.35){
+      const later=sorted.slice(lowerBound(sorted,t+.115),lowerBound(sorted,t+.256))
+        .find(k=>delayedBass(pcm,mix,n,k))
+      if(later){
+        const start=later.startTimeSeconds
+        const bass={...n,startTimeSeconds:start,durationSeconds:endOf(n)-start,reason:'Corrected · delayed bass rise'}
+        out.push(bass)
+        last.set(p,bass)
+        continue
+      }
+    }
     let note=n
     if(!n.lead && confidence<.85 && t>.1 && f<680){
       if(pcm!==mix){
@@ -406,9 +427,10 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
       }else if(start){
         // A separator can smear a bass partial across the seam. On a
         // separated track verify continuity above it in both signals.
-        if(pcm!==mix && n.durationSeconds>=.22 && start.durationSeconds>=.22 &&
-           Math.abs(t-endOf(start))<=.08 &&
-           sorted.slice(lowerBound(sorted,t-.04),lowerBound(sorted,t+.04)).some(k=>collides(p,k))){
+        if(pcm!==mix && Math.abs(t-endOf(start))<=.08 &&
+           (origin(mix,n,f,sorted,prev)!==start ||
+            (n.durationSeconds>=.22 && start.durationSeconds>=.22 &&
+             sorted.slice(lowerBound(sorted,t-.04),lowerBound(sorted,t+.04)).some(k=>collides(p,k))))){
           out.push(n)
           last.set(p,n)
           continue

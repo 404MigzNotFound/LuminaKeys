@@ -1,4 +1,4 @@
-import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
+import { Context, setContext, Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
 import { advanceAttack, compressorDelay, outputDelay, damperTail } from './timing.ts'
 import { ceilingCurve, hammerStart } from './trim.ts'
 import { limitedMemory } from './device.ts'
@@ -40,15 +40,40 @@ interface Voice {
   start: number
 }
 
+// Use Tone's native-context adapter where the browser can supply the
+// whole graph. Otherwise its compatibility layer remains responsible for
+// the entire instrument. Never mix nodes or buffers from two contexts.
+let shared:ReturnType<typeof getContext> | undefined
+function pianoContext(){
+  if(shared)return shared
+  const initial=getContext()
+  if(typeof AudioContext!=='undefined' && !(initial.rawContext instanceof AudioContext) &&
+     typeof AudioContext.prototype.createStereoPanner==='function' &&
+     typeof AudioBuffer!=='undefined' && typeof AudioBufferSourceNode!=='undefined' &&
+     typeof AudioBuffer.prototype.copyFromChannel==='function' &&
+     typeof AudioBufferSourceNode.prototype.start==='function'){
+    let native:AudioContext|undefined
+    try {
+      native=new AudioContext({latencyHint:'interactive'})
+      const context=new Context({context:native,lookAhead:.012,updateInterval:.025})
+      setContext(context,true)
+    }catch{
+      void native?.close().catch(()=>{})
+    }
+  }
+  return shared=getContext()
+}
+
 // Decode only the working set. Manual and automatic playback share the PCM
 // buffer but have separate release groups, even if they play the same note.
 export class Piano implements Instrument {
+  private readonly context=pianoContext()
   private limiter = new Compressor(-13, 3)
-  private ceiling = getContext().createWaveShaper()
+  private ceiling = this.context.createWaveShaper()
   private retryAt = new Map<string,number>()
   private output = new Gain(.78).connect(this.limiter)
   private room = new Reverb({ decay: 1.9, preDelay: .014, wet: .13 }).connect(this.output)
-  private meter = getContext().createAnalyser()
+  private meter = this.context.createAnalyser()
   private wave = new Float32Array(256)
   private cache = new Map<string, Entry>()
   private voices = new Map<number, Voice>()
@@ -77,12 +102,12 @@ export class Piano implements Instrument {
     for (const key of this.requested) if (this.cache.has(key)) hits++
     return this.requested.size ? Math.round(100*hits/this.requested.size) : 0
   }
-  get clockRunning() { return getContext().rawContext.state==='running' }
-  clock() { return getContext().currentTime ?? getContext().now() }
+  get clockRunning() { return this.context.rawContext.state==='running' }
+  clock() { return this.context.currentTime ?? this.context.now() }
   graphDelay = 0
   private presented = 0
   presentationClock() {
-    const ctx=getContext().rawContext as unknown as AudioContext
+    const ctx=this.context.rawContext as unknown as AudioContext
     if(ctx.state==='running'){
       const rendered=ctx.currentTime
       this.presented=Math.max(this.presented,rendered-outputDelay(ctx,performance.now(),rendered))
@@ -128,16 +153,16 @@ export class Piano implements Instrument {
   get sustained() { return [...this.pedals.values()].some(d=>d>=.5) }
 
   constructor() {
-    const context=getContext()
+    const context=this.context
     context.lookAhead = .012
     // Tone defaults to a worker message every half-lookahead (6 ms).
     // Scheduled attacks already use Web Audio timestamps. Tone still
     // needs its ticker for envelope cleanup and the manual sampler.
     if('updateInterval' in context)context.updateInterval=.025
-    void compressorDelay(getContext().sampleRate).then(d=>{this.graphDelay=d}).catch(()=>{})
+    void compressorDelay(this.context.sampleRate).then(d=>{this.graphDelay=d}).catch(()=>{})
     this.ceiling.curve=ceilingCurve()
     this.limiter.connect(this.ceiling)
-    this.ceiling.connect(getContext().rawContext.destination)
+    this.ceiling.connect(this.context.rawContext.destination)
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
     // A full bank of speculative long stereo layers competes with the
@@ -155,7 +180,7 @@ export class Piano implements Instrument {
 
   monitor(node:AudioWorkletNode) {
     this.ceiling.connect(node)
-    node.connect(getContext().rawContext.destination)
+    node.connect(this.context.rawContext.destination)
     return () => { this.ceiling.disconnect(node); node.disconnect() }
   }
 
@@ -265,7 +290,7 @@ export class Piano implements Instrument {
 
   private async loadEntry(key:string,signal:AbortSignal,seconds=Infinity) {
     const bytes=await this.sampleBytes(key,signal)
-    const decoded=await getContext().decodeAudioData(bytes).catch(error=>{
+    const decoded=await this.context.decodeAudioData(bytes).catch(error=>{
       const invalid=this.encoded.get(key)
       if(invalid){
         this.encoded.delete(key)
@@ -281,7 +306,7 @@ export class Piano implements Instrument {
     // Web Audio can start at an exact frame offset in the decoded bank.
     // Only comparison excerpts need their own short buffers here.
     if (Number.isFinite(seconds) && length<decoded.length) {
-      pcm = getContext().createBuffer(decoded.numberOfChannels,length,decoded.sampleRate)
+      pcm = this.context.createBuffer(decoded.numberOfChannels,length,decoded.sampleRate)
       for(let ch=0;ch<pcm.numberOfChannels;ch++)
         pcm.getChannelData(ch).set(decoded.getChannelData(ch).subarray(skip,skip+length))
     }
@@ -305,7 +330,7 @@ export class Piano implements Instrument {
     // first manual use. Sources already scheduled retain the old buffer.
     if(e.skip){
       const {pcm,skip}=e
-      const trimmed=getContext().createBuffer(pcm.numberOfChannels,pcm.length-skip,pcm.sampleRate)
+      const trimmed=this.context.createBuffer(pcm.numberOfChannels,pcm.length-skip,pcm.sampleRate)
       for(let ch=0;ch<pcm.numberOfChannels;ch++)pcm.copyFromChannel(trimmed.getChannelData(ch),ch,skip)
       const saved=skip*pcm.numberOfChannels*4
       this.cachedBytes-=saved
@@ -413,7 +438,7 @@ export class Piano implements Instrument {
     const load=async()=>{
       while(cursor<jobs.length && !signal.aborted && !this.closed){
         const [key,length]=jobs[cursor++]
-        const cost=length*getContext().sampleRate*8
+        const cost=length*this.context.sampleRate*8
         if(bytes+cost>this.budget*.85) continue
         bytes+=cost
         const entry=await this.loadEntry(key,signal,length).catch(()=>undefined)
@@ -477,7 +502,7 @@ export class Piano implements Instrument {
   // Scheduled voices have their own source and envelope so a seek can
   // cancel future starts without touching the player's live sampler.
   private queue(e:Entry | undefined, pitch:number, when:number, volume:number, offset=0) {
-    const ctx = getContext(), gain = ctx.createGain()
+    const ctx = this.context, gain = ctx.createGain()
     const source = e ? ctx.createBufferSource() : ctx.createOscillator()
     const rate = e ? 2 ** ((pitch-e.root)/12) : 1
     when=advanceAttack(when,this.clock(),this.graphDelay,offset===0 ? e?.hammer??0 : 0,rate)

@@ -362,7 +362,9 @@ function redistribute(notes:Note[],source:Note[]){
     if(neighbors.some(k=>k.hand===other ? Math.abs(k.pitchMidi-n.pitchMidi)>12 :
       other==='Left'?k.pitchMidi<n.pitchMidi:k.pitchMidi>n.pitchMidi))continue
     const same=neighbors.filter(k=>k.hand===other)
-    if(!same.length || same.length>=5)continue
+    // An idle hand can take the key too. Stay on the appropriate
+    // side of the held voice and respect explicit hands and fingers.
+    if(same.length>=5)continue
     n.hand=other
     delete n.finger
     changed=true

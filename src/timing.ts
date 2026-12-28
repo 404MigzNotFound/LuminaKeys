@@ -93,7 +93,11 @@ export function rollMotion(delta:number,elapsed:number,speed:number,media:boolea
 export class RollClock {
   private at=-Infinity
   private last=0
-  position(now:number,stamp:number,time:number,speed:number,stop:number,running:boolean,horizon=350){
+  reset(){
+    this.at=-Infinity
+    this.last=0
+  }
+  position(now:number,stamp:number,time:number,speed:number,stop:number,running:boolean,horizon=350,from=0){
     const dt=now-this.at
     // rAF reports the start of the refresh. A clock message delivered
     // later in the same frame describes a slightly *future* position.
@@ -109,7 +113,7 @@ export class RollClock {
     // Limit correction to a fraction of a frame, including the first
     // poll after a busy main thread. Do not stretch a seek into a slide.
     const limit=Math.min(.003,dt*.00018)*speed
-    this.last=clamp(smooth?step+clamp(drift*.16,-limit,limit):aim,0,stop)
+    this.last=clamp(smooth?step+clamp(drift*.16,-limit,limit):aim,from,stop)
     this.at=now
     return this.last
   }

@@ -355,7 +355,18 @@ window.playThrough=async()=>{
       })
       if(now-began>(song.duration*1.2+15)*1000)throw Error('Playback stalled')
     }
-    return {last,elapsed:piano.clock()-start,peakHeapMiB:peak/1048576,backwards,
+    return {last,elapsed:piano.clock()-start,wallSeconds:(performance.now()-began)/1000,
+      pending:piano.pending.size,queued:piano.queued.size+piano.upcoming.size,
+      peakHeapMiB:peak/1048576,backwards,
       missing:piano.missingSamples-missing,checkpoints}
   } finally {t.pause()}
+}
+
+// Let cancellation fades and actual source ended callbacks drain before
+// measuring retention. Do not force garbage collection.
+window.drained=async()=>{
+  const start=performance.now()
+  while(piano.scheduled.size && performance.now()-start<5000)
+    await new Promise(r=>setTimeout(r,50))
+  return {scheduled:piano.scheduled.size,active:piano.voices.size,cachedMiB:piano.cachedBytes/1048576}
 }

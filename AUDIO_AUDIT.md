@@ -1,5 +1,372 @@
 # Lumina Keys audio audit
 
+## Sustains, chord names and piano scheduling · mixed v35 and direct v34
+
+**Both strict targets remain open.** The fresh comparison is against [02cf856](https://github.com/404MigzNotFound/LuminaKeys/commit/02cf856c4e3b29915d9947208d413d5b2c8ac92a), using a separate copy of its production build. Historical full-score F1 rose from 93.42% to 93.80% at 90 ms and from 91.28% to 91.64% at 50 ms. There were three fewer false detections, all on one string study. Natural Piano recovered one correct attack. Melody and bass F1 did not change. On the five new files, the detector produced one fewer false positive and recognized two more chords. This is a small improvement on generated music. The tests cannot establish 99% accuracy on arbitrary recordings or a locked 60 Hz display.
+
+A new analysis works from the original recording. In Practice, use **Older analysis** to identify a previous version, compare the revision, and save it separately. Existing library entries, edits and original detections remain available. All transcription, separation and rendering still run locally. No change to the bank, models, sound effects, rendering resolution, particle density, note detail or practice controls.
+
+### Which musical changes survived testing
+
+* A weak candidate partway through a sustained sound can follow a lower note's partial. Estimate the parent's tuning, compare the phase and amplitude ratio throughout the overlap, and look for a separate attack, release or higher partials. A brief repeat can also hide inside a broad spectral window. Check a shorter window alongside the phase slope across the seam. With stems, require agreement with the original mix. A bass onset moves only on evidence of silence followed by a stable entrance with another voice.
+* A first trial with short phase comparisons left the 348 hits, 41 extras and 8 misses unchanged. Fitting the phase across the seam reduced the extra fragments on the 13 studies from 14 to 11. The chamber study still has six extras and a miss. A replay of already processed detector output had suggested that the bass miss could be recovered too. The complete pipeline did not reproduce that recovery. The 90 ms full-score onset error stayed at 8.27 ms. Mean duration error fell from 123.04 to 120.15 ms.
+* Chord recognition checks whether a separate treble phrase crosses a short breath over held voices. A high passing tone can lose weight without removing the note from the score. Preserve quiet pitches needed to complete the triad. Tests include a held seventh, an open voicing and a short seventh. Historical labels improved from 24 to 26 of 31. Offbeat rock moved from one to three of three correct labels, but its tempo error is still 64 BPM. A similar half-time error appears on reserve pickup. Reserve keys missed all three labels.
+* Natural Piano can move an interior voice to a free hand while respecting existing fingers, hand overrides and crossing checks. It still cannot guarantee playable stretches. No independent improvement was established for dynamics, bass F1 or lead F1.
+* Alternative filters were screened on stored generated detections, separately from end-to-end scores. On three non-vocal development studies a weak-attack rise requirement retained 85 hits while removing one of five extras. On previously inspected held and transfer material it lost a hit. A coincident harmonic veto lost three and ten hits respectively. A minimum energy-share gate lost two and five. An unconditional proximity merge removed two and three extras in this diagnostic but would join explicit detached repeats. Requiring an upper partial also rejects an isolated fundamental. Neither is safe for the control cases. Retain the local Basic Pitch, Spleeter and CREPE Tiny chain. On the 20 synthetic vocal midpoints the local tracker alone matched 10, and adding the packaged pitch check matched 20. This does not test real singing. No outside model was benchmarked or substituted.
+
+The per-event review distinguished likely upper partials, quiet inner voices, bass aliases, split releases, late entrances and repeated attacks. The main unresolved errors include sustained piano releases (428 ms duration MAE in rubato), stacked string partials (eight extra detections in bowed duet), late or masked piano harmony (three misses in broken sixths), and backing-vocal omissions (two misses in high vowels). The largest onset P95 in this group was 73.92 ms on modulating strings. Drum bleed, vibrato, separator artifacts, pedal tails and window boundaries can produce similar evidence. Their causal counts cannot be verified from note matching alone. The next experiments should compare alternative beat subdivisions against low-frequency accents and test source-specific release estimates against new, independently labeled pedal and multi-voice recordings. Do not tune on these published partitions.
+
+The 13 historical studies, validation pair and four prior independent files are known regression material. The reserve contains five newly seeded melodic contours over the existing generators. It was evaluated after freezing the musical changes. Its common accompaniment and synthesis limit independence. The tests include sampled piano, synthetic guitar, strings, vowels and electronic parts, variable timing, key changes, swing, triplets, mono, stereo, polarity reversal, multiple sample rates and compressed streams. Additional checks exercise invalid files, silence, noise, repeated uploads and cancellation. CPU inference disables WebGL. The per-file heap samples omit native audio and worker memory. Processing overlapped other validation jobs, outside frame measurements. Some times and sampled heaps rose, especially on the new set. No inference speedup is established.
+
+### Private recording and independent cover
+
+Decoded the supplied stereo 44.1 kHz MP3 (192 kb/s, container 165.02 s, decoded 164.978 s) and the separate 1280 × 720 piano cover with stereo 44.1 kHz AAC (176.30 s). Each viewport started from the original MP3 in a new Chromium context on a loopback preview. The saved analysis versions were 33 and 35. Page load through transcription, before the playback throttle, took 91.25 s on desktop and 83.06 s on touch for the baseline. The release took 89.34 s and 82.37 s respectively. Material, scores, stems, frame samples and time-indexed diagnostic files stayed outside the repository and hosted tests.
+
+A chroma comparison favored zero transposition. A locally warped path had mean similarity 0.651, median offset −0.10 s and central 80% from −0.20 to +0.10 s. The cover extends beyond the original. The visual check located 36 black keys and compared colored falling bars near the strike region at 8 frames/s with cover spectral energy. The strongest alignment used the same register and about 300 ms from sampled bar to sound. An octave up or down scored lower. The bar method has coarse timing and can confuse sustained tones, highlights and harmonics. For Natural Piano, same-register coincidences stayed at 451 and octave-only coincidences at 364 in the covered regions. The bass often differs in register. There is no matching reference MIDI, so these counts do not score correctness or justify transposing the arrangement.
+
+Captured the actual post-limiter C5 output using an AudioWorklet for ten aligned 4.5-second windows per part and build. The windows span the opening, verses, returns, transitions, breaks and ending. The original mix and the renders were compared with 10 ms RMS envelopes. Mean old/new envelope correlations ranged from 0.977 to 0.996. Natural Piano's mean correlation with the mixed track moved from 0.374 to 0.375, and full piano from 0.388 to 0.387. A mix contains percussion and singing, so this is only a timing diagnostic. The decoded floating-point mix exceeded unity (peak 1.298). Across the 100 piano captures there were zero samples at or beyond unity, no missing samples and no fallback layers. Adjacent-sample changes can include hammer transients and capture boundaries. There was no perceptual listening test, acoustic loopback or continuous waveform capture of the entire song. Audible continuity is unverified.
+
+| Part | Attacks | Simultaneous spans over an octave | Same-key attacks under 240 ms | Raw peak | Largest sample step |
+| --- | --- | --- | --- | --- | --- |
+| Natural | 990 → 991 | 32 → 30 | 45 | 0.536 → 0.530 | 0.223 → 0.220 |
+| Full | 1167 → 1169 | 191 → 189 | 55 | 0.567 → 0.555 | 0.224 → 0.224 |
+| Melody | 374 | 0 | 4 | 0.396 → 0.396 | 0.218 → 0.060 |
+| Bass | 296 → 294 | 31 → 29 | 16 | 0.262 → 0.256 | 0.078 → 0.080 |
+| Chords | 497 → 501 | 49 | 8 | 0.301 → 0.341 | 0.030 → 0.029 |
+
+Spans count incoming keys against still-held notes with the same hand field, including unassigned groups. They flag voicings to review. No same-key score overlap longer than 2 ms was observed. The raw detector count remained 1,984. In the desktop full score, one old pitch/onset pair disappeared, three appeared and two shared pairs changed duration. These small edits and the hand moves do not establish an audible or universal improvement.
+
+### Timing method and decisions
+
+Node 24.24, Playwright 1.66.1, headless Chromium 158.0.8127.0 on Linux, Xeon Platinum 8573C, nine logical CPUs and 9.7 GiB RAM. The Playwright browser download was inaccessible here, so the local runner used a Chromium executable from the Sparticuz package without adding a project dependency. ANGLE used Vulkan SwiftShader. Desktop was 1280 × 800 at DPR 1. Touch emulation was 390 × 844 at DPR 2. The normal browser suite also exercised desktop at 1440 × 900 and high-DPR mobile. There was no physical handset or independent panel clock.
+
+CDP set the page CPU rate to 6. A repeated four-million-iteration arithmetic control went from 35.2 to 254.5 ms on desktop and from 53.3 to 233.8 ms on touch. The corresponding dedicated-worker times were 35.7 to 38.3 ms and 73.7 to 48.4 ms. The throttle does not reliably slow the worker. GPU, audio rendering and compositor work are outside this guarantee. Empty 10-second animation loops had a 16.7 ms median interval on both viewports. Desktop averaged 59.50 Hz (P95 / P99 / max 16.8 / 16.8 / 50.1 ms, four intervals over 25 ms). Touch averaged 58.21 Hz (16.8 / 33.4 / 99.9 ms, ten over 25 ms). Even the empty control failed.
+
+Frame measurements used isolated, sequential previews on this host, with no concurrent audio analyses, builds, other browsers, endurance tests or traces during timed plays. The baseline ran first for the worker comparison. The window-only comparison reversed that order. Service workers were blocked for timing, with offline reload exercised separately. An equivalent local hook on both production bundles captured the actual paint calls, animation timestamps, cursor, UI dispatch, long tasks and long-buffer source calls. An unchanged position cannot earn an extra frame. The next changed position retains the gap. Callback opportunities, changed-position draws, compositor trace markers and physical scanout are different measurements. Idle setup and the stationary end screen are outside the worker rate. Window timing starts on the play click. Click to requested first buffer includes opening rests and omits output latency. Lead samples cover buffers longer than three seconds. Other layers, worklet dropouts and speaker deadlines are not directly measured.
+
+The dense MIDI trace implicated the compatibility wrapper around scheduled Web Audio sources. Keep one shared Tone context backed by a native browser graph when supported and retain the compatibility path otherwise. The graph still uses the compressor, limiter, sampler, room, pedal and release groups. Reconstruct sustained and pedal history before anchoring a seek. An immediate chord can receive 2.5 ms per additional key, capped at 20 ms over the normal 12 ms. Media, explicit epochs and single keys keep their prior timing. An experimental 120 ms scheduling cutoff registered seven late cold starts under tracing. Restore the 300 ms urgency boundary and reread the clock before yielding. When the first poll already reflects advancing audio after a seek or play, reset the worker trajectory at that audible position with the seek point as its lower bound. Pauses, suspended audio and media stalls retain their own stop rules.
+
+The roll already caches artwork and key sprites, culls off-screen notes and uses an offscreen canvas where available. No additional geometry cache, gain pooling, reduced visual detail, skipped frames or longer prediction window was introduced. Trace observations include timer, layout, paint and application callbacks. They do not resolve individual React commits or attribute every long task to the application.
+
+### Cost, presentation and audio contact
+
+A separate pair of 7-second dense desktop captures with startup and DevTools tracing enabled recorded these costs. Times in the first columns are elapsed synchronous ms per call. Calls nest and counts vary with scheduling. Decoding and loading rows only measure work before returning a promise.
+
+| Operation | Calls old / new | P95 old / new | Max old / new |
+| --- | --- | --- | --- |
+| Schedule a voice or release layer | 406 / 383 | 7.2 / 2.5 | 20.2 / 19.7 |
+| Scheduler fill | 577 / 485 | 8.1 / 4.2 | 24.5 / 33.2 |
+| Release | 148 / 143 | 11.7 / 4.2 | 24.4 / 19.7 |
+| Attack | 156 / 151 | 8.2 / 2.8 | 20.2 / 12.8 |
+| Play | 1 / 1 | 30.0 / 18.4 | 30.0 / 18.4 |
+| Create gain | 1262 / 802 | 1.4 / 1.1 | 14.7 / 5.6 |
+| Create buffer source | 415 / 391 | 1.2 / 1.2 | 3.3 / 19.5 |
+| Decode dispatch | 55 / 55 | 1.3 / 1.5 | 1.7 / 1.8 |
+| Load entry | 54 / 54 | 5.3 / 7.0 | 8.4 / 20.3 |
+| Prefetch | 219 / 219 | 0.1 / 0.1 | 5.0 / 10.9 |
+| Trim cache | 380 / 348 | <0.1 / <0.1 | 2.8 / 3.1 |
+| Main draw dispatch | 591 / 563 | 1.3 / 1.0 | 9.2 / 12.2 |
+| Position callback | 152 / 143 | 1.8 / 2.3 | 8.0 / 10.4 |
+
+An earlier six-second trace under concurrent work also reduced queue P95 from 6.8 to 1.8 ms and fill P95 from 9.5 to 3.4 ms. In the final pair, minor GC went from 25 events totaling 66.0 ms to 21 totaling 21.3 ms. Ten layouts took 26.4 → 28.6 ms and 21 paint events took 32.0 → 43.2 ms. Trace-reported dropped frames were 32 → 31. Raw AnimationFrame::Presentation intervals had median / P95 / P99 / maximum of 16.45 / 33.76 / 80.32 / 215.45 ms before and 16.38 / 32.60 / 73.67 / 143.82 ms after. There were 88 → 74 over 25 ms and 4 → 5 under 1 ms. These browser-wide markers can overlap and cannot prove which canvas image reached a display. Lower scheduler costs alone did not resolve compositor or UI delays.
+
+On the private track, main-thread long tasks fell from 248 to 218 and changed-position gaps over 25 ms from 380 to 361. The last touch replay went the other way, with 28 → 40 long tasks and 34 → 58 paint gaps. The two remaining motion flags were at the end. Across 6,902 measured release starts none was late. The baseline also had none. The paired dense worker study went from 29 to 3 motion flags, with none in the first second after the fix. Touch mean paint rate **fell** from 58.71 to 58.38, then measured 59.25 in the additional run. The separate 10-second command passed on the baseline (60.00 / 59.21) and failed on the release (59.02 / 58.81, desktop / touch). The window fallback was substantially slower than the worker on both builds. All complete frame checks failed their strict gate. Variability and the empty control preclude attributing each frame loss to a particular callback.
+
+The C5 audit checked 84 attacks and 41 effects. Absolute tuned deviations were 5 / 15 / 23 cents at median / P95 / maximum. The stress chord peaked at 0.9354 without clipping or fallback. The cache pressure check kept all three opening keys within budget. At 90 ms tolerance the generated ballad, swing, 48 kb/s mono run and mixed ballad matched 27, 33, 33 and 27 notes respectively with no extras or misses. The longer study matched 414 of 414 with 4.78 ms mean onset error, 13.95 ms duration error and −0.20 ms/min signed onset slope. This slope concerns transcription, separate from playback clocks.
+
+All 21 speeds from 0.25× through 1.25× in 0.05× steps ran normally and under the 6× page throttle. The audio worklet found an attack and no fallback at every speed. Median / P95 / maximum observed key contact minus recorded onset was 23.57 / 76.63 / 77.45 ms normally and 24.97 / 47.60 / 140.20 ms under throttle. Minimums were −42.13 and +1.32 ms. The 140.20 ms outlier occurred at 1.15×. This measures when a highlighted key became observable on the page, including message and polling delay. The sweep ran under contention, separately from the primary runs. It passes the waveform guard but exposes early and late contacts. A fixed visual lead would make early contacts worse.
+
+### Complete playback under 6× page throttling
+
+**The strict pacing target remains unmet.** Old is the untouched build of `02cf856`. Mix uses the full private arrangement in Natural Piano. MIDI uses the dense generated study. Repeat is an extra full run of the shipped probe. Local disables canvas transfer for the same dense input. The local paint and the window callback then share a thread. Means weight each run equally. Counts sum all three runs per viewport. The first pass uses a new browser context and the next two replay it.
+
+| Input · build | View | Paint mean / min | Window mean / min | Gaps >25 paint / UI | Long tasks | Jumps | Starts / late | Smallest lead ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Mix old | Desk | 59.27 / 59.00 | 57.83 / 56.96 | 195 / 415 | 143 | 5 | 3447 / 0 | 513.3 |
+| Mix old | Touch | 59.38 / 59.16 | 58.46 / 58.02 | 185 / 361 | 105 | 1 | 3462 / 0 | 624.85 |
+| Mix new | Desk | 59.38 / 59.22 | 58.28 / 57.90 | 177 / 357 | 119 | 1 | 3458 / 0 | 573.42 |
+| Mix new | Touch | 59.38 / 59.30 | 58.45 / 58.25 | 184 / 363 | 99 | 1 | 3444 / 0 | 522.44 |
+| MIDI old | Desk | 58.56 / 57.37 | 57.70 / 56.69 | 39 / 37 | 7 | 16 | 621 / 0 | 93.55 |
+| MIDI old | Touch | 58.71 / 58.39 | 57.52 / 56.51 | 38 / 49 | 7 | 13 | 621 / 0 | 123.11 |
+| MIDI new | Desk | 58.97 / 58.78 | 57.99 / 56.66 | 23 / 48 | 5 | 1 | 621 / 0 | 152.13 |
+| MIDI new | Touch | 58.38 / 57.48 | 58.34 / 57.35 | 56 / 34 | 7 | 2 | 621 / 0 | 143.42 |
+| Repeat new | Desk | 59.36 / 58.97 | 58.99 / 58.56 | 18 / 17 | 6 | 1 | 621 / 0 | 93.55 |
+| Repeat new | Touch | 59.25 / 58.90 | 58.63 / 57.76 | 22 / 24 | 7 | 2 | 621 / 0 | 152.13 |
+| Local old | Desk | 19.48 / 17.58 | 19.72 / 17.59 | 856 / 864 | 192 | 465 | 621 / 0 | 143.18 |
+| Local old | Touch | 14.31 / 12.48 | 14.80 / 12.76 | 623 / 628 | 425 | 359 | 621 / 0 | 114.4 |
+| Local new | Desk | 20.61 / 19.87 | 21.20 / 20.61 | 899 / 906 | 190 | 404 | 621 / 0 | 28.81 |
+| Local new | Touch | 17.42 / 15.99 | 17.78 / 16.16 | 755 / 761 | 465 | 317 | 621 / 0 | 143.42 |
+
+#### Timing within a run
+
+For the paired worker runs, the three phase columns split each pass into first second, middle and last second. Each gap belongs to its ending phase. The middle includes musical transitions and rests. Maxima span all three runs. The slope fits the changing difference between the painted song position and elapsed animation time, separately for each pass. Deviation is the largest distance from its steady median. These measure visual clock consistency, without a hardware output clock.
+
+| Build | View | Max paint gap ms | Max UI gap ms | Long tasks | Motion flags | Steady clock slope ms/min | Max steady deviation ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Mix old | Desk | 50.1 / 116.7 / 133.4 | 199.9 / 283.3 / 33.4 | 8 / 135 / 0 | 4 / 0 / 1 | -410.74 / -287.79 / -281.33 | 869.6 |
+| Mix old | Touch | 50.1 / 133.4 / 16.8 | 133.4 / 183.3 / 50.0 | 6 / 99 / 0 | 0 / 0 / 1 | -236.98 / -292.33 / -186.38 | 541.6 |
+| Mix new | Desk | 33.4 / 133.3 / 16.8 | 166.7 / 316.6 / 33.3 | 6 / 113 / 0 | 0 / 0 / 1 | -359.08 / -278.56 / -235.96 | 780.2 |
+| Mix new | Touch | 33.3 / 116.7 / 16.8 | 150.0 / 316.7 / 50.0 | 4 / 95 / 0 | 0 / 0 / 1 | -229.81 / -204.83 / -282.51 | 540.6 |
+| MIDI old | Desk | 183.3 / 99.9 / 66.6 | 166.6 / 383.4 / 50.1 | 4 / 3 / 0 | 14 / 0 / 2 | -20.45 / -234.43 / -749.89 | 112.6 |
+| MIDI old | Touch | 133.2 / 99.9 / 33.3 | 100.1 / 333.4 / 33.3 | 1 / 6 / 0 | 11 / 0 / 2 | -572.85 / -254.70 / -233.16 | 82.5 |
+| MIDI new | Desk | 33.4 / 149.9 / 66.6 | 216.7 / 166.7 / 50.0 | 3 / 2 / 0 | 0 / 0 / 1 | -345.46 / -266.52 / -377.35 | 109.8 |
+| MIDI new | Touch | 33.4 / 116.6 / 33.4 | 149.9 / 183.2 / 50.0 | 2 / 5 / 0 | 0 / 0 / 2 | -1076.53 / -196.13 / -366.94 | 133.8 |
+
+<details>
+<summary>All passes, including startup and the slowest intervals</summary>
+
+D and T indicate desktop and touch. Pass 1 is cold, 2 and 3 are replays. Intervals, draw costs, first scheduled start and buffer leads are in ms. Repeat counts stationary positions. Jump counts position steps differing from elapsed time by over 8 ms, including the clipped last step. LT counts main-thread tasks of at least 50 ms. Heap change is an endpoint difference without forcing garbage collection. A negative change can mean a collection occurred during playback.
+
+#### Private mix
+
+| Build · run | Paint FPS · P95 / P99 / max · >25 | Window FPS · P95 / P99 / max · >25 | Draw P95 / max | Repeat / jump / LT | Start · lead min / median | Heap Δ MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mix old D1 | 59.00 · 16.8 / 16.8 / 133.4 · 88 | 56.96 · 16.8 / 50.0 / 233.3 · 183 | 0.8 / 35.6 | 2 / 3 / 63 | 1595 · 543.9 / 787.6 | -3.7 |
+| Mix old D2 | 59.30 · 16.8 / 16.8 / 116.7 · 61 | 58.08 · 16.8 / 33.3 / 283.3 · 130 | 0.8 / 89.8 | 0 / 0 / 42 | 1594 · 513.3 / 783.4 | -1.9 |
+| Mix old D3 | 59.52 · 16.8 / 16.8 / 116.6 · 46 | 58.44 · 16.8 / 33.3 / 216.6 · 102 | 0.6 / 17.4 | 2 / 2 / 38 | 1590 · 689.3 / 780.1 | -1.3 |
+| Mix old T1 | 59.16 · 16.8 / 16.8 / 116.7 · 87 | 58.02 · 16.8 / 33.3 / 183.3 · 155 | 0.8 / 44.1 | 0 / 1 / 44 | 1586 · 640.1 / 781.5 | -5.1 |
+| Mix old T2 | 59.40 · 16.8 / 16.8 / 116.7 · 64 | 58.54 · 16.8 / 33.3 / 183.2 · 119 | 0.7 / 20.4 | 0 / 0 / 33 | 1609 · 624.9 / 782.7 | -1.9 |
+| Mix old T3 | 59.57 · 16.8 / 16.8 / 133.4 · 34 | 58.83 · 16.8 / 16.8 / 149.9 · 87 | 0.6 / 20.1 | 0 / 0 / 28 | 1595 · 673.8 / 779.8 | -2.6 |
+| Mix new D1 | 59.22 · 16.8 / 16.8 / 133.3 · 78 | 57.90 · 16.8 / 33.4 / 316.6 · 146 | 1.0 / 64.8 | 0 / 1 / 45 | 1632 · 620.5 / 785.3 | -3.7 |
+| Mix new D2 | 59.42 · 16.8 / 16.8 / 100.1 · 54 | 58.57 · 16.8 / 33.3 / 166.7 · 104 | 0.8 / 63.4 | 0 / 0 / 35 | 1590 · 662.9 / 783.2 | -3.0 |
+| Mix new D3 | 59.49 · 16.8 / 16.8 / 116.7 · 45 | 58.38 · 16.8 / 33.3 / 200.0 · 107 | 0.7 / 81.9 | 0 / 0 / 39 | 1588 · 573.4 / 782.9 | -2.6 |
+| Mix new T1 | 59.42 · 16.8 / 16.8 / 100.1 · 62 | 58.65 · 16.8 / 33.3 / 166.6 · 107 | 0.6 / 23.7 | 0 / 0 / 31 | 1591 · 674.9 / 783.8 | -8.0 |
+| Mix new T2 | 59.43 · 16.8 / 16.8 / 116.7 · 64 | 58.46 · 16.8 / 33.3 / 316.7 · 117 | 0.6 / 29.6 | 0 / 1 / 28 | 1596 · 522.4 / 783.8 | -2.6 |
+| Mix new T3 | 59.30 · 16.8 / 16.8 / 116.7 · 58 | 58.25 · 16.8 / 33.3 / 150.1 · 139 | 0.7 / 14.9 | 0 / 0 / 40 | 1599 · 654.4 / 780.8 | 0.2 |
+
+#### Generated MIDI
+
+| Build · run | Paint FPS · P95 / P99 / max · >25 | Window FPS · P95 / P99 / max · >25 | Draw P95 / max | Repeat / jump / LT | Start · lead min / median | Heap Δ MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| MIDI old D1 | 58.83 · 16.8 / 16.8 / 183.3 · 8 | 56.91 · 16.8 / 33.5 / 166.6 · 15 | 1.1 / 7.4 | 10 / 10 / 5 | 174 · 93.5 / 1172.8 | 5.3 |
+| MIDI old D2 | 59.49 · 16.8 / 16.8 / 66.6 · 4 | 59.50 · 16.8 / 16.8 / 66.7 · 5 | 1.0 / 8.5 | 2 / 3 / 1 | 174 · 143.4 / 773.3 | 4.7 |
+| MIDI old D3 | 57.37 · 16.8 / 33.4 / 99.9 · 27 | 56.69 · 16.8 / 33.4 / 383.4 · 17 | 2.4 / 12.0 | 2 / 3 / 1 | 170 · 152.1 / 776.6 | -3.1 |
+| MIDI old T1 | 58.58 · 16.8 / 33.3 / 133.2 · 12 | 56.51 · 16.8 / 50.1 / 116.7 · 24 | 1.6 / 17.9 | 7 / 7 / 3 | 165 · 123.1 / 1013.2 | 6.9 |
+| MIDI old T2 | 59.16 · 16.8 / 16.8 / 99.9 · 8 | 59.06 · 16.8 / 16.8 / 133.2 · 7 | 0.9 / 7.3 | 2 / 3 / 1 | 173 · 155.0 / 769.0 | 4.0 |
+| MIDI old T3 | 58.39 · 16.8 / 33.4 / 83.4 · 18 | 56.99 · 16.8 / 33.3 / 333.4 · 18 | 1.2 / 64.1 | 2 / 3 / 3 | 167 · 152.1 / 770.0 | -3.7 |
+| MIDI new D1 | 59.23 · 16.8 / 16.8 / 83.3 · 6 | 56.66 · 16.8 / 50.0 / 216.7 · 28 | 1.0 / 7.2 | 0 / 0 / 4 | 181 · 152.1 / 1020.4 | 0.9 |
+| MIDI new D2 | 58.91 · 16.8 / 16.8 / 100.0 · 9 | 58.18 · 16.8 / 33.3 / 166.7 · 12 | 1.0 / 32.9 | 0 / 0 / 1 | 168 · 152.1 / 776.3 | -1.0 |
+| MIDI new D3 | 58.78 · 16.8 / 16.8 / 149.9 · 8 | 59.12 · 16.7 / 16.8 / 100.1 · 8 | 0.9 / 42.0 | 0 / 1 / 0 | 162 · 152.1 / 780.6 | 0.2 |
+| MIDI new T1 | 57.48 · 16.8 / 33.4 / 116.6 · 23 | 57.35 · 16.8 / 33.4 / 149.9 · 18 | 1.7 / 10.2 | 0 / 0 / 3 | 167 · 143.4 / 779.2 | 0.5 |
+| MIDI new T2 | 58.12 · 16.8 / 33.4 / 50.0 · 28 | 58.36 · 16.8 / 33.3 / 183.2 · 11 | 1.4 / 23.6 | 0 / 1 / 1 | 162 · 155.0 / 777.5 | -1.7 |
+| MIDI new T3 | 59.55 · 16.7 / 16.8 / 66.6 · 5 | 59.31 · 16.7 / 16.8 / 83.3 · 5 | 1.0 / 14.7 | 0 / 1 / 3 | 177 · 163.7 / 777.3 | -0.4 |
+| Repeat new D1 | 59.68 · 16.8 / 16.8 / 33.4 · 5 | 58.73 · 16.7 / 16.8 / 166.6 · 6 | 0.8 / 11.2 | 0 / 1 / 4 | 177 · 93.5 / 773.1 | 0.4 |
+| Repeat new D2 | 58.97 · 16.8 / 16.8 / 83.3 · 8 | 58.56 · 16.8 / 16.8 / 150.0 · 9 | 1.0 / 7.8 | 0 / 0 / 1 | 172 · 155.0 / 776.8 | -1.7 |
+| Repeat new D3 | 59.42 · 16.8 / 16.8 / 83.3 · 5 | 59.69 · 16.7 / 16.8 / 83.3 · 2 | 0.9 / 12.3 | 0 / 0 / 1 | 171 · 152.1 / 779.3 | -0.5 |
+| Repeat new T1 | 58.90 · 16.8 / 33.2 / 116.6 · 10 | 57.76 · 16.8 / 33.4 / 133.3 · 13 | 1.2 / 7.8 | 0 / 0 / 4 | 170 · 155.0 / 1027.8 | 0.5 |
+| Repeat new T2 | 59.29 · 16.8 / 16.8 / 66.7 · 7 | 58.62 · 16.8 / 16.8 / 166.6 · 8 | 1.0 / 13.3 | 0 / 1 / 2 | 170 · 152.1 / 782.1 | -1.4 |
+| Repeat new T3 | 59.55 · 16.7 / 16.8 / 66.7 · 5 | 59.50 · 16.7 / 16.8 / 133.4 · 3 | 0.8 / 10.8 | 0 / 1 / 1 | 169 · 163.7 / 779.0 | -0.4 |
+
+#### Main-window fallback
+
+| Build · run | Paint FPS · P95 / P99 / max · >25 | Window FPS · P95 / P99 / max · >25 | Draw P95 / max | Repeat / jump / LT | Start · lead min / median | Heap Δ MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| Local old D1 | 18.77 · 99.9 / 150.0 / 216.7 · 270 | 18.79 · 99.9 / 150.0 / 216.7 · 272 | 10.7 / 34.0 | 0 / 168 / 51 | 166 · 143.2 / 1265.9 | 10.7 |
+| Local old D2 | 17.58 · 83.4 / 100.1 / 150.0 · 265 | 17.59 · 83.4 / 133.3 / 150.0 · 269 | 10.0 / 18.1 | 0 / 133 / 104 | 171 · 163.7 / 1146.2 | -5.7 |
+| Local old D3 | 22.10 · 66.7 / 83.4 / 99.9 · 321 | 22.79 · 66.7 / 83.4 / 100.1 · 323 | 6.5 / 26.0 | 0 / 164 / 37 | 169 · 143.4 / 1246.1 | 10.7 |
+| Local old T1 | 12.48 · 166.6 / 283.3 / 300.0 · 176 | 12.76 · 166.6 / 283.3 / 300.0 · 177 | 19.6 / 71.2 | 0 / 120 / 132 | 162 · 114.4 / 1009.8 | 5.1 |
+| Local old T2 | 15.58 · 100.0 / 150.0 / 183.3 · 227 | 16.01 · 100.0 / 150.0 / 183.3 · 229 | 10.9 / 33.0 | 0 / 115 / 150 | 161 · 155.0 / 812.5 | -1.5 |
+| Local old T3 | 14.87 · 100.1 / 200.0 / 266.7 · 220 | 15.63 · 100.1 / 200.0 / 266.7 · 222 | 10.2 / 37.8 | 2 / 124 / 143 | 170 · 152.9 / 990.6 | -1.6 |
+| Local new D1 | 20.17 · 83.4 / 166.7 / 266.7 · 293 | 20.61 · 83.4 / 166.7 / 266.7 · 296 | 9.7 / 38.9 | 1 / 143 / 52 | 168 · 28.8 / 1275.7 | 1.0 |
+| Local new D2 | 19.87 · 83.3 / 100.0 / 116.7 · 290 | 20.99 · 83.3 / 100.0 / 116.7 · 292 | 9.1 / 24.6 | 0 / 120 / 84 | 166 · 143.4 / 1295.1 | 0.7 |
+| Local new D3 | 21.78 · 66.7 / 83.4 / 133.4 · 316 | 22.00 · 66.7 / 83.4 / 133.4 · 318 | 7.5 / 22.5 | 1 / 141 / 54 | 169 · 152.1 / 1291.8 | 0.6 |
+| Local new T1 | 15.99 · 100.0 / 166.6 / 183.3 · 224 | 16.16 · 100.0 / 166.6 / 183.3 · 225 | 13.7 / 42.6 | 0 / 116 / 174 | 175 · 143.4 / 1246.6 | 0.4 |
+| Local new T2 | 17.12 · 83.4 / 116.7 / 150.0 · 260 | 16.92 · 83.4 / 150.0 / 166.7 · 264 | 10.4 / 22.5 | 0 / 97 / 160 | 172 · 155.0 / 1260.4 | -1.7 |
+| Local new T3 | 19.14 · 83.3 / 100.1 / 133.4 · 271 | 20.25 · 83.3 / 100.0 / 133.4 · 272 | 9.9 / 30.3 | 0 / 104 / 131 | 168 · 163.7 / 1286.3 | -0.4 |
+
+</details>
+
+The negative slopes in the phase table compare song progress with wall time. They include headless audio-clock slowdown. They cannot identify drift relative to the output device. In a separate high-contention diagnostic while endurance work was running, a temporary observer sampled the actual scheduler presentation position on each transport tick and paired that with the worker paint on the same time origin. For the interior of each dense study, the following comparison uses polls within 5 ms, accounting for their timestamp difference at 1×. The release ran first. All stalls remain in the unfiltered frame results.
+
+| Build / viewport | Close pairs of interior paints | Median signed lead range | Absolute P95 range | Absolute max | Largest change between first and last 80 close pairs |
+| --- | --- | --- | --- | --- | --- |
+| Old desktop | 1,776 of 2,342 | 7.8–8.6 | 12.2–20.7 | 63.2 | 1.3 |
+| New desktop | 1,872 of 2,301 | 8.0 | 19.2–29.9 | 133.7 | 0.7 |
+| Old touch | 1,584 of 2,182 | 7.7–8.0 | 12.9–16.6 | 137.9 | 0.5 |
+| New touch | 2,043 of 2,380 | 8.0 | 8.6–10.3 | 38.3 | 0.1 |
+
+All values after the pair count are ms. The approximately half-frame lead is intentional. The endpoint measure compares medians and does not certify zero drift. Desktop P95 worsened under this load. Nearest-poll gaps reached 421 ms before and 104 ms after. The six runs per build had 37 → 1 motion flags and zero measured late starts. Old worker rates ranged from 43.61 to 58.97, new from 54.43 to 59.09. All these diagnostic passes also failed strict pacing. Host contention varied. Future work should measure audio render-quantum loss and actual presentation together on a stable hardware display, profile main-window raster and compositor time independently, then test a bounded recovery after late clock updates. Reducing visual fidelity or moving the global cursor ahead would obscure the failure.
+
+The packaged optional clock probe was then run on another six generated performances under load. Rates were 57.31–59.48, median lead 8.0 ms on every pass, absolute P95 9.0–23.2 ms, maximum 100.3 ms and endpoint change at most 0.6 ms in magnitude. No late starts were observed. All six failed strict pacing. The probe reports both the eligible and the paired population, never replacing missed paints with extra clock samples.
+
+### Processing and continuous playback
+
+Generated ballads at 22,050 Hz. Each duration used a new Chromium profile, tested a broken file and silence, canceled a first analysis, then processed the complete fixture and played Natural Piano twice in real time. The replay reuses the score, model state and sample cache. The first play has an empty piano cache. The operating system could still cache files. The longer jobs ran concurrently after the primary timing suite. These are transport and Web Audio endurance runs with a 100 ms poll, without a full studio render or 6× page throttle. The memory hint was overridden to 2 GiB. Chromium received a 384 MiB V8 old-space setting and reported a 480 MiB JS heap limit. Neither applies a process-wide memory cap.
+
+| Input s | Detected | Analysis s / sampled MiB | Pass | Audio s | Wall s | Peak sampled JS MiB | Final PCM MiB | Max voices at checkpoints | Pending / queued at end · active / scheduled after fade |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 30 | 135 | 6.47 / 14.2 | First | 30.49 | 30.81 | 19.4 | 83.9 | 22 | 0 / 0 / 0 / 0 |
+| 30 | 135 | 6.47 / 14.2 | Replay | 30.45 | 30.71 | 10.1 | 83.9 | 22 | 0 / 0 / 0 / 0 |
+| 180 | 811 | 38.21 / 51.8 | First | 180.45 | 181.95 | 24.6 | 83.9 | 32 | 0 / 0 / 0 / 0 |
+| 180 | 811 | 38.21 / 51.8 | Replay | 180.41 | 181.59 | 12.4 | 83.9 | 32 | 0 / 0 / 0 / 0 |
+| 300 | 1353 | 52.45 / 80.7 | First | 300.41 | 301.44 | 14.7 | 83.9 | 33 | 0 / 0 / 0 / 0 |
+| 300 | 1353 | 52.45 / 80.7 | Replay | 300.44 | 302.18 | 13.3 | 83.9 | 33 | 0 / 0 / 0 / 0 |
+| 600 | 2709 | 110.26 / 104.3 | First | 600.49 | 604.22 | 19.1 | 83.9 | 33 | 0 / 0 / 0 / 0 |
+| 600 | 2709 | 110.26 / 104.3 | Replay | 600.42 | 603.55 | 15.1 | 83.9 | 33 | 0 / 0 / 0 / 0 |
+| 1800 | 8129 | 352.72 / 305.8 | First | 1800.47 | 1810.37 | 24.4 | 83.9 | 33 | 0 / 0 / 0 / 0 |
+| 1800 | 8129 | 352.72 / 305.8 | Replay | 1800.44 | 1809.16 | 27.7 | 83.9 | 33 | 0 / 0 / 0 / 0 |
+
+All ten plays finished with zero backwards polls and no missing samples. Queues emptied and scheduled and active voices drained. PCM remained near 84 MiB. The half-hour runs took 9.90 and 8.72 seconds more wall time than the audio clock reported. This is a real timing gap. These observations do not rule out short interruptions, retained native graphs or growth over more repeats. Processing ran once per duration, so the second pass measures warm playback rather than reanalysis.
+
+### Generated audio results
+
+Each file has a verified MIDI reference. A hit consumes one detection of the same pitch within the specified onset tolerance. Wrong-pitch substitutions count on both sides. Micro scores pool events. Macro scores average individual file scores equally. In the tables, an arrow runs from the fresh baseline to this release. A single value in a comparison column means both agreed. All P / R / F1 triples are percentages.
+
+| Partition | Files / notes | Correct chord labels | Beat MAE ms | Tempo MAE BPM | Processing s | Peak sampled JS MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| historical | 13 / 356 | 24 → 26 of 31 | 26.8 | 4.23 | 43.17 → 42.41 | 24.6 → 31.8 |
+| validation | 2 / 59 | 3 of 6 | 29.82 | 0.0 | 11.24 → 13.87 | 16.5 → 16.6 |
+| independent | 4 / 115 | 9 → 11 of 12 | 69.2 | 17.0 | 13.51 → 14.92 | 16.7 → 16.9 |
+| reserve | 5 / 143 | 7 → 9 of 15 | 77.7 → 77.52 | 14.6 → 14.0 | 15.05 → 17.14 | 19.3 → 20.2 |
+
+The flags below count octave substitutions, extra fragments inside sustained keys and extras within 230 ms of a same-key attack. They can overlap. Timing columns give mean absolute onset, duration and release errors in ms for matches. Timing, flags, macro and minimum scores are for the release.
+
+#### Historical partition
+
+| Part · ms | P / R / F1 | Macro P / R / F1 | TP / FP / FN | Oct / frag / repeat | On / dur / off | Lowest F1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| full · 90 | 89.46 / 97.75 / 93.42 → 90.16 / 97.75 / 93.80 | 90.20 / 97.60 / 93.57 | 348 / 41 / 8 → 348 / 38 / 8 | 0 / 11 / 5 | 8.3 / 120.1 / 118.3 | bowed-duet 85.25 |
+| natural · 90 | 92.16 / 92.42 / 92.29 → 92.96 / 92.70 / 92.83 | 93.04 / 92.33 / 92.36 | 329 / 28 / 27 → 330 / 25 / 26 | 0 / 10 / 5 | 8.3 / 109.4 / 106.8 | pedal-study 85.71 |
+| melody · 90 | 99.39 / 93.71 / 96.47 | 99.36 / 95.89 / 97.46 | 164 / 1 / 11 | 0 / 0 / 1 | 5.8 / 13.8 / 12.8 | syncopated 85.71 |
+| bass · 90 | 86.25 / 98.57 / 92.00 | 89.18 / 99.04 / 92.85 | 69 / 11 / 1 | 0 / 0 / 2 | 12.0 / 62.9 / 57.2 | triplets 61.54 |
+| full · 50 | 87.40 / 95.51 / 91.28 → 88.08 / 95.51 / 91.64 | 88.08 / 95.08 / 91.27 | 340 / 49 / 16 → 340 / 46 / 16 | 3 / 17 / 13 | 7.0 / 120.9 / 119.7 | chamber 67.92 |
+| natural · 50 | 89.92 / 90.17 / 90.04 → 90.70 / 90.45 / 90.58 | 90.75 / 89.81 / 89.96 | 321 / 36 / 35 → 322 / 33 / 34 | 2 / 16 / 13 | 7.0 / 108.1 / 106.5 | chamber 70.59 |
+| melody · 50 | 98.79 / 93.14 / 95.88 | 98.50 / 95.03 / 96.60 | 163 / 2 / 12 | 0 / 0 / 2 | 5.5 / 13.7 / 12.8 | syncopated 85.71 |
+| bass · 50 | 80.00 / 91.43 / 85.33 | 84.05 / 92.95 / 87.33 | 64 / 16 / 6 | 2 / 4 / 7 | 8.5 / 59.5 / 57.2 | chamber 50.00 |
+
+#### Validation partition
+
+| Part · ms | P / R / F1 | Macro P / R / F1 | TP / FP / FN | Oct / frag / repeat | On / dur / off | Lowest F1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| full · 90 | 81.54 / 89.83 / 85.48 | 81.67 / 89.80 / 85.53 | 53 / 12 / 6 | 0 / 4 / 0 | 8.0 / 109.5 / 107.5 | low-vowels 84.85 |
+| natural · 90 | 85.48 / 89.83 / 87.60 | 85.53 / 89.80 / 87.61 | 53 / 9 / 6 | 0 / 3 / 0 | 8.0 / 111.1 / 109.2 | low-vowels 87.50 |
+| melody · 90 | 100.00 / 100.00 / 100.00 | 100.00 / 100.00 / 100.00 | 26 / 0 / 0 | 0 / 0 / 0 | 7.6 / 15.7 / 13.5 | broken-sixths 100.00 |
+| bass · 90 | 63.16 / 100.00 / 77.42 | 64.77 / 100.00 / 78.15 | 12 / 7 / 0 | 0 / 1 / 0 | 7.2 / 73.3 / 70.1 | low-vowels 70.59 |
+| full · 50 | 81.54 / 89.83 / 85.48 | 81.67 / 89.80 / 85.53 | 53 / 12 / 6 | 0 / 4 / 0 | 8.0 / 109.5 / 107.5 | low-vowels 84.85 |
+| natural · 50 | 85.48 / 89.83 / 87.60 | 85.53 / 89.80 / 87.61 | 53 / 9 / 6 | 0 / 3 / 0 | 8.0 / 111.1 / 109.2 | low-vowels 87.50 |
+| melody · 50 | 100.00 / 100.00 / 100.00 | 100.00 / 100.00 / 100.00 | 26 / 0 / 0 | 0 / 0 / 0 | 7.6 / 15.7 / 13.5 | broken-sixths 100.00 |
+| bass · 50 | 63.16 / 100.00 / 77.42 | 64.77 / 100.00 / 78.15 | 12 / 7 / 0 | 0 / 1 / 0 | 7.2 / 73.3 / 70.1 | low-vowels 70.59 |
+
+#### Independent partition
+
+| Part · ms | P / R / F1 | Macro P / R / F1 | TP / FP / FN | Oct / frag / repeat | On / dur / off | Lowest F1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| full · 90 | 84.33 / 98.26 / 90.76 | 85.24 / 98.39 / 91.18 | 113 / 21 / 2 | 0 / 4 / 0 | 15.9 / 59.4 / 59.7 | high-vowels 84.06 |
+| natural · 90 | 87.90 / 94.78 / 91.21 | 88.34 / 95.07 / 91.46 | 109 / 15 / 6 | 0 / 4 / 0 | 16.0 / 55.7 / 55.8 | high-vowels 82.54 |
+| melody · 90 | 100.00 / 100.00 / 100.00 | 100.00 / 100.00 / 100.00 | 52 / 0 / 0 | 0 / 0 / 0 | 16.6 / 20.0 / 27.2 | modulating-strings 100.00 |
+| bass · 90 | 75.00 / 100.00 / 85.71 | 78.81 / 100.00 / 87.15 | 24 / 8 / 0 | 0 / 2 / 0 | 14.1 / 110.9 / 113.2 | high-vowels 70.59 |
+| full · 50 | 82.09 / 95.65 / 88.35 | 82.99 / 95.71 / 88.74 | 110 / 24 / 5 | 1 / 7 / 3 | 14.1 / 53.4 / 54.6 | modulating-strings 81.25 |
+| natural · 50 | 85.48 / 92.17 / 88.70 | 85.98 / 92.40 / 88.95 | 106 / 18 / 9 | 1 / 7 / 3 | 14.1 / 49.3 / 50.5 | high-vowels 82.54 |
+| melody · 50 | 98.08 / 98.08 / 98.08 | 98.08 / 98.08 / 98.08 | 51 / 1 / 1 | 0 / 1 / 1 | 15.3 / 20.0 / 26.5 | modulating-strings 92.31 |
+| bass · 50 | 75.00 / 100.00 / 85.71 | 78.81 / 100.00 / 87.15 | 24 / 8 / 0 | 0 / 2 / 0 | 14.1 / 110.9 / 113.2 | high-vowels 70.59 |
+
+#### Reserve partition
+
+| Part · ms | P / R / F1 | Macro P / R / F1 | TP / FP / FN | Oct / frag / repeat | On / dur / off | Lowest F1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| full · 90 | 84.24 / 97.20 / 90.26 → 84.76 / 97.20 / 90.55 | 85.15 / 97.21 / 90.66 | 139 / 26 / 4 → 139 / 25 / 4 | 0 / 3 / 1 | 15.3 / 82.0 / 84.0 | reserve-pulse 87.50 |
+| natural · 90 | 86.18 / 91.61 / 88.81 → 86.75 / 91.61 / 89.12 | 87.44 / 91.77 / 89.19 | 131 / 21 / 12 → 131 / 20 / 12 | 0 / 3 / 1 | 15.3 / 72.8 / 74.9 | reserve-keys 86.21 |
+| melody · 90 | 100.00 / 100.00 / 100.00 | 100.00 / 100.00 / 100.00 | 65 / 0 / 0 | 0 / 0 / 0 | 14.7 / 19.7 / 24.8 | reserve-keys 100.00 |
+| bass · 90 | 68.18 / 100.00 / 81.08 | 72.05 / 100.00 / 82.58 | 30 / 14 / 0 | 0 / 0 / 0 | 16.3 / 96.1 / 101.6 | reserve-pulse 70.59 |
+| full · 50 | 83.64 / 96.50 / 89.61 → 84.15 / 96.50 / 89.90 | 84.54 / 96.50 / 90.01 | 138 / 27 / 5 → 138 / 26 / 5 | 0 / 4 / 2 | 15.0 / 82.2 / 84.6 | reserve-strings 85.25 |
+| natural · 50 | 85.53 / 90.91 / 88.14 → 86.09 / 90.91 / 88.44 | 86.81 / 91.06 / 88.53 | 130 / 22 / 13 → 130 / 21 / 13 | 0 / 4 / 2 | 15.0 / 72.9 / 75.5 | reserve-strings 83.33 |
+| melody · 50 | 100.00 / 100.00 / 100.00 | 100.00 / 100.00 / 100.00 | 65 / 0 / 0 | 0 / 0 / 0 | 14.7 / 19.7 / 24.8 | reserve-keys 100.00 |
+| bass · 50 | 68.18 / 100.00 / 81.08 | 72.05 / 100.00 / 82.58 | 30 / 14 / 0 | 0 / 0 / 0 | 16.3 / 96.1 / 101.6 | reserve-pulse 70.59 |
+
+<details>
+<summary>Instrument families and individual files</summary>
+
+
+Each cell gives pooled F1 for 90 / 50 ms. Family rows use files in the indicated partition only. The file table also reports label hits, mean absolute beat and tempo errors, processing seconds and sampled heap in MiB for the release. The generated JSON retains the underlying per-file and per-family precision, recall and error counts for each part.
+
+| Partition | Family | Full | Natural | Melody | Bass |
+| --- | --- | --- | --- | --- | --- |
+| historical | Piano | 88.73 / 85.92 | 89.55 / 86.57 | 100.00 / 100.00 | 87.50 / 75.00 |
+| historical | Guitar | 97.48 / 97.48 | 95.73 / 95.73 | 98.18 / 98.18 | 100.00 / 100.00 |
+| historical | Electronic | 97.12 / 96.15 | 97.56 / 96.59 | 92.68 / 92.68 | 84.85 / 84.85 |
+| historical | Vocals | 96.86 / 96.86 | 89.04 / 89.04 | 100.00 / 100.00 | 100.00 / 100.00 |
+| historical | Strings | 83.76 / 75.21 → 85.96 / 77.19 | 86.49 / 77.48 → 89.91 / 80.73 | 95.24 / 90.48 | 89.66 / 68.97 |
+| validation | Piano | 86.21 / 86.21 | 87.72 / 87.72 | 100.00 / 100.00 | 85.71 / 85.71 |
+| validation | Vocals | 84.85 / 84.85 | 87.50 / 87.50 | 100.00 / 100.00 | 70.59 / 70.59 |
+| independent | Strings | 87.50 / 81.25 | 90.32 / 83.87 | 100.00 / 92.31 | 100.00 / 100.00 |
+| independent | Guitar | 98.25 / 94.74 | 96.43 / 92.86 | 100.00 / 100.00 | 92.31 / 92.31 |
+| independent | Vocals | 84.06 / 84.06 | 82.54 / 82.54 | 100.00 / 100.00 | 70.59 / 70.59 |
+| independent | Electronic | 94.92 / 94.92 | 96.55 / 96.55 | 100.00 / 100.00 | 85.71 / 85.71 |
+| reserve | Piano | 88.14 / 88.14 | 86.21 / 86.21 | 100.00 / 100.00 | 75.00 / 75.00 |
+| reserve | Strings | 87.10 / 83.87 → 88.52 / 85.25 | 85.25 / 81.97 → 86.67 / 83.33 | 100.00 / 100.00 | 100.00 / 100.00 |
+| reserve | Vocals | 90.91 / 90.91 | 89.66 / 89.66 | 100.00 / 100.00 | 75.00 / 75.00 |
+| reserve | Guitar | 98.25 / 98.25 | 94.55 / 94.55 | 100.00 / 100.00 | 92.31 / 92.31 |
+| reserve | Electronic | 87.50 / 87.50 | 88.89 / 88.89 | 100.00 / 100.00 | 70.59 / 70.59 |
+
+| Partition | Study | Full | Natural | Melody | Bass | Chords | Beat ms / BPM error | s / MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| development | rubato | 92.68 / 92.68 | 97.44 / 97.44 | 100.00 / 100.00 | 100.00 / 100.00 | 1 of 2 | 95.5 / 6.0 | 2.2 / 9.2 |
+| development | swing-jazz | 100.00 / 100.00 | 96.77 / 96.77 | 96.77 / 96.77 | 100.00 / 100.00 | 2 of 2 | 4.5 / 3.0 | 2.4 / 8.8 |
+| development | triplets | 97.14 / 94.29 | 95.65 / 92.75 | 95.65 / 95.65 | 61.54 / 61.54 | 2 of 2 | 6.1 / 3.0 | 2.1 / 9.6 |
+| development | quiet-pop | 100.00 / 100.00 | 88.89 / 88.89 | 100.00 / 100.00 | 100.00 / 100.00 | 2 of 2 | 7.5 / 2.0 | 8.0 / 14.6 |
+| held | concert | 87.80 / 82.93 | 87.18 / 82.05 | 100.00 / 100.00 | 80.00 / 60.00 | 1 of 2 | 8.3 / 0.0 | 1.3 / 15.8 |
+| held | soul | 97.96 / 97.96 | 86.36 / 86.36 | 100.00 / 100.00 | 100.00 / 100.00 | 2 of 2 | 5.7 / 2.0 | 8.0 / 20.6 |
+| held | chamber | 82.14 / 64.29 → 86.79 / 67.92 | 83.02 / 64.15 → 90.20 / 70.59 | 100.00 / 88.89 | 87.50 / 50.00 | 2 of 2 | 14.2 / 7.0 | 1.7 / 20.7 |
+| held | syncopated | 100.00 / 100.00 | 100.00 / 100.00 | 85.71 / 85.71 | 100.00 / 100.00 | 2 of 2 | 5.2 / 5.0 | 1.4 / 22.0 |
+| transfer | pedal-study | 86.67 / 83.33 | 85.71 / 82.14 | 100.00 / 100.00 | 85.71 / 71.43 | 2 of 3 | 4.1 / 1.0 | 2.4 / 23.8 |
+| transfer | bowed-duet | 85.25 / 85.25 | 89.66 / 89.66 | 91.67 / 91.67 | 92.31 / 92.31 | 1 of 3 | 30.5 / 9.0 | 1.7 / 24.7 |
+| transfer | plucked | 94.55 / 94.55 | 94.55 / 94.55 | 100.00 / 100.00 | 100.00 / 100.00 | 3 of 3 | 2.5 / 1.0 | 1.8 / 25.1 |
+| transfer | vowel-pairs | 93.33 / 93.33 | 91.23 / 91.23 | 100.00 / 100.00 | 100.00 / 100.00 | 3 of 3 | 157.2 / 8.0 | 8.0 / 31.3 |
+| transfer | broken-beat | 94.29 / 94.29 | 97.06 / 97.06 | 97.14 / 97.14 | 100.00 / 100.00 | 1 → 3 of 3 | 7.1 / 8.0 | 1.4 / 31.8 |
+| validation | broken-sixths | 86.21 / 86.21 | 87.72 / 87.72 | 100.00 / 100.00 | 85.71 / 85.71 | 1 of 3 | 6.2 / 0.0 | 2.9 / 8.1 |
+| validation | low-vowels | 84.85 / 84.85 | 87.50 / 87.50 | 100.00 / 100.00 | 70.59 / 70.59 | 2 of 3 | 53.4 / 0.0 | 11.0 / 16.6 |
+| independent | modulating-strings | 87.50 / 81.25 | 90.32 / 83.87 | 100.00 / 92.31 | 100.00 / 100.00 | 2 of 3 | 19.6 / 2.0 | 2.3 / 9.1 |
+| independent | offbeat-rock | 98.25 / 94.74 | 96.43 / 92.86 | 100.00 / 100.00 | 92.31 / 92.31 | 1 → 3 of 3 | 213.9 / 64.0 | 1.7 / 9.8 |
+| independent | high-vowels | 84.06 / 84.06 | 82.54 / 82.54 | 100.00 / 100.00 | 70.59 / 70.59 | 3 of 3 | 8.6 / 0.0 | 8.9 / 15.3 |
+| independent | electric-pickup | 94.92 / 94.92 | 96.55 / 96.55 | 100.00 / 100.00 | 85.71 / 85.71 | 3 of 3 | 34.7 / 2.0 | 2.1 / 16.9 |
+| reserve | reserve-keys | 88.14 / 88.14 | 86.21 / 86.21 | 100.00 / 100.00 | 75.00 / 75.00 | 0 of 3 | 5.8 / 0.0 | 2.9 / 9.9 |
+| reserve | reserve-strings | 87.10 / 83.87 → 88.52 / 85.25 | 85.25 / 81.97 → 86.67 / 83.33 | 100.00 / 100.00 | 100.00 / 100.00 | 1 → 2 of 3 | 47.6 / 2.0 | 2.2 / 11.4 |
+| reserve | reserve-vocal | 90.91 / 90.91 | 89.66 / 89.66 | 100.00 / 100.00 | 75.00 / 75.00 | 3 of 3 | 8.3 / 1.0 | 7.6 / 17.3 |
+| reserve | reserve-pickup | 98.25 / 98.25 | 94.55 / 94.55 | 100.00 / 100.00 | 92.31 / 92.31 | 1 → 2 of 3 | 219.4 / 63.0 | 2.7 / 17.1 |
+| reserve | reserve-pulse | 87.50 / 87.50 | 88.89 / 88.89 | 100.00 / 100.00 | 70.59 / 70.59 | 2 of 3 | 106.5 / 4.0 | 1.8 / 20.2 |
+
+</details>
+
+### Reproduction and release checks
+
+TypeScript, the Vite production build and all 223 unit tests passed locally. All 212 baseline unit tests passed on the untouched build. Browser integration, the long generated benchmark, all four extended partitions and the endurance suite also passed. Seven new regression cases failed when applied to the old engine. The browser suite exercised Yamaha stereo playback, repeated uploads and reanalysis, MIDI round trip, keyboard, touch, microphone simulation, Wait Mode, coaching, editor, undo and redo, saved arrangements, restoration, loops, rapid seeks, pause and resume, simulated background recovery, separation, offline reload and offline transcription. Voice attenuation in the generated speech and accompaniment test was 39.76 dB, with bass change −0.015 dB. The short and complete frame gates failed as documented above. A successful ordinary workflow does not clear either strict target.
+
+Use Node 24, FFmpeg and Playwright Chromium. Prepare the Yamaha bank, stem and vocal weights as described in the [setup instructions](README.md) and the [build workflow](.github/workflows/check.yml). Use a fresh checkout and run the frame commands individually, with no other test process. The complete command reports all six passes before failing. The clock observer and trace runs belong in separate sessions. With a user recording, keep the preview on loopback, the file outside the checkout and the temporary results private. Never pass private files to hosted checks.
+
+```sh
+npm ci
+npx playwright install --with-deps chromium
+npm test
+npm run build
+npm run test:browser
+npm run benchmark:frames
+COMPLETE=1 npm run benchmark:frames
+COMPLETE=1 LOCAL_ROLL=1 npm run benchmark:frames
+COMPLETE=1 CLOCK_PROBE=1 npm run benchmark:frames
+COMPLETE=1 PROBE_AUDIO="/absolute/path/to/local-recording.mp3" npm run benchmark:frames
+unset PROBE_AUDIO PROBE_MIDI
+CPU=1 LONG=1 CONTACT_SWEEP=1 npm run benchmark
+for partition in historical validation independent reserve
+do
+  CPU=1 SET="$partition" npm run benchmark:extended
+done
+for seconds in 30 180 300 600 1800
+do
+  CPU=1 PLAY_THROUGH=1 REPLAY=1 HEAP_MIB=384 SECONDS_TO_TEST="$seconds" npm run benchmark:endurance
+done
+```
+
+The production entry SHA-256 for this revision is `7ec1f52714187f4bebea8e4d956737ec30da60bf24c5b13c96b2a8e72e730ce7`. Use the matching commit in [Studio checks and Pages](https://github.com/404MigzNotFound/LuminaKeys/actions/workflows/check.yml?query=branch%3Amain) for the deployed entry comparison and the live browser result. [Extended audio regression](https://github.com/404MigzNotFound/LuminaKeys/actions/workflows/audio-lab.yml?query=branch%3Amain) runs eight jobs when the commit message contains `[audio-lab]`. The public browser suite uses generated input and a public speech fixture only.
+
+[![Studio checks and Pages on main](https://github.com/404MigzNotFound/LuminaKeys/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/404MigzNotFound/LuminaKeys/actions/workflows/check.yml)
+[![Extended audio regression on main](https://github.com/404MigzNotFound/LuminaKeys/actions/workflows/audio-lab.yml/badge.svg?branch=main)](https://github.com/404MigzNotFound/LuminaKeys/actions/workflows/audio-lab.yml)
+
+---
+
+## Earlier measurements
+
+The entries below describe their original builds, test conditions and engine versions.
+
 ## Rechecking held notes, bass and backing voices · mixed v33 and direct v32
 
 The reference for this round is [1e4eec0](https://github.com/404MigzNotFound/LuminaKeys/commit/1e4eec0720cb46592de4b0c8d1c6e46ebc22a1f0). A fresh Chromium run of that version gave 47 extra detections on the 13 historical studies, one fewer than the published 48. All comparisons in this section use the fresh result. The archived measurements below retain their original numbers.

@@ -29,6 +29,7 @@ export class Scheduler {
   private lead = .15
 
   get active() { return !!this.audio }
+  get startPosition() { return this.offset }
   // The roll and the grader must stop with a suspended AudioContext and
   // include the same startup latency as the scheduled hammer strikes.
   get position() {
@@ -59,7 +60,6 @@ export class Scheduler {
   }
   private restore(from:number,epoch?:number) {
     const audio = this.audio!
-    this.anchor = epoch ?? audio.clock!() + .012
     this.cursor = 0
     const pedals = new Map<number,number>()
     const sustained = new Map<number,Note>()
@@ -73,6 +73,22 @@ export class Scheduler {
       } else if (!e.up) sustained.set(e.id,e.note)
       else if ((pedals.get(e.note.channel ?? 0) ?? 0) < .5) sustained.delete(e.id)
     }
+    // Scan history before reading the clock. A long seek can otherwise
+    // exhaust the attack budget before we even construct a source.
+    let opening=0
+    if (epoch===undefined && audio.scheduleAhead && !this.media) {
+      opening=sustained.size
+      for(let i=this.cursor;i<this.events.length && opening<9;i++){
+        const event=this.events[i]
+        if(event.time>=this.stop || event.time>from+.012*this.speed)break
+        if('note' in event && !event.up)opening++
+      }
+    }
+    // Account for hammer compensation, the graph and construction of the
+    // other keys at the same instant. Keep the ordinary 12 ms lead for
+    // single notes, rests, media and explicitly timed comparison captures.
+    const margin=clamp((opening-1)*.0025,0,.020)
+    this.anchor = epoch ?? audio.clock!() + .012 + margin
     for (const [channel,depth] of pedals) audio.pedal?.('file:'+channel,depth>=.5,depth,this.anchor,true)
     for (const [id,n] of sustained) {
       if (endOf(n) === from && (pedals.get(n.channel ?? 0) ?? 0)<.5) continue
@@ -136,7 +152,8 @@ export class Scheduler {
       const e = this.events[this.cursor]
       const when = this.anchor+(e.time-this.offset)/this.speed
       if (when > horizon || e.time >= this.stop) break
-      if(this.cursor>first && when-now>.3 && slice!==Infinity && performance.now()>=slice){
+      if(this.cursor>first && when-now>.3 && slice!==Infinity &&
+         performance.now()>=slice && when-audio.clock()>.3){
         this.continuation??=setTimeout(()=>{
           this.continuation=undefined
           this.fill()

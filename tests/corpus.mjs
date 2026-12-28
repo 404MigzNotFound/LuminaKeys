@@ -133,7 +133,26 @@ export function render(ref,spec) {
 
 // Additional, independently authored phrases. These partitions are
 // separate from the 13 historical studies and their regression gates.
+// Use a separate seed and a new contour per instrument for the final
+// check. Freeze these before evaluating either build.
+function contour(seed,start){
+  const steps=[-5,-3,-1,0,2,4,5]
+  return Array.from({length:12},()=>{
+    seed=seed*16807%2147483647
+    const step=steps[seed%steps.length]
+    start+=start+step>80 || start+step<65 ? -step : step
+    return start
+  })
+}
+
 export const studies={
+  reserve:[
+    ['reserve-keys',-1,104,44100,'c5',null,contour(8731,71)],
+    ['reserve-strings',1,114,48000,'strings',null,contour(98788,72)],
+    ['reserve-vocal',-2,118,44100,'choir','tagged',contour(63499,69)],
+    ['reserve-pickup',2,129,32000,'guitar','stream',contour(70331,75)],
+    ['reserve-pulse',0,156,48000,'synth','stream',contour(11711,73)]
+  ],
   validation:[
     ['broken-sixths',1,111,48000,'c5',null,[72,67,75,70,77,73,68,70,71,76,72,69]],
     ['low-vowels',0,101,44100,'choir','tagged',[57,60,62,59,64,62,60,59,58,60,64,62]]

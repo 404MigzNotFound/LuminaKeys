@@ -21,7 +21,7 @@ function draw(frameTime:number){
   const {stamp,time,level,coast,stop,horizon}=request
   const now=performance.timeOrigin+frameTime
   const age=Math.max(0,now-stamp)
-  const position=cursor.position(now,stamp,time,state.speed,stop,coast,horizon)
+  const position=cursor.position(now,stamp,time,state.speed,stop,coast,horizon,request.restart)
   const [w,h,r,visible,first,labels,motion]=layout
   scene.layout(w,h,r,visible,first,labels,motion,repaint)
   repaint=false
@@ -61,6 +61,7 @@ self.onmessage=({data}:MessageEvent<PaintRequest|ClockUpdate|{prepare:PaintReque
     state={...score,...data.state}
   }
   if(!state)return
+  if(data.restart!==undefined)cursor.reset()
   request=data
   if(!frame)frame=requestAnimationFrame(draw)
 }
