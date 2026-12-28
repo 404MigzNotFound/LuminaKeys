@@ -473,13 +473,17 @@ export class Scene {
       this.beams.clear()
       this.active.clear()
     }
+    const fx = t.effects && this.motion
+    // The first drawImage of a new surface can synchronously rasterize
+    // it. Prime both textures behind the opaque bed on the setup frame
+    // so that work never waits for the first audible hammer.
+    if(fx && !this.lights.length)this.ambient(c)
     c.drawImage(this.backdrop, 0, 0, this.backdrop.width / ratio, this.backdrop.height / ratio)
     const ahead = clamp(song.beat * 5.25, 3, 5.4), scale = line / ahead
     c.save()
     c.beginPath()
     c.rect(0, 0, w, line)
     c.clip()
-    const fx = t.effects && this.motion
     if (fx) {
       this.light = Math.max(level, this.light * .86)
       if (this.light > .015) {
