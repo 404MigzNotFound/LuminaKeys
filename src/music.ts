@@ -5,6 +5,7 @@ export type Hand = 'Left' | 'Right'
 export interface Note {
   channel?: number
   confidence?: number
+  continuationOf?: number
   reason?:string
   lead?: boolean
   hand?: Hand

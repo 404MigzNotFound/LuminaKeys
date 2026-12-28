@@ -31,6 +31,11 @@ jobs:
         with:
           path: public/stems-v1
           key: stems-v1-${{ hashFiles('scripts/separator.py') }}
+      - name: Prepare the local vocal pitch model
+        run: |
+          python -m pip install --quiet h5py
+          python scripts/voice.py
+          node scripts/voice.mjs
       - run: |
           command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
           node scripts/samples.mjs

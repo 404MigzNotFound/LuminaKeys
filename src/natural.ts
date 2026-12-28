@@ -42,10 +42,15 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
         (bottom.confidence??1)<.59 && bassAt-endOf(lastBass)<.06) {
         lastBass.durationSeconds=Math.max(endOf(lastBass),endOf(bottom))-lastBass.startTimeSeconds
       } else {
-        if(lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
+        // A soft passing bass note can overlap a still sounding pedal
+        // point. Keep its measured end instead of cutting off the foundation.
+        const pickup=lastBass && bottom.durationSeconds<beat*.34 &&
+          endOf(bottom)<endOf(lastBass)-.045 && bottom.amplitude<lastBass.amplitude*.8
+        if(!pickup && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
           lastBass.durationSeconds=Math.max(.025,bassAt-lastBass.startTimeSeconds-.016)
-        lastBass={...bottom,amplitude:bottom.amplitude*(bottom.pitchMidi<38?.84:.94)}
-        keep.push(lastBass)
+        const low={...bottom,amplitude:bottom.amplitude*(bottom.pitchMidi<38?.84:.94)}
+        if(!pickup)lastBass=low
+        keep.push(low)
       }
       pitches.add(bottom.pitchMidi%12)
     }
@@ -76,7 +81,11 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
         if(prior && at-endOf(prior)<.045 && at-prior.startTimeSeconds<.2 &&
            confidence<.5 && n.durationSeconds<.15) continue
       }
-      const copy={...n,amplitude:n.amplitude*(sung?.86:.95)}
+      // Balance against the actual melodic level. Chord-only passages
+      // keep their original contrast and isolated fills retain their attack.
+      const tuneLevel=sung?.amplitude ?? outer[0]?.amplitude
+      const ceiling=tuneLevel ? tuneLevel*(rich?.93:.86) : 1
+      const copy={...n,amplitude:Math.min(ceiling,n.amplitude*(sung?.86:.95))}
       keep.push(copy)
       chosen.push(p)
       pitches.add(p%12)
@@ -84,6 +93,19 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
     if(chosen.length) inner=chosen
     for(const n of keep.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)) {
       const old=recent.get(n.pitchMidi)
+      if(!rich && old && !old.lead && !n.lead && n.continuationOf===old.startTimeSeconds &&
+         n.startTimeSeconds-endOf(old)<.02 && n.startTimeSeconds-old.startTimeSeconds<.12){
+        old.durationSeconds=Math.max(endOf(old),endOf(n))-old.startTimeSeconds
+        if(lastBass===n)lastBass=old
+        if(lastTop===n)lastTop=old
+        continue
+      }
+      // A weak, short fragment can reach right up to the downbeat of a
+      // strong unison syllable. Leave room for the singer's actual attack.
+      if(!rich && old && !old.lead && n.lead && (n.confidence??0)>.8 &&
+         (old.confidence??1)<.5 && old.amplitude<n.amplitude*.58 &&
+         n.startTimeSeconds-old.startTimeSeconds<.13 && n.startTimeSeconds-endOf(old)<.018)
+        old.durationSeconds=0
       if(old && endOf(old)>n.startTimeSeconds) old.durationSeconds=n.startTimeSeconds-old.startTimeSeconds
       recent.set(n.pitchMidi,n)
       out.push(n)

@@ -507,6 +507,11 @@ export function addLead(bed:Note[],line:Note[]) {
         unison=n
         distance=delta
       }
+      // A separator can leak the same syllable into the bed just
+      // before the singer. Preserve confident and separately struck keys.
+      if(n.pitchMidi===sung.pitchMidi && n.startTimeSeconds<at && overlap>-.018 &&
+          n.durationSeconds<.115 && (n.confidence??1)<.52 && (sung.confidence??0)>.8 &&
+          n.amplitude<.6*sung.amplitude) absorbed.add(n)
       // Only suppress a short, uncertain adjacent trace embedded in a
       // clearer vocal onset. A sustained semitone can be a real chord.
       if(Math.abs(n.pitchMidi-sung.pitchMidi)===1 && delta<.045 &&

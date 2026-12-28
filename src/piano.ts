@@ -1,5 +1,5 @@
 import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
-import { advanceAttack, compressorDelay, outputDelay } from './timing.ts'
+import { advanceAttack, compressorDelay, outputDelay, damperTail } from './timing.ts'
 import { ceilingCurve, hammerStart, trimLeadIn } from './trim.ts'
 import { limitedMemory } from './device.ts'
 import { clamp, endOf, type Note } from './music.ts'
@@ -84,7 +84,7 @@ export class Piano implements Instrument {
   private controller = new AbortController()
   private readonly small = limitedMemory()
   private readonly budget = (this.small ? 38 : 112) * 1048576
-  readonly scheduleAhead = this.small ? { min:.36, max:.7 } : { min:.30, max:.72 }
+  readonly scheduleAhead = this.small ? { min:.42, max:.85 } : { min:.38, max:.9 }
   private reserve=0
   preloadSeconds(playing:boolean) {
     if(!playing) return this.small ? .4 : 1.8
@@ -519,7 +519,7 @@ export class Piano implements Instrument {
     const v=this.voices.get(id)
     if (!v) return
     const depth=this.depth(v)
-    const tail=steal ? .009 : v.tail * (1+depth*1.6)
+    const tail=steal ? .009 : damperTail(v.tail,v.pitch,depth,when-v.start)
     for (const e of v.entries) {
       e.busyUntil=Math.max(e.busyUntil,when+Math.max(tail,v.tail+depth*.14)+.08)
       if (v.manual) e.sample.triggerRelease(hz(v.pitch),when+(steal?0:depth*.14))

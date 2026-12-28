@@ -20,6 +20,9 @@ try {
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas style="width:800px;height:400px"></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto('http://127.0.0.1:4198/bench')
+  const vocal=await page.evaluate(()=>window.vocalStudy())
+  console.log('Vocal midpoint check',JSON.stringify(vocal))
+  assert.ok(vocal.checked>vocal.tracker,'Independent voice model must improve the doubled residual')
   const cached=await page.evaluate(()=>window.cacheOrder())
   console.log('C5 cache under pressure',cached)
   assert.deepEqual(cached,{opening:3,withinBudget:true})
@@ -130,6 +133,21 @@ try {
       assert.equal(sample.fallbacks,0)
       assert.ok(sample.peak<1 && Number.isFinite(sample.contactMs))
       contacts.push(sample)
+    }
+    // Keep the original speed sweep. Repeat representative speeds with
+    // slow script execution and inspect the actual rendered C5 waveform.
+    const profile=await page.context().newCDPSession(page)
+    await profile.send('Emulation.setCPUThrottlingRate',{rate:6})
+    try{
+      for(const speed of [.5,1,1.25]){
+        const sample=await page.evaluate(v=>window.contact(v),speed)
+        console.log('6x contact',JSON.stringify(sample))
+        assert.equal(sample.fallbacks,0)
+        assert.ok(sample.peak<1 && Number.isFinite(sample.contactMs))
+      }
+    }finally{
+      await profile.send('Emulation.setCPUThrottlingRate',{rate:1})
+      await profile.detach()
     }
     await writeFile('test-results/contacts.json',JSON.stringify(contacts))
   }

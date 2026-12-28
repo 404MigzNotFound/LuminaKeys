@@ -70,6 +70,21 @@ function energy(x:Signal,at:number,length:number) {
   return power/Math.max(1,b-a)/(x instanceof Int16Array ? 32768**2 : 1)
 }
 
+// Reuse the taper across keys and channels. Never retain arbitrary
+// recording-length windows in the worker.
+const tapers=new Map<number,Float64Array>()
+function hann(length:number) {
+  const hit=tapers.get(length)
+  if(hit)return hit
+  const out=new Float64Array(length), step=2*Math.PI/length
+  for(let i=0;i<length;i++)out[i]=.5-.5*Math.cos(step*i)
+  if(length<=4608){
+    if(tapers.size>=24)tapers.delete(tapers.keys().next().value!)
+    tapers.set(length,out)
+  }
+  return out
+}
+
 // Short and sustained pitch evidence normalized to local broadband energy.
 // The absolute component distinguishes a newly struck key from decay.
 function band(x:Signal,pitch:number,at:number,width:number) {
@@ -77,10 +92,10 @@ function band(x:Signal,pitch:number,at:number,width:number) {
   const a=Math.max(0,Math.round(at*sr)),b=Math.min(x.length,Math.round((at+width)*sr))
   const f=440*2**((pitch-69)/12)
   if(b-a<sr*.022 || f>sr*.48) return {share:0,power:0}
-  const c=2*Math.cos(2*Math.PI*f/sr),step=2*Math.PI/(b-a)
+  const c=2*Math.cos(2*Math.PI*f/sr),taper=hann(b-a)
   let p=0,q=0,sum=0
   for(let i=a;i<b;i++) {
-    const v=x[i]*(.5-.5*Math.cos(step*(i-a)))
+    const v=x[i]*taper[i-a]
     const s=v+c*p-q
     q=p;p=s;sum+=v*v
   }
@@ -198,13 +213,14 @@ function coherent(x:Float32Array,pitch:number,left:number,right:number,mode:'nor
   const width=Math.floor(rate*(fast?.032:masked?.128:pitch<50?.145:.115))
   const a=Math.round(left*rate)-width, b=Math.round(right*rate)
   if(a<0 || b+width>x.length) return false
+  const taper=hann(width)
   let prior=0,px=0,py=0,first=0
   const steps=Math.ceil((b-a)/(width/(fast?5:3)))
   for(let j=0;j<=steps;j++) {
     const offset=a+Math.round((b-a)*j/steps)
     let c=Math.cos(w*offset),s=Math.sin(w*offset),re=0,im=0,sum=0
     for(let i=0;i<width;i++){
-      const v=x[offset+i]*(.5-.5*Math.cos(2*Math.PI*i/width))
+      const v=x[offset+i]*taper[i]
       re+=v*c; im+=v*s; sum+=v*v
       const next=c*dx-s*dy
       s=s*dx+c*dy;c=next
@@ -229,8 +245,24 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
   const result:Note[]=[]
   const byPitch=new Map<number,Note[]>()
   const prior=new Map<number,Note>()
+  // Match by key rather than by a fixed number of intervening voices.
+  const nextByPitch=new Map<number,Note>()
+  const early=new Set<Note>()
+  for(let i=ranked.length-1;i>=0;i--){
+    const n=ranked[i],t=n.startTimeSeconds,p=n.pitchMidi
+    const next=nextByPitch.get(p)
+    nextByPitch.set(p,n)
+    if(!next || n.lead || next.lead || (n.confidence??1)>.59 || n.durationSeconds>.145 ||
+       next.startTimeSeconds-t>.165 || next.startTimeSeconds-endOf(n)>.024) continue
+    const width=Math.min(next.startTimeSeconds-t-.012,n.durationSeconds,.092)
+    if(width<.044)continue
+    const first=band(pcm,p,t,width),body=band(pcm,p,next.startTimeSeconds,.085)
+    if(body.share>.035 && first.power<body.power*.009 && first.share<.003 &&
+       band(reference,p,t,width).share<.004 && band(pcm,p+12,t,width).share<.01)early.add(n)
+  }
   let pulse=0
   for(let i=0;i<ranked.length;i++){
+    if(early.has(ranked[i]))continue
     const n=ranked[i],at=n.startTimeSeconds,p=n.pitchMidi
     const width=Math.min(n.durationSeconds,p<50?.17:.11)
     const body=band(pcm,p,at,width)
@@ -258,6 +290,13 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
       prev.reason='Merged · continuous pitch across dropout'
       continue
     }
+    // A high model harmonic needs its own energy. Test both channels of
+    // evidence, including a detuned candidate, before rejecting a prediction.
+    if(p>=70 && !n.lead && confidence<.68 && body.share<.0008 && after.share<.0008 &&
+       original.share<.001 && [12,19,24,28,31,36].some(d=>{
+         const lower=prior.get(p-d)
+         return lower && endOf(lower)>at+.035 && lower.amplitude>=n.amplitude
+       }) && [-.32,.32].every(d=>band(pcm,p+d,at,width).share<.001)) continue
     if(prev && p<48 && confidence<.48 && n.durationSeconds<.28 && at-endOf(prev)<.085 &&
        before.power>body.power && band(pcm,p+12,at+.012,width).share<.018) {
       const step=ranked.slice(Math.max(0,i-5),i+6).find(m=>m!==n && m.pitchMidi<48 &&
@@ -382,6 +421,25 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
       n.durationSeconds=endOf(n)-start
       n.startTimeSeconds=start
       n.reason='Corrected · measured pitch rise'
+    }
+    // A short model boundary can split the decay behind one hammer.
+    // Keep both in Full. Mark the precise earlier onset for Natural only
+    // when neither the instrument nor the original has another rise.
+    const priorKey=prior.get(n.pitchMidi)
+    if(priorKey && !independent && !n.lead && !priorKey.lead &&
+       n.startTimeSeconds-priorKey.startTimeSeconds<.12 &&
+       Math.abs(n.startTimeSeconds-endOf(priorKey))<.019 &&
+       (!near || Math.abs(hit.time-n.startTimeSeconds)>.021)){
+      const t=n.startTimeSeconds, p=n.pitchMidi
+      const sustained=(x:Signal)=>{
+        const early=band(x,p,t-.062,.054)
+        const edge=band(x,p,t-.027,.054)
+        const late=band(x,p,t+.009,.054)
+        return early.share>.002 && late.share>.001 && late.power<early.power*1.65 &&
+          edge.power>Math.min(early.power,late.power)*.44
+      }
+      if(sustained(pcm) && (pcm===reference || sustained(reference)))
+        n.continuationOf=priorKey.startTimeSeconds
     }
     prior.set(n.pitchMidi,n)
     result.push(n)

@@ -60,7 +60,7 @@ export class AudioTranscriber {
         this.reject=reject
         worker.onmessage=({data})=>resolve(data)
         worker.onerror=worker.onmessageerror=()=>reject(new Error('Could not analyze the vocal melody.'))
-        worker.postMessage(x,[x.buffer])
+        worker.postMessage({x,model:fresh ? new URL('voice-tiny.bin',document.baseURI).href : undefined},[x.buffer])
       })
       return {line,side,reference}
     } finally {

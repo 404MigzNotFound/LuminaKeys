@@ -42,6 +42,11 @@ jobs:
         run: |
           python -m pip install --quiet tensorflow-cpu==2.18.1 onnx==1.17.0
           python -u scripts/separator.py
+      - name: Prepare the local vocal pitch model
+        run: |
+          python -m pip install --quiet h5py
+          python scripts/voice.py
+          node scripts/voice.mjs
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser

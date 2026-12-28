@@ -87,10 +87,12 @@ export class Roll {
   }
   private impacts = new Map<number, number>()
   private active = new Set<number>()
+  private staged = new Set<number>()
+  private pendingKeys = new Set<number>()
   private light = 0
   private beams = new Map<number, number>()
   private burstUntil = 0
-  private colorKey = ''
+  private cachedColors: string[] = []
   private shades = [purple, cyan]
   private byNote = new Map<number, number>()
   private palette(m: number) { return this.shades[this.byNote.get(m) ?? (m < MIDDLE ? 0 : 1)] }
@@ -316,8 +318,8 @@ export class Roll {
     if (w <= 0 || h <= 0 || !this.fade) return
     const { song, listening } = t
     const time=this.display.position(t,now)
-    if (this.colorKey !== t.colors.join()) {
-      this.colorKey = t.colors.join()
+    if (this.cachedColors.length!==t.colors.length || this.cachedColors.some((v,i)=>v!==t.colors[i])) {
+      this.cachedColors = t.colors.slice()
       this.shades = t.colors.map(colors)
       this.rim = undefined
     }
@@ -373,9 +375,11 @@ export class Roll {
         c.fillRect(0,line-window*t.speed*scale,w,window*t.speed*scale)
       }
     }
-    const active = new Set<number>()
+    const active = this.staged
+    active.clear()
     for (const p of t.held.values()) active.add(pianoPitch(p))
-    const pending=new Set<number>()
+    const pending=this.pendingKeys
+    pending.clear()
     for (const p of t.pending) pending.add(pianoPitch(p))
     this.bands.clear()
     if (listening) {
@@ -409,7 +413,7 @@ export class Roll {
             list.sort((a,b)=>a-b)
           }
         }
-        for (const near of [p-1,p+1]) {
+        for (let near=p-1;near<=p+1;near+=2) {
           if ((this.marker.get(near) ?? -1)<=n.startTimeSeconds || isBlack(near)===isBlack(p)) continue
           const left=Math.min(p,near), right=left+1
           const l=this.keys[left-LOW],r=this.keys[right-LOW]
@@ -528,6 +532,7 @@ export class Roll {
       }
       c.globalAlpha = 1
     }
+    this.staged = this.active
     this.active = active
   }
 }

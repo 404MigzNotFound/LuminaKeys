@@ -283,3 +283,30 @@ window.contact=async speed=>{
     release()
   }
 }
+
+// A known residual probes the full worker, including the actual packaged
+// model. The melody and pitch labels exist before the signal is generated.
+window.vocalStudy=async()=>{
+  const pitches=[54,57,59,60,61,67,65,69,72,76,77,74,64,58,62,71,68,63,61,57]
+  const hz=p=>440*2**((p-69)/12)
+  const x=Float32Array.from({length:Math.round(pitches.length*.42*22050)},(_,j)=>{
+    const time=j/22050,i=Math.floor(time/.42),s=time-.42*i
+    if(s>=.38)return 0
+    const a=2*Math.PI*hz(pitches[i])*s
+    return .18*Math.min(1,s/.018,(.38-s)/.024)*(
+      Math.sin(a)+.73*Math.sin(2*a)+.24*Math.sin(3*a)+.54*Math.sin(2*Math.PI*hz(pitches[i]-5)*time))
+  })
+  const measure=async model=>{
+    const worker=new Worker(new URL('../src/lead.worker.ts',import.meta.url),{type:'module'})
+    try{
+      const notes=await new Promise((resolve,reject)=>{
+        worker.onmessage=e=>resolve(e.data)
+        worker.onerror=()=>reject(Error('Vocal worker failed'))
+        worker.postMessage({x,model})
+      })
+      return pitches.filter((p,i)=>notes.some(n=>n.pitchMidi===p &&
+        n.startTimeSeconds<=i*.42+.19 && n.startTimeSeconds+n.durationSeconds>i*.42+.19)).length
+    }finally{worker.terminate()}
+  }
+  return {total:pitches.length,tracker:await measure(),checked:await measure(new URL('voice-tiny.bin',document.baseURI).href)}
+}

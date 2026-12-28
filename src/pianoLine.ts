@@ -235,7 +235,9 @@ export function pianoLine(bed:Note[],tracked:VocalTone[],mode:Interpretation='Na
     }
     // Slides up to a stable note often start on two very short steps.
     // Retain the first audible attack, without three fast hammers.
-    if(next && linked && brief && (moving || n.durationSeconds<.095) &&
+    const articulated=(n.onsetDip??1)<.22 && (n.confidence??0)>.8 &&
+      Math.abs((n.center??n.pitchMidi)-n.pitchMidi)<.2 && (n.spread??1)<.27
+    if(!articulated && next && linked && brief && (moving || n.durationSeconds<.095) &&
        (Math.abs(after)<=3 || (n.durationSeconds<.105 && Math.abs(after)>=5)) &&
        (next.durationSeconds>=n.durationSeconds || next.durationSeconds>=.1)) {
       if(prev && entered && Math.abs(before)<=1) extend(prev,n)

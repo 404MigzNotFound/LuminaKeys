@@ -1,10 +1,7 @@
 import { verify } from './analysis.ts'
 import { chordsOf } from './harmony.ts'
 import * as tf from '@tensorflow/tfjs'
-import {setWasmPaths} from '@tensorflow/tfjs-backend-wasm'
-import scalar from '@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm.wasm?url'
-import simd from '@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-simd.wasm?url'
-import threaded from '@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-threaded-simd.wasm?url'
+import {configureWasm} from './wasm.ts'
 import { BasicPitch, outputToNotesPoly } from '@spotify/basic-pitch'
 import { rhythmOf, adjustAttacks } from './rhythm.ts'
 import { transients } from './evidence.ts'
@@ -20,13 +17,7 @@ async function prepare(url: string) {
   tf.env().platform.setTimeoutCustom = (callback, delay) => {
     self.setTimeout(() => callback(), delay)
   }
-  // Resolve the binaries relative to this build, including offline
-  // subdirectory installations. Keep WebGL and JS for incompatible clients.
-  setWasmPaths({
-    'tfjs-backend-wasm.wasm':scalar,
-    'tfjs-backend-wasm-simd.wasm':simd,
-    'tfjs-backend-wasm-threaded-simd.wasm':threaded,
-  })
+  configureWasm()
   if(!await tf.setBackend('wasm').catch(()=>false) &&
      !await tf.setBackend('webgl').catch(()=>false)) await tf.setBackend('cpu')
   await tf.ready()

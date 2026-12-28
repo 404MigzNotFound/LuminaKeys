@@ -64,3 +64,11 @@ export class DisplayClock {
     return Math.max(t.time,Math.min(stop-1e-7,t.time+t.speed*Math.min(interval,17)/2000))
   }
 }
+
+// Partial pedal lifts damp short treble strokes faster than resonant bass.
+// A dry release keeps the selected piano's original envelope.
+export function damperTail(base:number,key:number,depth:number,held:number){
+  const lift=clamp(depth*2,0,1)
+  const weight=.55+.25*clamp((76-key)/40,0,1)+.16*clamp(held/.55,0,1)
+  return base*(1+lift*lift*weight)
+}

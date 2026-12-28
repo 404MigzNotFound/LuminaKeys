@@ -1,5 +1,24 @@
 # Lumina Keys audio audit
 
+## Musical Intelligence V3 · mixed v21 and direct v22
+
+V3 compares with [V2 on main](https://github.com/404MigzNotFound/LuminaKeys/commit/a8b9e6448e375b9251ec151993e25d1b99ae218c). The same 13 generated studies ran in Chromium with WebGL disabled. They are development and regression material, including the previously published transfer set. They do not establish accuracy on an unseen commercial mix.
+
+| Check | V2 | V3 |
+| --- | ---: | ---: |
+| Matched attacks across the 13 studies | 324 | 324 |
+| Extra attacks | 140 | 128 |
+| Correct chord labels at the reference times | 17/31 | 24/31 |
+| Correct midpoints in a new 20-note vocal mixture, tracker alone vs checked | 9 | 15 |
+
+The voice test uses a generated melody plus an interfering lower part, with identical audio through both paths. The local CREPE Tiny pass checks pitch only. A proposed change needs agreement across frames and supporting pitch, confidence or neighboring-note evidence. It cannot add new syllables. The older tracker remains available without the second model. Real overlaps, missing fundamentals and vocal doubles can still cause octave errors.
+
+The instrument pass checks repeated attacks against energy, phase and local tuning, including the original mix when available. It retains separated attacks and checks quiet pickups before removing a weak early detection. Natural Piano can combine a linked decay with its original key. Detailed retains those boundaries. A moving upper line over a sustained voicing gets less influence on chord labels. A separately held extension still counts.
+
+Natural Piano keeps pedal bass through quiet pickups, balances the interior against the melody and shapes partial-pedal releases by register and hold time. Scheduling reserves extra time through clustered stalls and resets on seek. The roll reuses active-key sets, and the analyzer bounds its cache of window coefficients.
+
+Run the verification commands in the README. The long job adds three 6× CPU playback probes to the 21-speed contact sweep. Browser tests verify the voice model checksum after an offline reload. The cloud checks measure waveforms, timing and recognition against generated references. They cannot establish listening quality or perfect transcription. Private audio, derived scores and captures are excluded from the repository.
+
 ## Musical Intelligence V2 · mixed v19 and direct v20
 
 The baseline is [9fae6d3](https://github.com/404MigzNotFound/LuminaKeys/commit/9fae6d33704a42ef2b3093372937cbaca8a88b9a). Results below use its [hosted studies](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52146276695) and the V2 [reference and paired studies](https://github.com/404MigzNotFound/LuminaKeys/actions/runs/52158012273) at [77256f8](https://github.com/404MigzNotFound/LuminaKeys/commit/77256f81721edd655503f18066423182b4e20e38). The subsequent [scheduler change](https://github.com/404MigzNotFound/LuminaKeys/commit/fa9f616ef5e28c7dd7d476bf3d0c6214ab745a43) only affects playback. A run identifies its exact application revision. All measurements here use generated exercises, the distributed piano bank or the existing speech test. The historical report below uses a different comparison.

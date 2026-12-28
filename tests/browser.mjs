@@ -576,6 +576,13 @@ try {
   await page.context().setOffline(true)
   const offline = await page.reload()
   assert.ok(offline?.fromServiceWorker())
+  const weights=await page.evaluate(async()=>{
+    const file=await fetch('./voice-tiny.bin')
+    const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+    return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
+  })
+  assert.equal(weights,'059feb4c2112084255b72f80b9070a73b3aa92b8d1aad19dc1cae4bb0342e5f1')
+  console.log('Offline vocal weights verified.')
   await button('Library').click()
   await button('Favorites').click()
   await page.locator('.song-choice').filter({hasText:'Roundtrip'}).click()

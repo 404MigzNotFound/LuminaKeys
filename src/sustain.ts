@@ -5,9 +5,9 @@ import {clamp,endOf,type Note} from './music.ts'
 // Phase is relative to the recording, not the beginning of each frame.
 const rate=22050, hop=176
 const filters=new Map<number,ReturnType<typeof filter>>()
-function filter(p:number,short=false) {
+function filter(p:number,short=false,wide=false) {
   const f=440*2**((p-69)/12), w=2*Math.PI*f/rate
-  const half=Math.round(rate*(short?.035:clamp(6/f,.021,.068)))
+  const half=Math.round(rate*(wide?clamp(15/f,.06,.094):short?.035:clamp(6/f,.021,.068)))
   const a=new Float32Array(2*half), b=new Float32Array(2*half)
   for(let i=0;i<a.length;i++) {
     const weight=.5-.5*Math.cos(Math.PI*i/half)
@@ -16,13 +16,13 @@ function filter(p:number,short=false) {
   }
   return {half,a,b,w}
 }
-function trace(x:Float32Array,p:number,start:number,stop:number,short=false){
-  const index=short?-p:p
+function trace(x:Float32Array,p:number,start:number,stop:number,short=false,wide=false){
+  const index=wide?p+128:short?-p:p
   let kernel=filters.get(index)
-  if(!kernel){kernel=filter(p,short);filters.set(index,kernel)}
+  if(!kernel){kernel=filter(p,short,wide);filters.set(index,kernel)}
   const {half,a,b,w}=kernel
   const rows=[]
-  for(let t=Math.round(start*rate);t<=stop*rate;t+=hop){
+  for(let t=Math.round(start*rate);t<=stop*rate;t+=wide?hop*2:hop){
     let re=0,im=0,power=0
     const offset=t-half
     const count=Math.min(a.length,x.length-offset)
@@ -61,6 +61,58 @@ function swept(x:Float32Array,n:Note) {
   const last=turn(rows[peak+5].phase-rows[peak+3].phase)
   return last>.48 && last-first>.49 && rows[peak+7].amp<.32*max &&
     rows[peak+9].amp<.23*max
+}
+
+// Separate a second hammer from a model boundary just behind the first
+// attack. Test the uninterrupted local phase and envelope through the cut.
+// A short pickup followed by a stronger stroke still has a phase or level dip.
+function continuousAttack(x:Float32Array,left:Note,right:Note){
+  const gap=right.startTimeSeconds-endOf(left),dt=right.startTimeSeconds-left.startTimeSeconds
+  if(left.lead || right.lead || gap>.03 || dt<.06 || dt>.19 || left.pitchMidi>80)return false
+  const at=right.startTimeSeconds
+  const rows=trace(x,left.pitchMidi,at-Math.min(.043,dt*.45),at+.052,true)
+  let low=Infinity,peak=0,drift=0
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i]
+    low=Math.min(r.amp,low)
+    peak=Math.max(r.amp,peak)
+    if(r.share<.001 || peak>low*1.58 || r.amp>low*1.15)return false
+    if(!i)continue
+    const step=turn(r.phase-rows[i-1].phase)
+    if(Math.abs(step)>.32 || (i>1 && Math.abs(step-drift)>.065))return false
+    drift=i===1 ? step : .75*drift+.25*step
+  }
+  return true
+}
+
+// Wider windows separate a ringing inner note from moving neighboring
+// fundamentals. Follow the tuning slope across the entire detector gap.
+// Fall back to the narrow test near rests and very fast repeats.
+function ringing(x:Float32Array,left:Note,right:Note){
+  const at=right.startTimeSeconds,gap=at-endOf(left),p=left.pitchMidi
+  if(p<40 || p>75 || left.lead || right.lead || left.durationSeconds<.23 ||
+     gap>1.38 || at-left.startTimeSeconds<.27 || right.durationSeconds<.07)return false
+  const rows=trace(x,p,Math.min(at,endOf(left))-.115,at+.105,false,true)
+  let drift=0,low=Infinity,high=0
+  const maxStep=.033*2*Math.PI*440*2**((p-69)/12)*2*hop/rate
+  for(let i=0;i<rows.length;i++){
+    const r=rows[i]
+    low=Math.min(low,r.amp);high=Math.max(high,r.amp)
+    if(r.share<.00016 || high>low*9 || r.amp>low*1.48)return false
+    if(!i)continue
+    const step=turn(r.phase-rows[i-1].phase)
+    if(Math.abs(step)>maxStep || (i>1 && Math.abs(step-drift)>.19))return false
+    drift=i===1 ? step : drift*.72+step*.28
+  }
+  // Check a short window too. A genuine repeated attack may be hidden
+  // by the wide kernel when its phase coincides with the preceding tail.
+  const edge=trace(x,p,at-.05,at+.048,true)
+  let floor=Infinity
+  for(const r of edge){
+    floor=Math.min(floor,r.amp)
+    if(r.amp>floor*2.1 || r.share<.00004)return false
+  }
+  return true
 }
 
 // Estimate the local tuning slope instead of requiring a stationary
@@ -156,7 +208,7 @@ export function sustain(notes:Note[],x:Float32Array){
   for(const n of notes){
     if(swept(x,n)) continue
     const last=prior.get(n.pitchMidi)
-    if(last && bridge(x,last,n)){
+    if(last && (continuousAttack(x,last,n) || bridge(x,last,n) || ringing(x,last,n))){
       last.durationSeconds=Math.max(endOf(last),endOf(n))-last.startTimeSeconds
       last.reason='Merged · continuous tuned partial'
       continue

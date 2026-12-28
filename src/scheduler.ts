@@ -23,6 +23,7 @@ export class Scheduler {
   private media?: HTMLAudioElement
   private stalled = false
   private lastPoll?: number
+  private lastStall = -Infinity
   private lead = .15
 
   get active() { return !!this.audio }
@@ -105,7 +106,11 @@ export class Scheduler {
     const range = audio.scheduleAhead
     if (range && !this.media) {
       const gap = now - (this.lastPoll ?? now)
-      this.lead = clamp(Math.max(gap*2,this.lead-gap*.1),range.min,range.max)
+      // Long frames often come in bursts. Hold the extra room through
+      // the burst, then let it decay without rescheduling earlier events.
+      if(gap>.09 && gap*2+.04>range.min) this.lastStall=now
+      const decay=now-this.lastStall<.8 ? 0 : gap*.1
+      this.lead = clamp(Math.max(gap*2+.04,this.lead-decay),range.min,range.max)
       this.lastPoll = now
     }
     // A display frame may be skipped or suspended while audio continues.
@@ -140,6 +145,7 @@ export class Scheduler {
     this.audio?.silence?.(false)
     this.audio = this.media = undefined
     this.lastPoll = undefined
+    this.lastStall = -Infinity
     this.lead = .15
     this.stalled = false
   }

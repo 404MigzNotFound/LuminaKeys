@@ -13,7 +13,7 @@ export const chordName=(c:Chord)=>names[c.root]+c.quality+(c.bass===c.root?'':'/
 
 // Match only complete observed templates. A bass inversion is evidence for
 // spelling ambiguous shapes but never a requirement that bass equal root.
-function identify(notes:Note[],time:number,span:number,last?:Chord) {
+function identify(notes:Note[],time:number,span:number,last?:Chord,moving?:Note) {
   const weight=new Float64Array(12)
   let low=Infinity
   const ends=new Float64Array(12)
@@ -25,6 +25,19 @@ function identify(notes:Note[],time:number,span:number,last?:Chord) {
     low=Math.min(low,n.pitchMidi)
     ends[pc]=Math.max(ends[pc],endOf(n))
   }
+  // Short high melody notes can make a held triad look like an
+  // extension. Only discount them above an independently complete bed.
+  const lasting=weight.filter((w,i)=>w>.035 && ends[i]-time>=span*1.12).length
+  if(lasting>=3)for(const n of notes){
+    const pc=n.pitchMidi%12
+    if(n.pitchMidi-low>=19 && ends[pc]-time<span*.52) weight[pc]=Math.min(weight[pc],.03)
+  }
+  // A separated, moving top voice may be louder than the entire
+  // accompaniment. Only demote its pitch class if three other classes
+  // are independently sounding and no other part shares that pitch.
+  if(moving && weight.filter(w=>w>.035).length>=4 &&
+      !notes.some(n=>n!==moving && n.pitchMidi%12===moving.pitchMidi%12))
+    weight[moving.pitchMidi%12]=Math.min(.03,weight[moving.pitchMidi%12])
   const total=weight.reduce((a,b)=>a+b,0)
   if(weight.filter(w=>w>.035).length<3) return
   const bass=low%12
@@ -61,7 +74,27 @@ export function chordsOf(notes:Note[],beat:number){
       if(!n.lead) held.push(n)
     }
     const last=result.at(-1)
-    const chord=identify(held,time,span,last)
+    // Follow a single high voice into its next key while the harmony
+    // stays in place. A held extension or a parallel chord change stays.
+    let moving:Note|undefined
+    if(held.length>=4){
+      const top=held.reduce((a,b)=>a.pitchMidi>b.pitchMidi ? a : b)
+      const until=endOf(top)
+      const bed=held.filter(n=>n!==top && endOf(n)>time+.12)
+      if(until-time<2.4*span && bed.length>=3 &&
+          bed.every(n=>n.pitchMidi<=top.pitchMidi-8) &&
+          bed.filter(n=>endOf(n)>until+.11).length>=2){
+        for(let j=i;j<notes.length && notes[j].startTimeSeconds<=until+.1;j++){
+          const next=notes[j],step=Math.abs(next.pitchMidi-top.pitchMidi)
+          if(!next.lead && step>0 && step<=7 && next.startTimeSeconds>=until-.085 &&
+             bed.every(n=>next.pitchMidi>=n.pitchMidi+5)){
+            moving=top
+            break
+          }
+        }
+      }
+    }
+    const chord=identify(held,time,span,last,moving)
     if(!chord) continue
     if(last && last.end>=time-.045 && chordName(last)===chordName(chord)) last.end=Math.max(last.end,chord.end)
     else {
