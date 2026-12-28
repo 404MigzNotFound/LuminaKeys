@@ -2,6 +2,27 @@ import { chordEnd, clamp, endOf, type Note } from './music.ts'
 export type Density='Minimal'|'Balanced'|'Detailed'
 type Parts={Melody:Note[],Bass:Note[],Chords:Note[]}
 
+// Rolled bass octaves can land in adjacent chord groups. Treat the two
+// as one bass gesture instead of clipping the first to a few milliseconds.
+// Keep independent steps, detached pickups and both keys in Detailed.
+function bassOctaves(bass:Note[],beat:number) {
+  const recent=new Map<number,Note>()
+  const doubles=new Set<Note>()
+  for(const n of bass){
+    const p=n.pitchMidi
+    if(n.lead || p>=48)continue
+    const prior=recent.get(p<36?p+12:p-12)
+    recent.set(p,n)
+    if(!prior || n.startTimeSeconds-prior.startTimeSeconds>Math.min(.13,beat*.24))continue
+    const overlap=Math.min(endOf(n),endOf(prior))-n.startTimeSeconds
+    if(overlap<.12 || overlap<Math.min(prior.durationSeconds,n.durationSeconds)*.58)continue
+    const [low,high]=p<36?[n,prior]:[prior,n]
+    if((low.confidence??0)>.54 && (high.confidence??1)<.84 &&
+       low.durationSeconds>=high.durationSeconds*.56)doubles.add(high)
+  }
+  return doubles
+}
+
 // Select from supported keys only. Work on copies so changing density,
 // exporting the original and returning to an edit never compounds dynamics.
 export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Density) {
@@ -11,15 +32,18 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
   let lastBass:Note|undefined, lastTop:Note|undefined, inner:number[]=[]
   let voice=0
   const leads=notes.filter(n=>n.lead)
+  const doubles=rich || !leads.length ? undefined : bassOctaves(parts.Bass,beat)
   const recent=new Map<number,Note>()
   for(let i=0;i<notes.length;){
     const j=chordEnd(notes,i),at=notes[i].startTimeSeconds
-    const group=notes.slice(i,j)
+    const chord=notes.slice(i,j)
     i=j
     while(voice<leads.length && endOf(leads[voice])<at-.04) voice++
     const sung=leads[voice]?.startTimeSeconds<at+.1 ? leads[voice] : undefined
     const around=sung ?? (leads[voice]?.startTimeSeconds<at+.32 ? leads[voice] :
       voice && endOf(leads[voice-1])>at-.32 ? leads[voice-1] : undefined)
+    const group=around && doubles ? chord.filter(n=>!doubles.has(n)) : chord
+    if(!group.length)continue
     const outer=group.filter(n=>tune.has(n) || n.lead)
     const bottom=group.find(n=>bass.has(n) && !n.lead)
     const pitches=new Set(outer.map(n=>n.pitchMidi%12))
@@ -46,7 +70,9 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
         // point. Keep its measured end instead of cutting off the foundation.
         const pickup=lastBass && bottom.durationSeconds<beat*.34 &&
           endOf(bottom)<endOf(lastBass)-.045 && bottom.amplitude<lastBass.amplitude*.8
-        if(!pickup && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
+        const octave=lastBass && Math.abs(lastBass.pitchMidi-bottom.pitchMidi)===12 &&
+          bassAt-lastBass.startTimeSeconds<.13 && endOf(lastBass)-bassAt>.1
+        if(!pickup && !octave && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
           lastBass.durationSeconds=Math.max(.025,bassAt-lastBass.startTimeSeconds-.016)
         const low={...bottom,amplitude:bottom.amplitude*(bottom.pitchMidi<38?.84:.94)}
         if(!pickup)lastBass=low

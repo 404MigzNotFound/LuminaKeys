@@ -1,5 +1,33 @@
 # Lumina Keys audio audit
 
+## Playback and attack checks · mixed v29 and direct v28
+
+These 13 generated studies have known pitches and start times. The previous build was [02a2912](https://github.com/404MigzNotFound/LuminaKeys/commit/02a2912132f87390dfedf59a0003ee13a40e2fb2). Both runs used Chromium with WebGL disabled. Each detection could match one note of the same pitch within 90 ms. Counts are pooled across the development, held and transfer sets. These are regression results on known material. They cannot establish accuracy on arbitrary recordings. Missed inner voices and extra harmonics remain audible in some mixtures.
+
+| Score | Matches | Extra | Missed | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full, previous | 334 | 93 | 22 | 78.22% | 93.82% | 85.31% |
+| Full, updated | 341 | 48 | 15 | 87.66% | 95.79% | 91.54% |
+| Natural Piano, previous | 317 | 77 | 39 | 80.46% | 89.04% | 84.53% |
+| Natural Piano, updated | 321 | 31 | 35 | 91.19% | 90.17% | 90.68% |
+| Melody, previous | 164 | 1 | 11 | 99.39% | 93.71% | 96.47% |
+| Melody, updated | 164 | 1 | 11 | 99.39% | 93.71% | 96.47% |
+| Bass, previous | 66 | 39 | 4 | 62.86% | 94.29% | 75.43% |
+| Bass, updated | 68 | 13 | 2 | 83.95% | 97.14% | 90.07% |
+
+The bass check uses phase and upper partials to separate pitched attacks from percussion. A recovered octave must keep sounding with its own harmonic through a bass release. A short vocal octave change must agree with the phrase or have a separate attack. Natural Piano keeps a rolled octave from cutting its first bass note short. To apply the new detector to an older saved score, refresh the analysis from the original recording. The previous score and its edits remain available.
+
+### Throttled playback
+
+After building, run `PROBE_SECONDS=12 npm run benchmark:frames`. The test imports a dense generated MIDI study and samples the roll worker and main window separately after one second of startup. Chromium’s 6× CPU emulation is a page setting. Actual hardware, worker scheduling, audio drivers and display refresh vary.
+
+| Viewport | Roll FPS | Roll frame interval, p95 | Roll motion error, p95 | Main window FPS | Late sample starts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1280 × 800, DPR 1 | 59.84 | 16.8 ms | 0.87 ms | 59.75 | 0 |
+| 390 × 844, DPR 2 | 60.00 | 16.8 ms | 0.83 ms | 59.84 | 0 |
+
+Motion error compares movement in the score with elapsed frame time at normal speed. No step differed by over 8 ms in this run. The desktop roll had one 50.1 ms frame interval. A steady 60 FPS on every frame remains unverified. The probe counts animation callbacks that draw the roll. It cannot measure physical display scanout or speaker latency.
+
 ## V3 playback update · mixed v23 and direct v22
 
 The roll now uses a fixed lane for each sounding note. Actual overlap determines shared space, so a neighbor entering or leaving the window cannot resize a bar in flight. The lower edge marks the attack and the upper edge follows the release, with a small gap for same-key repeats. The displayed notes come from the selected arrangement. No reference-video notes are embedded.

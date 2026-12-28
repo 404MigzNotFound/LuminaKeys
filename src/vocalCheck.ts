@@ -24,6 +24,12 @@ export function reconcile(line:VocalTone[],evidence:Estimate[]){
       Math.max(n.startTimeSeconds-endOf(m),m.startTimeSeconds-endOf(n))<.36)
     const nearer=neighbors.some(m=>Math.abs(m.pitchMidi-key)<=5 &&
       Math.abs(m.pitchMidi-n.pitchMidi)>=9)
+    // A formant or a doubled voice can dominate all three slices. A
+    // connected, brief vowel needs more than those correlated votes to
+    // move a whole octave away from both sides of the phrase.
+    if((jump===12 || jump===24) && neighbors.length===2 && n.durationSeconds<.36 &&
+       (n.onsetDip??0)>.42 && neighbors.every(m=>
+         Math.abs(key-m.pitchMidi)>=9 && Math.abs(n.pitchMidi-m.pitchMidi)<=7))return n
     const supported=estimates.length===3 && estimates.every(e=>e.strength>.73)
     if(jump===1 && !(weak && supported && Math.abs((n.center??n.pitchMidi)-key)<.72))return n
     if(jump>1 && !((jump===12 || jump===24) && (nearer || weak || supported)) &&

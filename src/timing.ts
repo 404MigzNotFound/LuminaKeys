@@ -73,6 +73,15 @@ export function damperTail(base:number,key:number,depth:number,held:number){
   return base*(1+lift*lift*weight)
 }
 
+// Consecutive polls can fall in the same audio render quantum after a
+// delayed animation frame. Keep the last moving sample as the anchor.
+// Explicit transport changes and stalled media must stop immediately.
+export function rollMotion(delta:number,elapsed:number,speed:number,media:boolean,moving:boolean){
+  if(delta===0 && moving && !media && elapsed>=0 && elapsed<40)return 'hold'
+  if(delta>0 && Math.abs(delta/speed-elapsed/1000)<(media?.026:.12))return 'advance'
+  return 'reset'
+}
+
 // Convert sparse audio positions into smooth frame positions. A paused
 // transport, seek or loop boundary overrides the short interpolation.
 export class RollClock {
@@ -83,14 +92,18 @@ export class RollClock {
     // rAF reports the start of the refresh. A clock message delivered
     // later in the same frame describes a slightly *future* position.
     // Project it back too, otherwise every new poll speeds up the roll.
-    const age=clamp(now-stamp,-20,horizon)
+    const age=clamp(now-stamp,-horizon,horizon)
     const aim=time+(running?(age+clamp(dt/2,0,8))*speed/1000:0)
     const step=this.last+Math.max(0,dt)*speed/1000
     const drift=aim-step
     // Correct sub-frame audio clock quantization over several images.
     // Keep the displayed leading edge moving in the same direction.
-    const smooth=running && dt>=0 && dt<50 && age<horizon && Math.abs(drift)<.027*speed
-    this.last=clamp(smooth?Math.max(this.last,step+drift*.16):aim,0,stop)
+    const smooth=running && dt>=0 && dt<120 && age<horizon &&
+      Math.abs(drift)<(horizon>50?.12:.027)*speed
+    // Limit correction to a fraction of a frame, including the first
+    // poll after a busy main thread. Do not stretch a seek into a slide.
+    const limit=Math.min(.003,dt*.00018)*speed
+    this.last=clamp(smooth?step+clamp(drift*.16,-limit,limit):aim,0,stop)
     this.at=now
     return this.last
   }

@@ -116,12 +116,16 @@ export class Scene {
   private tiles=new Map<number,Tile>()
   private faces=new Map<number,{shadow?:Path2D,bed:Path2D,top:Path2D,fill:CanvasGradient,side?:CanvasGradient}>()
   private lights:Tile[]=[]
+  private halos:Tile[]=[]
+  private sparkAge=new Float64Array(16)
+  private sparkOffset=new Float64Array(16)
   private tilePixels=0
   private invalidateTiles(){
     this.bars.clear()
     this.tiles.clear()
     this.faces.clear()
     this.lights.length=0
+    this.halos.length=0
     this.tilePixels=0
   }
   private shades = [purple, cyan]
@@ -239,33 +243,42 @@ export class Scene {
     }
   }
 
-  private keyArt(c:Ctx,k:Key,lit:boolean,halo:boolean){
-    if(!halo){this.key(c,k,lit);return}
-    const col=this.palette(k.midi),center=k.x+k.w/2
-    glow(c,center,this.line,k.w*2.6,82,col[3]+'42')
-    glow(c,center,this.line-1,k.w*1.6,16,col[3]+'cb')
-    glow(c,center,this.line-1,k.w*.96,5,'#ffffffed')
+  // Contact lighting depends only on the key width and hand color. Bake
+  // the three radial layers once per hand at the widest key resolution.
+  // A black key uses the same horizontal falloff over a narrower span.
+  private prepareHalos(c:Ctx){
+    const r=this.ratio,w=this.w/this.visible
+    const half=Math.ceil(2.6*w*r)+1,top=Math.floor((this.line-83)*r)
+    for(const col of this.shades){
+      const image=surface()
+      image.width=half*2
+      image.height=Math.ceil((this.line+83)*r)-top
+      const ctx=image.getContext('2d')!
+      ctx.setTransform(r,0,0,r,half,-top)
+      glow(ctx,0,this.line,w*2.6,82,col[3]+'42')
+      glow(ctx,0,this.line-1,w*1.6,16,col[3]+'cb')
+      glow(ctx,0,this.line-1,w*.96,5,'#ffffffed')
+      this.halos.push({image,x:half/(r*w),y:top/r})
+      c.drawImage(image,0,0)
+    }
   }
 
-  // Key artwork, labels and the three contact glows have fixed geometry.
-  // Rasterize at the screen's pixel phase. Keep the glows separate so
-  // particles, neighboring black keys and the strike line keep their order.
-  private stamp(c:Ctx,k:Key,lit:boolean,halo=false){
-    // Copying a freshly allocated canvas can block a worker on the
-    // compositor. Draw directly there, keeping tiles for the UI fallback.
-    if(typeof document==='undefined'){this.keyArt(c,k,lit,halo);return}
+  // Keep labels at the screen's exact pixel phase. Copying a freshly
+  // allocated canvas on a strike can block the worker on the compositor.
+  private stamp(c:Ctx,k:Key,lit:boolean){
+    if(typeof document==='undefined'){this.key(c,k,lit);return}
     const col=this.palette(k.midi)
     const variant=lit ? (col===this.shades[0]?1:2) : 0
-    const id=k.midi*6+variant+(halo?3:0)
+    const id=k.midi*3+variant
     let tile=this.tiles.get(id)
     const r=this.ratio
     if(!tile){
-      const pad=halo?k.w*2.1+1:4
-      const x=Math.floor((k.x-pad)*r), y=Math.floor((this.line-(halo?84:1))*r)
+      const pad=4
+      const x=Math.floor((k.x-pad)*r), y=Math.floor((this.line-1)*r)
       const width=Math.ceil((k.x+k.w+pad)*r)-x
-      const height=Math.ceil((this.line+(halo?83:this.keyHeight*(k.black?.625:1)+4))*r)-y
+      const height=Math.ceil((this.line+this.keyHeight*(k.black?.625:1)+4)*r)-y
       const limit=this.lowPower ? 600000 : 1500000
-      if(width*height>limit/4){this.keyArt(c,k,lit,halo);return}
+      if(width*height>limit/4){this.key(c,k,lit);return}
       while(this.tilePixels+width*height>limit && this.tiles.size){
         const [old,value]=this.tiles.entries().next().value!
         this.tilePixels-=value.image.width*value.image.height
@@ -275,7 +288,7 @@ export class Scene {
       image.width=width;image.height=height
       const ctx=image.getContext('2d')!
       ctx.setTransform(r,0,0,r,-x,-y)
-      this.keyArt(ctx,k,lit,halo)
+      this.key(ctx,k,lit)
       tile={image,x:x/r,y:y/r}
       this.tiles.set(id,tile)
       this.tilePixels+=width*height
@@ -399,14 +412,14 @@ export class Scene {
       }
     }
     const top=bottom-h
-    c.save()
-    c.translate(0,bottom)
+    const ratio=this.ratio
+    c.setTransform(ratio,0,0,ratio,0,bottom*ratio)
     c.fillStyle=art.fill
     c.fill(art.path)
     c.strokeStyle=col[0]
     c.lineWidth=1
     c.stroke(art.path)
-    c.restore()
+    c.setTransform(ratio,0,0,ratio,0,0)
     c.fillStyle = '#ffffff35'
     c.fillRect(x + 2, top + r, 1.25, h - 2 * r)
     if(uncertain && w>4 && h>5) {
@@ -478,6 +491,7 @@ export class Scene {
     // it. Prime both textures behind the opaque bed on the setup frame
     // so that work never waits for the first audible hammer.
     if(fx && !this.lights.length)this.ambient(c)
+    if(t.effects && !this.halos.length)this.prepareHalos(c)
     c.drawImage(this.backdrop, 0, 0, this.backdrop.width / ratio, this.backdrop.height / ratio)
     const ahead = clamp(song.beat * 5.25, 3, 5.4), scale = line / ahead
     c.save()
@@ -624,15 +638,23 @@ export class Scene {
     }
     c.fillStyle = this.rim
     c.fillRect(0, line - 2, w, 2)
+    if(fx && active.size){
+      const elapsed=now*.001
+      for(let j=1;j<=15;j++){
+        const age=this.sparkAge[j]=(j*.618+elapsed*(.64+j%3*.2))%1
+        this.sparkOffset[j]=sparkX[j]*(.3+age*.65)
+      }
+    }
     for (const m of active) {
       const k = this.keys[m - LOW], x = k.x + k.w / 2, col = this.palette(m)
       if (!t.effects || x+k.w*2.6<0 || x-k.w*2.6>w) continue
-      this.stamp(c,k,true,true)
+      const halo=this.halos[col===this.shades[0]?0:1]
+      const half=halo.x*k.w
+      c.drawImage(halo.image,x-half,halo.y,half*2,halo.image.height/ratio)
       if (!fx) continue
-      const elapsed = now * .001
       for (let j = 1; j <= 15; j++) {
-        const age = (j * .618 + elapsed * (.64 + j % 3 * .2)) % 1
-        const dx = sparkX[j] * k.w * (.3 + age * .65)
+        const age = this.sparkAge[j]
+        const dx = this.sparkOffset[j] * k.w
         const dy = age * (28 + (j * 37) % 60)
         c.globalAlpha = (1 - age) * .95
         c.fillStyle = j % 4 === 0 ? '#ffffff' : col[0]

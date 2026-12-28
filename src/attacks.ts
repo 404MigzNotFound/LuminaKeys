@@ -1,0 +1,239 @@
+import {probe} from './continuity.ts'
+import {clamp,endOf,lowerBound,type Note} from './music.ts'
+
+const tau=2*Math.PI
+const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
+type Signal=Float32Array|Int16Array
+
+// A kick can have considerable energy at a bass key for one instant.
+// Estimate local frequency from overlapping windows and require a run
+// of in-tune cycles, even if the model assigned a long release.
+function pitched(x:Signal,f:number,t:number,duration:number) {
+  const hop=.022
+  const sample=probe(x,f,clamp(10/f,.075,.152))
+  let a=sample(t+.012), stable=0, peak=a.amp
+  const stop=Math.min(.52,duration-.012)
+  for(let dt=.012+hop;dt<stop;dt+=hop){
+    const b=sample(t+dt)
+    peak=Math.max(peak,b.amp)
+    const error=Math.abs(wrap(b.phase-a.phase))/(tau*hop*f)
+    stable=error<.028 && Math.min(a.share,b.share)>.001 && b.amp>a.amp*.49 ? stable+1 : 0
+    if(stable>=(duration<.14 || duration>.45 ? 2 : 3) && (duration<.12 || dt>=.09))return true
+    a=b
+  }
+  // Resolve close bass intervals that beat inside the short window.
+  if(duration<.14)return false
+  const narrow=probe(x,f,clamp(25/f,.19,.30))
+  const center=t+Math.min(.125,duration/2)
+  if(sample(center+.015).amp<peak*.24)return false
+  const left=narrow(center-.025),right=narrow(center+.025)
+  return Math.min(left.share,right.share)>.002 && Math.abs(wrap(left.phase-right.phase))<tau*.05*f*.023 &&
+    right.amp>left.amp*.52 && right.amp<left.amp*1.9
+}
+
+// A low thump can settle at a key after its initial pitch sweep. Require
+// rapid decay with no sustained upper partials, and another sounding
+// bass before treating it as percussion rather than a second bass.
+function thump(x:Signal,f:number,t:number){
+  const band=probe(x,f,.124)
+  const peak=Math.max(band(t).amp,band(t+.052).amp)
+  if(!peak || band(t+.16).amp>peak*.48 || band(t+.205).amp>peak*.24)return false
+  for(const h of [2,3]){
+    const overtone=probe(x,h*f,.115)
+    if(Math.max(overtone(t+.056).amp,overtone(t+.115).amp)>peak*.21)return false
+  }
+  return true
+}
+
+// Follow the note back to the attack of its chord. Compare phase in a
+// common reference frame, checking for rests, phase resets and renewed
+// energy. A neighboring onset alone must never pull a rolled chord early.
+function origin(x:Float32Array,n:Note,f:number,anchors:Note[],prior?:Note) {
+  const t=n.startTimeSeconds
+  const width=clamp(22/f,.084,.22),sample=probe(x,f,width)
+  const after=sample(t+.036),edge=sample(t),before=sample(t-.04)
+  if(after.share<.001 || before.share<.001 || after.amp>before.amp*1.45 ||
+     edge.amp<Math.min(before.amp,after.amp)*.7)return
+  const quick=probe(x,f,clamp(10/f,.042,.085))
+  const a=quick(t-.038),b=quick(t+.038)
+  if(b.amp>a.amp*1.56 || b.amp<a.amp*.6 || quick(t).amp<Math.min(a.amp,b.amp)*.68)return
+  const first=Math.max(t-1.65,prior?.startTimeSeconds??0)
+  if(prior && t-endOf(prior)<.035 && t-prior.startTimeSeconds>.25 && after.amp<before.amp*.68)return
+  const hop=.03,limit=t-.068
+  let last=after
+  for(let at=t+.036-hop;at>=first-.01;at-=hop){
+    const r=sample(at)
+    if(r.share<.00065 || last.amp>r.amp*1.5 || r.amp<after.amp*.14 ||
+      Math.abs(wrap(last.phase-r.phase))>tau*hop*f*.026)break
+    last=r
+    if(at>limit && (!prior || at>t-.035))continue
+    if(prior && at<=endOf(prior)+.015 && at>=prior.startTimeSeconds && t-endOf(prior)<1.25)
+      return prior
+    if(at>t-.08)continue
+    const j=lowerBound(anchors,at-width*.5)
+    const head=anchors[j]
+    if(!head || head.startTimeSeconds>at || head.startTimeSeconds<first ||
+       head.pitchMidi===n.pitchMidi || head.startTimeSeconds<(prior?endOf(prior):0))continue
+    const start=head.startTimeSeconds
+    const peak=sample(start+.42*width)
+    if(peak.share>.006 && peak.amp>after.amp*.6 && sample(start-.4*width).amp<peak.amp*.22 &&
+       sample(start+.018).amp>peak.amp*.28)return start
+  }
+}
+
+// Two cuts through a single slow attack can look like a pickup and
+// a second key. A real pickup has a valley, a change of phase or both.
+function oneRise(x:Signal,f:number,t:number,dt:number){
+  const band=probe(x,f,clamp(10/f,.045,.095))
+  if(dt<.035)return false
+  const step=Math.min(.015,dt*.18)
+  const center=band(t)
+  if(center.amp<Math.min(band(t-.025).amp,band(t+.025).amp)*.81)return false
+  let last=band(t-step*3),slope=0
+  if(last.share<.001)return false
+  for(let j=-2;j<=3;j++){
+    const r=band(t+step*j)
+    const shift=wrap(r.phase-last.phase)/(tau*step*f)
+    if(r.share<.001 || r.amp<last.amp*.77 || r.amp>last.amp*1.8 ||
+       Math.abs(shift)>.023 || (j>-2 && Math.abs(shift-slope)>.01))return false
+    last=r;slope=shift
+  }
+  return true
+}
+
+// Test a wider portion of the tone on both sides of a proposed strike.
+// This catches a detector waking up in the tail of a long decay.
+function ringing(x:Signal,f:number,t:number) {
+  const band=probe(x,f,clamp(24/f,.073,.22))
+  const hop=.027
+  let last=band(t-hop*4),low=last.amp
+  if(last.share<.001 || last.share>.45)return false
+  for(let j=-3;j<=3;j++){
+    const r=band(t+hop*j)
+    if(r.share<.0003 || r.amp>low*1.46 || r.amp<last.amp*.61 ||
+        Math.abs(wrap(r.phase-last.phase))>tau*hop*f*.022)return false
+    last=r;low=Math.min(low,r.amp)
+  }
+  return true
+}
+
+// An octave above the bass is ambiguous while both keys are down. Look
+// for the bass to release under a continuous upper note and its own second
+// partial. Do not infer missing keys from the chord name or voicing.
+function independentOctave(x:Float32Array,bass:Note,stop:number):Note|undefined{
+  const t=bass.startTimeSeconds,f=440*2**((bass.pitchMidi-69)/12)
+  const low=probe(x,f,.128),upper=probe(x,2*f,.105),partial=probe(x,4*f,.073)
+  const head=upper(t+.095)
+  if(head.share<.04 || upper(t-.05).amp>head.amp*.18 || head.amp<low(t+.095).amp*.48)return
+  for(const dt of [.095,.21]){
+    const r=upper(t+dt),s=partial(t+dt)
+    if(r.share<.038 || s.share<.00065 || s.amp<r.amp*.09 || s.amp>r.amp*.65)return
+  }
+  const end=endOf(bass),level=low(end-.105).amp
+  if(level<low(t+.095).amp*.04)return
+  const at=upper(end-.085),high=partial(end-.085)
+  if(at.share<.008 || high.amp<at.amp*.07)return
+  let released=false
+  for(let time=end-.04;time<end+.11;time+=.02){
+    const a=upper(time)
+    if(a.amp<at.amp*.38 || a.amp>at.amp*1.65 || partial(time).amp<high.amp*.4)return
+    if(low(time).amp<level*.16)released=true
+  }
+  if(!released)return
+  let until=end+.11
+  while(until<stop && upper(until).amp>at.amp*.25 && partial(until).amp>high.amp*.19)until+=.025
+  return {pitchMidi:bass.pitchMidi+12,startTimeSeconds:t,durationSeconds:Math.min(until,stop)-t,
+    amplitude:bass.amplitude*.7,confidence:.62,reason:'Recovered · independent octave sustain'}
+}
+
+function restoreOctaves(notes:Note[],pcm:Float32Array){
+  const sorted=notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+  const held=new Map<number,number>()
+  const additions:Note[]=[]
+  for(const n of sorted){
+    const p=n.pitchMidi,t=n.startTimeSeconds
+    held.set(p,endOf(n))
+    if(n.lead || p>=48 || n.durationSeconds<.38 || (held.get(p+12)??-Infinity)>t-.04)continue
+    const group:Note[]=[]
+    for(let j=lowerBound(sorted,t-.065);j<sorted.length && sorted[j].startTimeSeconds<=t+.065;j++){
+      const k=sorted[j]
+      if(!k.lead && k.pitchMidi>p && k.durationSeconds>.38)group.push(k)
+    }
+    if(group.length<2)continue
+    const stop=Math.min(t+3,pcm.length/22050,Math.max(...group.map(endOf)))
+    if(stop<endOf(n)+.15)continue
+    let occupied=false
+    for(let j=lowerBound(sorted,t-.065);j<sorted.length && sorted[j].startTimeSeconds<stop;j++){
+      if(sorted[j].pitchMidi===p+12){occupied=true;break}
+    }
+    if(occupied)continue
+    const upper=independentOctave(pcm,n,stop)
+    if(upper){additions.push(upper);held.set(p+12,endOf(upper))}
+  }
+  return sorted.concat(additions)
+}
+
+export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
+  const sorted=notes.slice().sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+  const out:Note[]=[],last=new Map<number,Note>()
+  for(const [i,n] of sorted.entries()){
+    const p=n.pitchMidi,t=n.startTimeSeconds,f=440*2**((p-69)/12)
+    const prev=last.get(p)
+    const confidence=n.confidence??1
+    if(!n.lead && confidence<.81 && f<100 && n.durationSeconds<.48 &&
+       thump(pcm,f,t) && (pcm===mix || thump(mix,f,t)) &&
+       sorted.slice(Math.max(0,i-12),i+10).some(k=>!k.lead && k.pitchMidi>p && k.pitchMidi<49 &&
+         k.durationSeconds>.32 && k.startTimeSeconds<t+.11 && endOf(k)>t+.15))continue
+    if(!n.lead && confidence<.83 && f<140 && n.durationSeconds>=.075 &&
+       !pitched(pcm,f,t,n.durationSeconds) && (pcm===mix || !pitched(mix,f,t,n.durationSeconds))){
+      // Retain missing fundamentals when two upper harmonics have
+      // matching attacks of their own, independent of a moving bass.
+      const partials=[2,3].every(h=>{
+        const sample=probe(pcm,f*h,clamp(20/(f*h),.065,.14))
+        const body=sample(t+.063)
+        return body.share>.009 && body.amp>sample(t-.05).amp*2 && pitched(pcm,h*f,t,n.durationSeconds)
+      })
+      if(!partials)continue
+    }
+    if(prev && !n.lead && !prev.lead && t-endOf(prev)<.018 && t-prev.startTimeSeconds<.16 &&
+       oneRise(pcm,f,t,t-prev.startTimeSeconds) &&
+       (pcm===mix || oneRise(mix,f,t,t-prev.startTimeSeconds))){
+      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+      prev.reason='Merged · single attack envelope'
+      continue
+    }
+    let note=n
+    if(!n.lead && confidence<.85 && t>.1 && f<680){
+      if(pcm!==mix){
+        const band=probe(mix,f,clamp(13/f,.055,.15))
+        const after=band(t+.046)
+        if(after.share>.004 && after.amp>band(t-.046).amp*2){
+          out.push(n)
+          last.set(p,n)
+          continue
+        }
+      }
+      const start=origin(pcm,n,f,sorted,prev)
+      if(typeof start==='number'){
+        note={...n,startTimeSeconds:start,durationSeconds:endOf(n)-start,reason:'Corrected · sustained chord entrance'}
+      }else if(start){
+        start.durationSeconds=Math.max(endOf(start),endOf(n))-start.startTimeSeconds
+        start.reason='Merged · no second attack'
+        continue
+      }else if(t>.15 && confidence<.68 && ringing(pcm,f,t) && (pcm===mix || ringing(mix,f,t)) &&
+         (!prev || t-endOf(prev)>.04)){
+        // A new tone can have its fundamental masked by an existing
+        // key. Give its second and third partials an independent vote.
+        const fresh=[2,3].some(h=>{
+          const band=probe(pcm,h*f,clamp(19/(h*f),.055,.13))
+          const tail=band(t+.05)
+          return tail.share>.001 && tail.amp>band(t-.05).amp*1.9
+        })
+        if(!fresh)continue
+      }
+    }
+    out.push(note)
+    last.set(p,note)
+  }
+  return restoreOctaves(out,pcm)
+}

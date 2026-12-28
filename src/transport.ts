@@ -65,6 +65,7 @@ export class Transport {
   fingers = false
   ear = false
   visualRevision = 0
+  clockRevision = 0
   colors = ['#bb66ff','#32dfff']
   effects = true
   loopRegion?: [number, number]
@@ -260,6 +261,7 @@ export class Transport {
   }
 
   private resumeClock(now: number) {
+    ++this.clockRevision
     this.anchor = now
     this.offset = this.time
     this.syncBacking()
@@ -329,6 +331,7 @@ export class Transport {
   }
 
   setSpeed(value: number) {
+    ++this.clockRevision
     this.snapshot()
     this.passes = 0
     this.speed = clamp(value, .25, 1.25)

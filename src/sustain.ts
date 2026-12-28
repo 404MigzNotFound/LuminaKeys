@@ -231,7 +231,7 @@ function lockedPartial(x:Float32Array,n:Note,parent:Note,multiple:number){
       if(upper){ux+=v*upper.x[j];uy+=v*upper.y[j]}
     }
     const base=Math.hypot(rx,ry),amp=Math.hypot(sx,sy)
-    if(base*base<width*power*.002 || amp<base*.008 || amp>base*.4 || base<.001)return false
+    if(base*base<width*power*.002 || amp<base*.008 || amp>base*.53 || base<.001)return false
     if(Math.hypot(ux,uy)>amp*.16)voiced++
     const angle=Math.atan2(sy,sx)-multiple*Math.atan2(ry,rx)
     if(!i){phase=angle;ratio=amp/base}
@@ -261,7 +261,7 @@ function filterPair(f:number,size:number){
 function overtone(x:Float32Array,n:Note,notes:Note[],i:number){
   if(n.lead || n.pitchMidi<55 || (n.confidence??1)>.73)return false
   let from=i
-  while(from && notes[from-1].startTimeSeconds>=n.startTimeSeconds-.045)from--
+  while(from && notes[from-1].startTimeSeconds>=n.startTimeSeconds-.074)from--
   for(let j=from;j<notes.length && notes[j].startTimeSeconds<=n.startTimeSeconds+.045;j++){
     const base=notes[j],d=n.pitchMidi-base.pitchMidi
     const harmonic=d===19?3:d===28?5:d===31?6:d===38?9:0

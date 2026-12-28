@@ -6,7 +6,8 @@ import {hann} from './window.ts'
 const rate=22050
 const freq=(key:number)=>440*2**((key-69)/12)
 const wrap=(angle:number)=>Math.atan2(Math.sin(angle),Math.cos(angle))
-function probe(x:Float32Array,f:number,width:number) {
+export function probe(x:Float32Array|Int16Array,f:number,width:number) {
+  const rate=x instanceof Int16Array?11025:22050
   const size=2*Math.round(width*rate/2),taper=hann(size)
   const omega=2*Math.PI*f/rate,c=2*Math.cos(omega)
   const sin=Math.sin(omega)

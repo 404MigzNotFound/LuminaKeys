@@ -16,6 +16,7 @@
     "prebuild": "node scripts/samples.mjs && node scripts/voice.mjs",
     "postbuild": "node scripts/offline.mjs",
     "benchmark": "node tests/benchmark.mjs",
+    "benchmark:frames": "node tests/frames.mjs",
     "benchmark:extended": "node tests/lab.mjs",
     "benchmark:endurance": "node tests/endurance.mjs"
   },

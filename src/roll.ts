@@ -1,5 +1,5 @@
 import { Scene, type RollState } from './rollScene.ts'
-import { DisplayClock } from './timing.ts'
+import { DisplayClock, rollMotion } from './timing.ts'
 import type { Transport } from './transport.ts'
 
 export { geometry } from './rollScene.ts'
@@ -18,6 +18,8 @@ export class Roll extends Scene {
   private sent?:Transport['targets']
   private sentTime=-1
   private lastSent=0
+  private revision=-1
+  private moving=false
   private steady?:PaintRequest
 
   override resize(force=false){
@@ -70,7 +72,11 @@ export class Roll extends Scene {
     // only resynchronize its clock, while input and seeks go immediately.
     const delta=t.time-this.sentTime
     const elapsed=stamp-this.lastSent
-    const coast=running && !changed && delta>0 && Math.abs(delta-speed*elapsed/1000)<(media?.026:.055)
+    const motion=running && !changed && this.revision===t.clockRevision
+      ? rollMotion(delta,elapsed,speed,media,this.moving) : 'reset'
+    const coast=motion!=='reset'
+    this.revision=t.clockRevision
+    this.moving=coast
     // A dynamic frame (input, wait, confirmation, or layout change)
     // must always be followed by a complete snapshot to clear it.
     const idle=running && !held.size && !trails.size && !confirmations.size
@@ -84,14 +90,16 @@ export class Roll extends Scene {
       old.layout[0]===this.w && old.layout[1]===this.h && old.layout[2]===this.ratio &&
       old.layout[3]===this.visible && old.layout[4]===this.first &&
       old.layout[5]===this.labels && old.layout[6]===this.motion
-    if(compact && elapsed<(media ? 16 : 26))return
+    if(compact && (motion==='hold' || elapsed<(media ? 16 : 26)))return
     const level=effects && this.motion ? t.level() : 0
-    this.sentTime=t.time
-    this.lastSent=stamp
+    if(motion!=='hold'){
+      this.sentTime=t.time
+      this.lastSent=stamp
+    }
     // A stable piano clock has audio queued ahead. Media can stall at
     // any instant, so only interpolate a couple of frames on that route.
     const horizon=media ? 50 : t.auto ? 650 : 350
-    const clock:ClockUpdate={stamp:performance.timeOrigin+stamp,time:t.time,level,coast,stop,horizon}
+    const clock:ClockUpdate={stamp:performance.timeOrigin+this.lastSent,time:this.sentTime,level,coast,stop,horizon}
     if(compact){
       this.worker.postMessage(clock)
       return

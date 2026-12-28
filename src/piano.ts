@@ -99,7 +99,7 @@ export class Piano implements Instrument {
   preloadSeconds(playing:boolean) {
     // On a larger cache decode the opening phrase while the score is
     // idle. Leave room for the attack layers on a small cache.
-    if(!playing) return this.small ? 1.2 : 4
+    if(!playing) return this.small ? 1.2 : 6
     // Expand only when sample delivery falls behind. Protect imminent
     // notes before speculative layers in the decoded bank.
     return this.small ? 1.92+Math.min(.8,this.reserve) : 3.6+this.reserve
@@ -134,17 +134,16 @@ export class Piano implements Instrument {
     this.ceiling.connect(getContext().rawContext.destination)
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
-    // A speculative warm set alone can evict the first chord on a constrained
-    // cache. Let the transport supply the exact opening layers on phones.
+    // A full bank of speculative long stereo layers competes with the
+    // opening phrase for decoder slots and forces collection during play.
+    // Keep a small spread for immediate manual input. The transport
+    // requests the actual dynamics and roots in score order.
     this.want('60-11')
-    if (!this.small) {
-      for (const p of [60, 45, 57, 63, 69, 72, 75, 48, 54, 51, 66, 42, 39, 36, 78, 84, 90, 96])
-        this.want(p + '-' + (p === 45 ? 11 : 8))
-    }
     // Give the first phrase priority over pedal clicks.
     queueMicrotask(() => {
       this.want('pedal-D')
       this.want('pedal-U')
+      if(!this.small)for(const p of [45,57,69,81])this.want(p+'-8')
     })
   }
 
@@ -184,8 +183,12 @@ export class Piano implements Instrument {
 
   private pending = new Set<string>()
   private pump() {
+    // Stagger releases and resonance while playback is active. One
+    // background decode leaves room for the next attack and avoids a
+    // burst of stereo buffer allocations at a chord change.
     const limit = this.small ? 2 : 4
     while (!this.closed && this.busy < limit && (this.upcoming.size || this.queued.size)) {
+      if(this.scheduled.size && this.busy>=(this.upcoming.size?2:1))break
       const queue = this.upcoming.size ? this.upcoming : this.queued
       const key = queue.values().next().value!
       queue.delete(key)

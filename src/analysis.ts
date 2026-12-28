@@ -1,3 +1,4 @@
+import { reviewAttacks } from './attacks.ts'
 import {chordEntrance} from './continuity.ts'
 import {hann} from './window.ts'
 import { sustain } from './sustain.ts'
@@ -283,7 +284,7 @@ function virtualBass(n:Note,notes:Note[],pcm:Float32Array,reference:Signal){
 export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[],reference:Signal=pcm) {
   const timing=alignment(raw,pulses)
   const ranked=sustain(settleDecay(cleaned,pcm,pulses,reference),pcm)
-  const result:Note[]=[]
+  const checked:Note[]=[]
   const byPitch=new Map<number,Note[]>()
   const prior=new Map<number,Note>()
   // Match by key rather than by a fixed number of intervening voices.
@@ -502,8 +503,9 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
         n.continuationOf=priorKey.startTimeSeconds
     }
     prior.set(n.pitchMidi,n)
-    result.push(n)
+    checked.push(n)
   }
+  const result=reviewAttacks(checked,pcm,reference)
   // Rare, quiet short strikes can be lost at the amplitude gate. Require
   // an isolated attack, a stable tone and a real release in both views.
   for(const n of result) {

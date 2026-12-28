@@ -2,9 +2,13 @@
 // decoded sample. Measure the leading silence once, retaining a 2 ms ramp.
 export function hammerStart(pcm:AudioBuffer) {
   const length=Math.min(pcm.length,Math.round(.13*pcm.sampleRate))
+  // Only read the attack. Exposing the entire decoded channel to JS
+  // can force the browser to copy it when a source acquires the buffer.
+  const head=typeof pcm.copyFromChannel==='function' ? new Float32Array(length) : undefined
   let first=length
   for(let c=0;c<pcm.numberOfChannels;c++){
-    const x=pcm.getChannelData(c)
+    if(head)pcm.copyFromChannel(head,c)
+    const x=head || pcm.getChannelData(c)
     let peak=0
     for(let i=0;i<length;i++) peak=Math.max(peak,Math.abs(x[i]))
     if (peak<.0001) continue
