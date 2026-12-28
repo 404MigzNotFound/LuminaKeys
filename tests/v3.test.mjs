@@ -7,7 +7,7 @@ import {pianoLine} from '../src/pianoLine.ts'
 import {endOf} from '../src/music.ts'
 import {Scheduler} from '../src/scheduler.ts'
 import {engine} from '../src/versions.ts'
-import {reconcile} from '../src/vocalCheck.ts'
+import {reconcile,checkRegister} from '../src/vocalCheck.ts'
 import {damperTail} from '../src/timing.ts'
 import {addLead} from '../src/lead.ts'
 
@@ -160,4 +160,28 @@ test('a cluster of slow polls builds reserve before a long frame blocks a chord'
     assert.equal(hits.length,3)
     assert.ok(hits.every(headroom=>headroom>.65))
   }finally{player.cancel()}
+})
+
+test('resolve a shared low period only with repeated harmonic evidence and no low fundamental',()=>{
+  for(const p of [64,69,73,76]){
+    const ghost=note(p-24,.1,.36,.35,.9)
+    const signal=(real=false,short=false)=>Float32Array.from({length:22050},(_,i)=>{
+      const t=i/22050
+      const a=t*2*Math.PI*440*2**((p-69)/12)
+      return (.45*Math.sin(a)+.29*Math.sin(2*a))*(short && t>.29 ? 0 : 1)+
+        .22*Math.sin(.75*a)+(real?.23*Math.sin(a*.25):0)
+    })
+    assert.equal(checkRegister(signal(),[ghost])[0].pitchMidi,p)
+    assert.equal(checkRegister(signal(true),[ghost])[0],ghost)
+    assert.equal(checkRegister(signal(false,true),[ghost])[0],ghost)
+  }
+})
+
+test('a ringing upper octave cannot validate a phantom pickup, but a new stroke can',()=>{
+  const early=note(60,.42,.09,.27,.34),arrival=note(60,.51,.42,.73,.83)
+  const upper=note(72,.16,.69,.36,.86)
+  const detect=(notes)=>verify([],[{...early},{...arrival}],audio(notes),[]).result.length
+  assert.equal(detect([upper,arrival]),1)
+  assert.equal(detect([upper,early,arrival]),2)
+  assert.equal(detect([{...upper,startTimeSeconds:.42},arrival]),2)
 })

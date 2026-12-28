@@ -22,6 +22,7 @@ try {
   await page.goto('http://127.0.0.1:4198/bench')
   const vocal=await page.evaluate(()=>window.vocalStudy())
   console.log('Vocal midpoint check',JSON.stringify(vocal))
+  assert.ok(vocal.checked>=.9*vocal.total,'Harmonic support in overlapping vocals')
   assert.ok(vocal.checked>vocal.tracker,'Independent voice model must improve the doubled residual')
   const cached=await page.evaluate(()=>window.cacheOrder())
   console.log('C5 cache under pressure',cached)

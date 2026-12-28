@@ -1,6 +1,14 @@
 # Lumina Keys audio audit
 
-## Musical Intelligence V3 · mixed v21 and direct v22
+## V3 playback update · mixed v23 and direct v22
+
+The roll now uses a fixed lane for each sounding note. Actual overlap determines shared space, so a neighbor entering or leaving the window cannot resize a bar in flight. The lower edge marks the attack and the upper edge follows the release, with a small gap for same-key repeats. The displayed notes come from the selected arrangement. No reference-video notes are embedded.
+
+On supported browsers the roll runs in a dedicated worker and interpolates between updates from the playback clock. Pause, seek and practice gates stop interpolation. Devices without worker canvas support use the same drawing code locally. CPU throttling is an emulation. Display load and hardware can still affect frame timing.
+
+In the existing generated 20-note study, the tracker alone matched 10 vocal midpoints. The checked path matched 20, up from 15 on the initial V3 release. The updated checks look for sustained harmonic support and distinguish an older ringing octave from a fresh pickup. This study was used during development. Its result is limited to that mixture and does not measure the accuracy of a recording without a verified reference score.
+
+## Initial Musical Intelligence V3 · mixed v21 and direct v22
 
 V3 compares with [V2 on main](https://github.com/404MigzNotFound/LuminaKeys/commit/a8b9e6448e375b9251ec151993e25d1b99ae218c). The same 13 generated studies ran in Chromium with WebGL disabled. They are development and regression material, including the previously published transfer set. They do not establish accuracy on an unseen commercial mix.
 

@@ -280,7 +280,7 @@ function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number
     if(span<.18 || span>1.35 || Math.min(Math.abs(a.pitchMidi-middle),Math.abs(b.pitchMidi-middle))>7) continue
     let current=0,first=0,count=0,power=0
     function emit() {
-      if(!current || count<4) return
+      if(!current || count<4 || (Math.abs(current-middle)>7 && count<7)) return
       const from=first/rate,until=Math.min(b.startTimeSeconds,(first+(count-1)*step+width)/rate)
       if((current===a.pitchMidi && from-start<.07) || (current===b.pitchMidi && b.startTimeSeconds-until<.07)) return
       const strength=power/count/strong
@@ -309,11 +309,16 @@ function harmonicGaps(line:VocalTone[],x:Float32Array,floor:number,strong:number
       }
       let pitch=0,best=.075
       if(rms>Math.max(floor*2,strong*.17)) {
-        for(let p=Math.max(42,middle-7);p<=Math.min(79,middle+7);p++) {
+        // A doubled passage can bias the global register downward.
+        // Just outside its range follow the local phrase, but demand
+        // a longer, clearer fundamental and a matching overtone.
+        for(let p=Math.max(42,middle-12);p<=Math.min(79,middle+12);p++) {
+          const outside=Math.abs(p-middle)>7
+          if(outside && Math.min(Math.abs(p-a.pitchMidi),Math.abs(p-b.pitchMidi))>4)continue
           const base=energy(p)
-          if(base<.028) continue
+          if(base<(outside?.16:.028)) continue
           const partial=Math.max(energy(p+12),energy(p+19.02))
-          if(partial<.034) continue
+          if(partial<(outside?.09:.034)) continue
           const score=Math.sqrt(base*partial)/(1+.04*Math.abs(p-middle))
           if(score>best) {pitch=p;best=score}
         }

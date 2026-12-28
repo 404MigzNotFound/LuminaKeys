@@ -2,7 +2,7 @@
 // per event keep the second pass bounded on long recordings.
 import * as tf from '@tensorflow/tfjs'
 import {configureWasm} from './wasm.ts'
-import {centers,reconcile,type Estimate} from './vocalCheck.ts'
+import {centers,reconcile,checkRegister,type Estimate} from './vocalCheck.ts'
 import type {VocalTone} from './pianoLine.ts'
 
 function estimate(row:Float32Array):Estimate {
@@ -75,6 +75,6 @@ export async function checkVocalPitch(x:Float32Array,line:VocalTone[],url:string
       })
       for(let i=0;i<count;i++) result.push(estimate(scores.subarray(360*i,360*(i+1))))
     }
-    return reconcile(line,result)
+    return checkRegister(x,reconcile(line,result))
   }finally{tf.engine().endScope()}
 }

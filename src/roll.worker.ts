@@ -1,0 +1,57 @@
+import { RollClock } from './timing.ts'
+import { Scene, type RollState } from './rollScene.ts'
+import type { PaintRequest } from './roll.ts'
+import font from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url'
+
+let scene:Scene
+let frame=0
+let score:PaintRequest['score']
+let request:PaintRequest
+let state:RollState
+const lastKeys=new Set<number>()
+let repaint=false
+let origin=0
+const cursor=new RollClock()
+
+// Use the window clock for gestures and the audio cursor for note travel.
+// A seek, frozen clock or Wait gate resets the prediction immediately.
+function draw(frameTime:number){
+  frame=0
+  const {layout,stamp,time,level,coast,stop}=request
+  const now=performance.timeOrigin+frameTime
+  const age=Math.max(0,now-stamp)
+  const position=cursor.position(now,stamp,time,state.speed,stop,coast)
+  const [w,h,r,visible,first,labels,motion]=layout
+  scene.layout(w,h,r,visible,first,labels,motion,repaint)
+  repaint=false
+  scene.paint(state,now-origin,position,level)
+  const keys=scene.activeKeys
+  let changed=keys.size!==lastKeys.size
+  if(!changed)for(const p of keys)if(!lastKeys.has(p)){changed=true;break}
+  if(changed){
+    lastKeys.clear()
+    for(const p of keys)lastKeys.add(p)
+    self.postMessage({keys:[...keys]})
+  }
+  const moving=state.playing && !state.pending.size && age<350
+  if(moving || scene.animating(state,now-origin))frame=requestAnimationFrame(draw)
+}
+
+self.onmessage=({data}:MessageEvent<PaintRequest|{surface:OffscreenCanvas,origin:number}>)=>{
+  if('surface' in data){
+    origin=data.origin
+    scene=new Scene(data.surface)
+    const face=new FontFace('Geist Variable','url('+font+')',{weight:'100 900'})
+    face.load().then(loaded=>{
+      if('fonts' in self)(self.fonts as FontFaceSet).add(loaded)
+      repaint=true
+      if(request && !frame)frame=requestAnimationFrame(draw)
+    }).catch(()=>{})
+    return
+  }
+  score=data.score??score
+  if(!score)return
+  request=data
+  state={...score,...data.state}
+  if(!frame)frame=requestAnimationFrame(draw)
+}

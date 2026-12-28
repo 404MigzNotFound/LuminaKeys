@@ -257,8 +257,24 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
     const width=Math.min(next.startTimeSeconds-t-.012,n.durationSeconds,.092)
     if(width<.044)continue
     const first=band(pcm,p,t,width),body=band(pcm,p,next.startTimeSeconds,.085)
-    if(body.share>.035 && first.power<body.power*.009 && first.share<.003 &&
-       band(reference,p,t,width).share<.004 && band(pcm,p+12,t,width).share<.01)early.add(n)
+    if(body.share<.035 || first.power>=body.power*.012 || first.share>=.006)continue
+    const mix=band(reference,p,t,width)
+    if(mix.share>=.004)continue
+    const octave=band(pcm,p+12,t,width)
+    if(first.power<body.power*.009 && first.share<.003 && octave.share<.01){
+      early.add(n)
+      continue
+    }
+    // A pre-existing upper octave can mask a model pre-echo. Its
+    // continuing decay is not a new pickup. Confirm the onset contrast
+    // in the unseparated mix and retain any independently rising partial.
+    if(t<width || octave.share<.01 || body.share<.055 || next.startTimeSeconds-t>.13)continue
+    const priorOctave=band(pcm,p+12,t-width,width)
+    const attack=band(reference,p,next.startTimeSeconds,.085)
+    if(attack.share>.04 && mix.power<attack.power*.012 &&
+       octave.power<priorOctave.power*1.65 && priorOctave.share>.02 &&
+       band(reference,p+12,t,width).power<band(reference,p+12,t-width,width).power*1.65)
+      early.add(n)
   }
   let pulse=0
   for(let i=0;i<ranked.length;i++){

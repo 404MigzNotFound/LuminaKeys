@@ -1,6 +1,6 @@
 import { Compressor, Frequency, Gain, Panner, PolySynth, Reverb, Sampler, Synth, getContext, start } from 'tone'
 import { advanceAttack, compressorDelay, outputDelay, damperTail } from './timing.ts'
-import { ceilingCurve, hammerStart, trimLeadIn } from './trim.ts'
+import { ceilingCurve, hammerStart } from './trim.ts'
 import { limitedMemory } from './device.ts'
 import { clamp, endOf, type Note } from './music.ts'
 import type { Instrument } from './transport.ts'
@@ -21,7 +21,7 @@ interface Entry {
   layer: number
   bytes: number
   pan: Panner
-  sample: Sampler
+  sample?: Sampler
   last: number
   busyUntil: number
 }
@@ -87,10 +87,12 @@ export class Piano implements Instrument {
   readonly scheduleAhead = this.small ? { min:.64, max:1.02 } : { min:.68, max:1.28 }
   private reserve=0
   preloadSeconds(playing:boolean) {
-    if(!playing) return this.small ? .4 : 1.8
+    // On a larger cache decode the opening phrase while the score is
+    // idle. Leave room for the attack layers on a small cache.
+    if(!playing) return this.small ? .4 : 4
     // Expand only when sample delivery falls behind. Earlier queued notes
     // retain eviction priority under the same decoded-byte budget.
-    return this.small ? 1.62+Math.min(.8,this.reserve) : 2.5+this.reserve
+    return this.small ? 1.62+Math.min(.8,this.reserve) : 3.6+this.reserve
   }
   private fallback = new PolySynth(Synth, {
     oscillator: { type: 'custom', partials: [1, .42, .18, .08, .035] },
@@ -211,7 +213,8 @@ export class Piano implements Instrument {
     if (!response.ok) throw new Error('Sample missing')
     const decoded = await getContext().decodeAudioData(await response.arrayBuffer())
     if (this.closed || signal.aborted) return
-    const skip = trimLeadIn(decoded)
+    const onset=hammerStart(decoded)
+    const skip=Math.max(0,onset-Math.round(.002*decoded.sampleRate))
     let pcm = decoded
     const length=Math.min(decoded.length-skip,Math.ceil(seconds*decoded.sampleRate))
     if (skip || length<decoded.length) {
@@ -223,11 +226,16 @@ export class Piano implements Instrument {
     const layer = Number(a) ? Number(b) : 0
     const root = layer ? Number(a) : Number(b) || 60
     const pan = new Panner({ pan:clamp((root - 63) / 112, -.27, .27), channelCount:2 }).connect(this.room)
-    const sample = new Sampler({ urls: { [root]: pcm }, attack: .001, release: root < 55 ? .52 : .33,
-        curve: 'exponential' }).connect(pan)
-    const hammer=layer ? Math.max(0,hammerStart(decoded)-skip)/pcm.sampleRate : 0
+    const hammer=layer ? Math.max(0,onset-skip)/pcm.sampleRate : 0
     return {pcm,hammer,root,layer,bytes:pcm.length*pcm.numberOfChannels*4,
-      sample,pan,last:performance.now(),busyUntil:0}
+      pan,last:performance.now(),busyUntil:0}
+  }
+
+  // Scheduled playback already owns its source and envelope. Create the
+  // interactive sampler only for layers actually played by the user.
+  private manualLayer(e:Entry){
+    return e.sample??=new Sampler({urls:{[e.root]:e.pcm},attack:.001,
+      release:e.root<55?.52:.33,curve:'exponential'}).connect(e.pan)
   }
 
   private trimTimer?:ReturnType<typeof setTimeout>
@@ -265,7 +273,7 @@ export class Piano implements Instrument {
   }
 
   private free(e: Entry) {
-    e.sample.dispose()
+    e.sample?.dispose()
     e.pan.dispose()
   }
 
@@ -420,7 +428,7 @@ export class Piano implements Instrument {
     if (!e) return
     const target = pitch ?? e.root
     e.busyUntil = Math.max(e.busyUntil,when+e.pcm.duration*2**((e.root-target)/12)+.05)
-    if (manual) e.sample.triggerAttack(hz(target),when,gain)
+    if (manual) this.manualLayer(e).triggerAttack(hz(target),when,gain)
     else this.queue(e,target,when,gain)
   }
 
@@ -476,7 +484,7 @@ export class Piano implements Instrument {
     const play = (e:Entry|undefined, amount:number) => {
       if (e) { e.last=performance.now(); voice.entries.push(e) }
       if (manual) {
-        if (e) e.sample.release=tail
+        if (e) this.manualLayer(e).release=tail
         const player=e?.sample ?? this.fallback
         player.triggerAttack(hz(m),when,amount)
       } else {
@@ -522,7 +530,7 @@ export class Piano implements Instrument {
     const tail=steal ? .009 : damperTail(v.tail,v.pitch,depth,when-v.start)
     for (const e of v.entries) {
       e.busyUntil=Math.max(e.busyUntil,when+Math.max(tail,v.tail+depth*.14)+.08)
-      if (v.manual) e.sample.triggerRelease(hz(v.pitch),when+(steal?0:depth*.14))
+      if (v.manual) e.sample?.triggerRelease(hz(v.pitch),when+(steal?0:depth*.14))
     }
     if (v.manual && !v.entries.length) this.fallback.triggerRelease(hz(v.pitch),when)
     for (const stop of v.stops) stop(Math.max(this.clock(),when-this.graphDelay),tail)

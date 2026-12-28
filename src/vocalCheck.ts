@@ -32,3 +32,55 @@ export function reconcile(line:VocalTone[],evidence:Estimate[]){
       reason:'Corrected · corroborated vocal pitch'}
   })
 }
+
+// A loud harmony can produce a shared period below either singer. Check
+// the original 22.05 kHz residual before accepting such a low estimate.
+// Use three independent windows and require a fundamental plus its own
+// overtone. The pitch of a real low vowel wins over octave reinforcement.
+export function checkRegister(x:Float32Array,line:VocalTone[]){
+  const rate=22050
+  const width=1764
+  const taper=Float32Array.from({length:width},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/width))
+  const window=new Float32Array(width)
+  const partial=(key:number)=>{
+    const c=2*Math.cos(2*Math.PI*440*2**((key-69)/12)/rate)
+    let a=0,b=0
+    for(let j=0;j<width;j++){
+      const z=window[j]+c*a-b
+      b=a;a=z
+    }
+    return a*a+b*b-a*b*c
+  }
+  return line.map(n=>{
+    const p=n.pitchMidi
+    if(p>64 || n.durationSeconds<.24 || (n.confidence??0)<.68)return n
+    let winner=0
+    for(const f of [.2,.5,.8]){
+      const start=Math.round((n.startTimeSeconds+f*n.durationSeconds)*rate)-width/2
+      if(start<0 || start+width>x.length)return n
+      let total=0
+      for(let j=0;j<width;j++){
+        const y=window[j]=x[start+j]*taper[j]
+        total+=y*y
+      }
+      if(total<1e-5)return n
+      const scale=3/(total*width)
+      const share=(pitch:number)=>Math.max(partial(pitch),partial(pitch-.24),partial(pitch+.24))*scale
+      if(share(p)>.012)return n
+      let best=.12,key=0
+      for(const d of [12,19,24]){
+        const q=p+d
+        if(q>84)break
+        const fundamental=share(q)
+        if(fundamental<.20)continue
+        const second=share(q+12)
+        if(second<.035)continue
+        const strength=Math.sqrt(fundamental*second)
+        if(strength>best){best=strength;key=q}
+      }
+      if(!key || (winner && key!==winner))return n
+      winner=key
+    }
+    return {...n,pitchMidi:winner,center:winner,reason:'Corrected · sustained harmonic evidence'}
+  })
+}

@@ -72,3 +72,23 @@ export function damperTail(base:number,key:number,depth:number,held:number){
   const weight=.55+.25*clamp((76-key)/40,0,1)+.16*clamp(held/.55,0,1)
   return base*(1+lift*lift*weight)
 }
+
+// Convert sparse audio positions into smooth frame positions. A paused
+// transport, seek or loop boundary overrides the short interpolation.
+export class RollClock {
+  private at=-Infinity
+  private last=0
+  position(now:number,stamp:number,time:number,speed:number,stop:number,running:boolean){
+    const dt=now-this.at
+    const age=clamp(now-stamp,0,350)
+    const aim=time+(running?(age+clamp(dt/2,0,8))*speed/1000:0)
+    const step=this.last+Math.max(0,dt)*speed/1000
+    const drift=aim-step
+    // Correct sub-frame audio clock quantization over several images.
+    // Keep the displayed leading edge moving in the same direction.
+    const smooth=running && dt>=0 && dt<50 && age<350 && Math.abs(drift)<.027*speed
+    this.last=Math.min(stop,smooth?Math.max(this.last,step+drift*.25):aim)
+    this.at=now
+    return this.last
+  }
+}

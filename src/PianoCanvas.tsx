@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { Roll } from './roll.ts'
 import { clamp, isBlack } from './music.ts'
@@ -17,10 +17,11 @@ interface Props {
 // when the viewport and the practice prompt have stopped changing.
 export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpdate }:Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const [local,setLocal]=useState(false)
   const roll = useRef<Roll | null>(null)
   useEffect(() => {
     const element=canvas.current!
-    const view=roll.current=new Roll(element)
+    const view=roll.current=new Roll(element,local,()=>setLocal(true))
     let frame=0, lastUI=-Infinity, dirty=true, expiry=0, gradeAt=-1
     const redraw = (now:number) => {
       frame=0
@@ -60,15 +61,16 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
       t.wake=()=>{}
       roll.current=null
       observer.disconnect()
+      view.dispose()
       cancelAnimationFrame(frame)
       window.clearTimeout(expiry)
       t.clearHands('pointer:')
     }
-  },[t,onUpdate])
+  },[t,onUpdate,local])
   useEffect(()=>{
     roll.current?.setRange(visible,first,labels)
     t.wake()
-  },[t,visible,first,labels,t.visualRevision,t.song,t.listening])
+  },[t,visible,first,labels,t.visualRevision,t.song,t.listening,local])
 
   function input(event:PointerEvent<HTMLCanvasElement>) {
     const el=event.currentTarget
@@ -93,7 +95,7 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
     }
   }
   const up=(e:PointerEvent<HTMLCanvasElement>)=>t.release('pointer:'+e.pointerId)
-  return <canvas className="absolute inset-0 h-full w-full touch-none" ref={canvas}
+  return <canvas key={String(local)} className="absolute inset-0 h-full w-full touch-none" ref={canvas}
     aria-label={visible===36?'61-key piano, C2 to C7. Use the keyboard shortcuts button for computer controls.':
       'Focused piano. Use the lower and higher key buttons to move across the keyboard.'}
     onPointerDown={input} onPointerMove={input} onPointerUp={up} onLostPointerCapture={up}
