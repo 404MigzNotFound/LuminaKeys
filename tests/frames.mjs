@@ -93,6 +93,7 @@ async function fullPass(page,roll,profile,button,mobile,pass){
   const before=await metrics()
   await page.evaluate(()=>{
     window.taps.length=0
+    window.lateReports=[]
     window.long=[]
     window.times=[]
     const poll=time=>{
@@ -111,10 +112,10 @@ async function fullPass(page,roll,profile,button,mobile,pass){
   await button('Pause').waitFor()
   await button('Play').waitFor({timeout:(duration*1.25+15)*1000})
   const after=await metrics()
-  const {times,long,taps}=await page.evaluate(()=>{
+  const {times,long,taps,lateReports}=await page.evaluate(()=>{
     cancelAnimationFrame(window.frame)
     window.observer.disconnect()
-    return {times:window.times,long:window.long,taps:window.taps}
+    return {times:window.times,long:window.long,taps:window.taps,lateReports:window.lateReports}
   })
   await roll.evaluate(duration=>new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>reject(Error('Missing final paint')),5000)
@@ -143,7 +144,7 @@ async function fullPass(page,roll,profile,button,mobile,pass){
   console.log(JSON.stringify(info))
   await mkdir('test-results',{recursive:true})
   await writeFile('test-results/frames-'+(mobile?'phone':'desktop')+'-'+pass+'.json',
-    JSON.stringify({info,long,worker:anomalies(frames,true),window:anomalies(ui,false)}))
+    JSON.stringify({info,long,lateReports,windowStart:times[0][0],worker:anomalies(frames,true),window:anomalies(ui,false)}))
   const target=m=>m.fps>=59.9 && m.p95<=17 && m.p99<=18 && !m.late
   if(!target(draws) || !target(callbacks) || draws.jumps || long.length || info.lateStarts ||
       paints[end][2]-paints[first][2]<duration*.95 || draws.p95Jitter>=4)failures.push(info)
@@ -159,7 +160,14 @@ try{
       window.taps=[]
       const start=AudioBufferSourceNode.prototype.start
       AudioBufferSourceNode.prototype.start=function(when,...args){
-        if(this.buffer?.duration>3)window.taps.push(when-this.context.currentTime)
+        if(this.buffer?.duration>3){
+          const clock=this.context.currentTime
+          const lead=when-clock
+          window.taps.push(lead)
+          if(lead<=0 && window.lateReports)window.lateReports.push({
+            source:window.taps.length,at:performance.now(),when,clock,offset:args[0]??0
+          })
+        }
         return start.call(this,when,...args)
       }
     })

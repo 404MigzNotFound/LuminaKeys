@@ -1,5 +1,218 @@
 # Lumina Keys audio audit
 
+## Rechecking held notes, bass and backing voices · mixed v33 and direct v32
+
+The reference for this round is [1e4eec0](https://github.com/404MigzNotFound/LuminaKeys/commit/1e4eec0720cb46592de4b0c8d1c6e46ebc22a1f0). A fresh Chromium run of that version gave 47 extra detections on the 13 historical studies, one fewer than the published 48. All comparisons in this section use the fresh result. The archived measurements below retain their original numbers.
+
+### What changed between runs
+
+| Problem | Evidence and intervention | Result and remaining risk |
+| --- | --- | --- |
+| Missing harmonized attacks | The vocal guide followed one pitch while separation removed a moving second voice. Require two rising partials, consistent phase movement, a measured release and no overlapping key in the original mix. | On the quiet pop study, 23 matches became 25 with one extra, then 25 with none after the bass checks. Alternating or straight-toned singers can still be missed. |
+| Artificial bass, delayed repeats and tails | Compare the original and analysis signals for an actual low fundamental, a competing sustained bass and two upper tones. For a new bass attack require a valley, phase reset and stable tone on both sides. Require phase and envelope agreement before rejecting harmonics or joining a decay. | The triplet study went from 33 hits, five extras and one miss to 34 hits, four extras and no misses. An independent octave release or a fresh short attack can veto suppression. |
+| A correct vocal note changed a chord name | Including the new harmony before chord analysis reduced correct labels from 24 to 23 of 31. Analyze the instrumental bed first. | 24 of 31 labels correct again. The initial combined build reached 348 matches, 43 extras and eight misses. |
+| A bass entrance split a held inner voice | Energy at the shared frequency changed abruptly. A second or third upper partial sometimes continued at a steady tuning and falling level. Check for another key that could supply it, a real gap and a reset in either signal. | The triplet study kept all 34 hits and fell to two extras. An early version added a spurious attack to a syncopated study. Restricting the extra check on already continuous fundamentals to separated audio restored the original result. |
+| Natural Piano cut off a pedal tone or put a held stretch in one hand | Check sustained support against the full voicing, retain the lower key under a passing upper voice and move eligible inner attacks between hands. Keep manual choices and original detections. | 321 to 329 matches and 30 to 28 extras on the historical set. The reach check is local. Some stretches remain. |
+| Range control caused layout on playback | A 50-update test triggered 50 layouts. Removing the native thumb broke seeking, so that experiment was discarded. Containing the invisible native control between gestures kept the pointer mapping and required one layout in that test. | In the full desktop run the layout count fell from 2,410 to 167. The roll reuses its lane geometry with the existing artwork. No change to canvas resolution, animation density or effects. |
+| Audio and video stalled under contention | A 6× desktop pass with other workloads active recorded a 1,049.9 ms window gap and ten nonpositive sample leads. A burst of slow polls now retains the instrument's existing maximum scheduling reserve for four seconds. Expensive chord dispatch yields only with more than 300 ms available and after making progress. | A deterministic 1.05 s stall after two slower polls previously caught both keys unqueued. Both now have over 900 ms lead in that test. Actual browser results follow below. |
+| Timing probe saw a key from the preceding slow trial | At 0.30× an already lit key produced a false −500.63 ms contact. Start from a paused redraw and require the old key to clear. | A stuck key still fails. This measures highlight notification on the window clock and can include worker message latency. |
+| Concurrent benchmarks replaced worker assets | A second build cleared the first study’s output mid-run. Give each benchmark its own temporary directory. Stream long generated WAVs over loopback to avoid expanding a half-hour fixture into a single browser automation message. | Check the per-study JSON in the ignored results directory. Only generated media goes through the fixture server. |
+
+### MIDI-verified material
+
+Each generated study round-trips its score through MIDI and verifies pitch, channel, count, onset and release within 2 ms. Audio processing used headless Chromium with WebGL disabled. Each detection can satisfy one reference note of the same pitch within 90 ms or, separately, 50 ms. Substitutions contribute one false positive and one false negative. TP, FP, FN, precision, recall, macro and worst use 90 ms. Pooled F1 uses event totals, macro F1 weights studies equally and worst F1 is the minimum per study. The melody and bass rows use their own reference subsets.
+
+| Voice | TP | FP | FN | Precision | Recall | F1 | 50 ms F1 | Macro F1 | Worst F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full before | 341 | 47 | 15 | 87.89% | 95.79% | 91.67% | 89.52% | 91.39% | 82.14% |
+| Full after | 348 | 41 | 8 | 89.46% | 97.75% | 93.42% | 91.28% | 93.22% | 82.14% |
+| Natural before | 321 | 30 | 35 | 91.45% | 90.17% | 90.81% | 88.54% | 90.21% | 80.95% |
+| Natural after | 329 | 28 | 27 | 92.16% | 92.42% | 92.29% | 90.04% | 91.81% | 83.02% |
+| Melody before | 164 | 1 | 11 | 99.39% | 93.71% | 96.47% | 95.88% | 97.46% | 85.71% |
+| Melody after | 164 | 1 | 11 | 99.39% | 93.71% | 96.47% | 95.88% | 97.46% | 85.71% |
+| Bass before | 68 | 13 | 2 | 83.95% | 97.14% | 90.07% | 83.44% | 90.25% | 50.00% |
+| Bass after | 69 | 11 | 1 | 86.25% | 98.57% | 92.00% | 85.33% | 92.85% | 61.54% |
+
+The genre column groups fixtures by sound source. Each row uses the same MIDI verification and timing windows.
+
+| Genre | TP | FP | FN | Precision | Recall | F1 | 50 ms F1 | Macro F1 | Worst F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Piano | 63 | 14 | 2 | 81.82% | 96.92% | 88.73% | 85.92% | 89.05% | 86.67% |
+| Guitar | 58 | 2 | 1 | 96.67% | 98.31% | 97.48% | 97.48% | 97.27% | 94.55% |
+| Electronic | 101 | 6 | 0 | 94.39% | 100.00% | 97.12% | 96.15% | 97.14% | 94.29% |
+| Vocals | 77 | 2 | 3 | 97.47% | 96.25% | 96.86% | 96.86% | 97.10% | 93.33% |
+| Strings | 49 | 17 | 2 | 74.24% | 96.08% | 83.76% | 75.21% | 83.69% | 82.14% |
+
+| Study | 90 ms F1 | 50 ms F1 | FP | FN | Onset ms | Duration ms | Beat ms | Tempo error BPM | Runtime s | Heap MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rubato | 92.68% | 92.68% | 3 | 0 | 7.87 | 427.89 | 95.51 | 6.00 | 3.27 | 8 |
+| swing-jazz | 100.00% | 100.00% | 0 | 0 | 4.12 | 239.51 | 4.52 | 3.00 | 3.28 | 9.7 |
+| triplets | 97.14% | 94.29% | 2 | 0 | 5.06 | 52.76 | 6.13 | 3.00 | 3.13 | 10.2 |
+| quiet-pop | 100.00% | 100.00% | 0 | 0 | 7.69 | 79.46 | 7.51 | 2.00 | 16.55 | 15.1 |
+| concert | 87.80% | 82.93% | 4 | 1 | 10.58 | 391.27 | 8.34 | 0.00 | 2.37 | 15.4 |
+| soul | 97.96% | 97.96% | 0 | 1 | 6.57 | 29.96 | 5.7 | 2.00 | 11.53 | 21.2 |
+| chamber | 82.14% | 64.29% | 9 | 1 | 23.69 | 76.47 | 14.17 | 7.00 | 3.09 | 20.5 |
+| syncopated | 100.00% | 100.00% | 0 | 0 | 4.79 | 23.42 | 5.16 | 5.00 | 2.89 | 22 |
+| pedal-study | 86.67% | 83.33% | 7 | 1 | 8.35 | 230.03 | 4.14 | 1.00 | 4.28 | 23.8 |
+| bowed-duet | 85.25% | 85.25% | 8 | 1 | 18.67 | 92.53 | 30.47 | 9.00 | 2.85 | 24.7 |
+| plucked | 94.55% | 94.55% | 2 | 1 | 5.12 | 91.13 | 2.47 | 1.00 | 2.75 | 25.1 |
+| vowel-pairs | 93.33% | 93.33% | 2 | 2 | 7.23 | 35.74 | 157.15 | 8.00 | 12.33 | 28.8 |
+| broken-beat | 94.29% | 94.29% | 4 | 0 | 4.23 | 35.45 | 7.11 | 8.00 | 1.75 | 9.4 |
+| broken-sixths | 86.21% | 86.21% | 5 | 3 | 8.11 | 115.4 | 6.21 | 0.00 | 7.15 | 8.3 |
+| low-vowels | 84.85% | 84.85% | 7 | 3 | 7.89 | 104.31 | 53.42 | 0.00 | 18.68 | 13.6 |
+| modulating-strings | 87.50% | 81.25% | 8 | 0 | 23.05 | 33.3 | 19.6 | 2.00 | 5.71 | 8.7 |
+| offbeat-rock | 98.25% | 94.74% | 1 | 0 | 28.05 | 104.25 | 213.91 | 64.00 | 6.50 | 9.3 |
+| high-vowels | 84.06% | 84.06% | 9 | 2 | 6.83 | 44.46 | 8.58 | 0.00 | 18.20 | 15.8 |
+| electric-pickup | 94.92% | 94.92% | 3 | 0 | 6.09 | 56.11 | 34.71 | 2.00 | 4.44 | 17.1 |
+
+| Voice | TP | FP | FN | Precision | Recall | F1 | 50 ms F1 | Macro F1 | Worst F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Validation full | 53 | 12 | 6 | 81.54% | 89.83% | 85.48% | 85.48% | 85.53% | 84.85% |
+| Validation Natural | 53 | 9 | 6 | 85.48% | 89.83% | 87.60% | 87.60% | 87.61% | 87.50% |
+| Validation melody | 26 | 0 | 0 | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% |
+| Validation bass | 12 | 7 | 0 | 63.16% | 100.00% | 77.42% | 77.42% | 78.15% | 70.59% |
+| Independent full | 113 | 21 | 2 | 84.33% | 98.26% | 90.76% | 88.35% | 91.18% | 84.06% |
+| Independent Natural | 109 | 15 | 6 | 87.90% | 94.78% | 91.21% | 88.70% | 91.46% | 82.54% |
+| Independent melody | 52 | 0 | 0 | 100.00% | 100.00% | 100.00% | 98.08% | 100.00% | 100.00% |
+| Independent bass | 24 | 8 | 0 | 75.00% | 100.00% | 85.71% | 85.71% | 87.15% | 70.59% |
+
+The first 13 titles are the published regression material, with 356 reference notes. The next two form the new validation set. The last four form a separate independent partition with new phrases. Its first evaluation was kept out of parameter selection. These sets share synthesis and decoding code. A final confirmation run on the independent set reproduced 113 matches, 21 extras and two misses. They are a limited check on generalization. The high and low voices are synthetic. No claim is made for every genre, live singer, microphone, recording or mix.
+
+Historical full-score onset MAE changed from 8.31 to 8.27 ms and duration MAE from 130.57 to 123.04 ms. Natural duration MAE fell from 124.09 to 113.01 ms and bass duration MAE from 75.76 to 62.93 ms. The full score had 14 fragmentation flags and five near-repeat flags, previously 15 and seven. At 90 ms there were no octave substitutions on this material. At 50 ms there were three. The chamber study remained the weakest full score at both tolerances. Long piano releases, beat tracking and dense upper voices remain open problems.
+
+Beat error is mean distance to the closest detected beat. Tempo error compares global BPM. Runtime sums per-file analysis times. Sampled JS heap excludes unobserved peaks, native audio, GPU and worker allocations. The historical run measured 49.46 seconds and 22 MiB before, 70.09 seconds and 28.8 MiB after, with different concurrent workloads. This is insufficient to attribute a processing-speed change. Validation labels were correct for three of six chords. Independent labels were correct for nine of 12. The independent set had 115 reference notes and scored 90.76% full F1, with 21 false positives and two misses. Its average beat error was 69.2 ms and its mean absolute tempo error was 17 BPM.
+
+The engine still uses local Basic Pitch, CREPE Tiny and Spleeter. The tested alternatives were signal checks at multiple time scales and cross-checking recovered pitches in the original audio. [Harmonic summation](https://labrosa.ee.columbia.edu/~dpwe/papers/Klap06-multif0.pdf) and [TranskunWeb](https://github.com/manh9011/TranskunWeb) were considered. No replacement neural model completed a matched on-device comparison, so none was adopted. Instrument families in the table identify test sounds. They do not imply a separate trained model for every instrument.
+
+### Playback, timing and private comparison
+
+The software checks ran in Playwright on Linux using headless Chromium, CPU throttling through the page CDP session and software rendering. Desktop used 1280 × 800 at DPR 1. Mobile used touch emulation at 390 × 844 and DPR 2. These runs cannot establish native phone, GPU or physical speaker performance. A page throttle does not guarantee exactly 6× slower execution on every browser thread.
+
+Elapsed time from navigation to a ready score, including fresh analysis before the 6× playback throttle, was 137.13 s on desktop and 170.03 s in mobile emulation for the revised engine. These are end-to-end observations under load. They do not isolate cold model initialization.
+
+The frame recorder sampled only callbacks that reached the production worker paint call, excluded stationary preparation and the end screen, and skipped consecutive duplicate positions for the worker rate and intervals. Window rows measure requestAnimationFrame opportunities. Neither series represents confirmed display scanout. Interval columns use milliseconds. Over 25 counts intervals longer than 25 ms. Jumps count cursor steps that differed from the callback interval by over 8 ms. Long tasks include the play interaction. The observer cannot attribute all of them to app code. Late counts instrumented long-buffer starts with nonpositive lead, including startup. This proxy cannot detect every short source, wrong layer or audible dropout.
+
+**Baseline** on the same private MP3 with both viewport sessions running concurrently
+
+| Run | Hz | P95 | P99 | Max | Over 25 | Jumps | Tasks | Late |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop 1 roll | 56.184 | 16.8 | 50.0 | 166.7 | 408 | 9 | – | – |
+| Desktop 1 window | 53.9 | 16.8 | 66.7 | 433.4 | 441 | – | 86 | 0 |
+| Mobile 1 roll | 54.942 | 33.3 | 50.0 | 200.0 | 526 | 19 | – | – |
+| Mobile 1 window | 52.928 | 33.3 | 83.2 | 383.4 | 500 | – | 100 | 0 |
+
+**Intermediate build** on [4bcc9ae](https://github.com/404MigzNotFound/LuminaKeys/commit/4bcc9ae26c2b22c8c13f3333e2bd042d846c7fca)
+
+Three full passes per viewport with other workloads running averaged 46.17 worker paints and 43.20 window callbacks per second on desktop, 39.55 and 39.80 on mobile. The worst worker interval was 1,083.3 ms and the worst window interval was 2,300 ms. Ten late sample calls occurred in a desktop pass and ten in a mobile pass.
+
+**Revised scheduler** on [23a60b0](https://github.com/404MigzNotFound/LuminaKeys/commit/23a60b0923fc00c8bbd174356b1e053a4d5dd46e)
+
+Pass 1 used a fresh profile and a new transcription, followed by two replays per viewport. The sample bank can prefetch before pressing Play. Several analyses and endurance checks overlapped these runs. The different levels of contention prevent a causal before-and-after FPS comparison. The clock and audio graph can run behind wall time on this host. The 59.9 Hz target and zero-stutter requirements remain unmet.
+
+| Run | Hz | P95 | P99 | Max | Over 25 | Jumps | Tasks | Late |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop 1 roll | 36.018 | 66.7 | 200.1 | 1233.2 | 1639 | 111 | – | – |
+| Desktop 1 window | 36.072 | 66.7 | 216.7 | 1283.2 | 1294 | – | 305 | 0 |
+| Desktop 2 roll | 45.334 | 49.9 | 116.6 | 966.6 | 1106 | 30 | – | – |
+| Desktop 2 window | 43.045 | 50.0 | 133.3 | 816.7 | 1054 | – | 207 | 0 |
+| Desktop 3 roll | 49.407 | 33.4 | 83.3 | 483.3 | 1009 | 5 | – | – |
+| Desktop 3 window | 44.623 | 50.0 | 133.2 | 700.0 | 1052 | – | 166 | 0 |
+| Mobile 1 roll | 40.83 | 50.0 | 166.7 | 899.9 | 1336 | 87 | – | – |
+| Mobile 1 window | 37.504 | 66.7 | 216.6 | 1016.7 | 1143 | – | 282 | 0 |
+| Mobile 2 roll | 41.218 | 50.0 | 150.0 | 1933.3 | 1332 | 50 | – | – |
+| Mobile 2 window | 40.24 | 50.0 | 199.9 | 3016.5 | 1046 | – | 237 | 0 |
+| Mobile 3 roll | 42.75 | 50 | 100 | 616.8 | 1652 | 21 | – | – |
+| Mobile 3 window | 42.145 | 50.0 | 133.3 | 583.3 | 1305 | – | 196 | 0 |
+
+Across three passes the desktop roll averaged 43.59 moving paints per second and the window averaged 41.25 callbacks per second. Mobile averaged 41.60 and 39.96 respectively. All six reached the end, with zero nonpositive long-buffer leads. The smallest observed lead was 120.59 ms. That does not establish uninterrupted sound. The worker timestamps for the 164.98 s score spanned 173.19–195.54 s. Concurrent load affected audio progress as well as frame intervals.
+
+The second mobile run included a 3,016.5 ms window gap, a 1,933.3 ms roll gap and a 1,501 ms long task. The cursor advanced only 334 ms across that roll gap. In other gaps the worker had predicted ahead and then moved back toward the audio clock. Forcing a monotonic cursor on the recorded second mobile pass would have held at least 188 more positions. That approach was rejected. Duplicate positions are excluded from moving-paint rates. Raw per-interval traces stayed local.
+
+**Separate generated MIDI test without concurrent transcription**
+
+Three complete 6× passes per viewport used the same 10.43 s generated MIDI study and recorder on both builds. Use `COMPLETE=1 PROBE_SECONDS=4 npm run benchmark:frames` to reproduce the fixture. Values are the mean and minimum rates across passes, the worst per-pass percentiles, maximum interval in ms and total intervals over 25 ms. The two builds were run sequentially. This check is sensitive to host load.
+
+| Baseline | Mean Hz | Min Hz | P95 | P99 | Max | Over 25 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop roll | 44.01 | 37.41 | 83.3 | 166.6 | 316.7 | 242 |
+| Desktop window | 33.54 | 21.82 | 150 | 400 | 799.9 | 274 |
+| Mobile roll | 45.66 | 41.63 | 50 | 100 | 200 | 314 |
+| Mobile window | 38.96 | 37.11 | 83.2 | 133.3 | 250.1 | 294 |
+
+| Revised | Mean Hz | Min Hz | P95 | P99 | Max | Over 25 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop roll | 48.13 | 46.85 | 33.4 | 83.3 | 183.3 | 257 |
+| Desktop window | 38.33 | 35.62 | 66.7 | 150 | 666.7 | 304 |
+| Mobile roll | 45.12 | 38.81 | 50 | 83.4 | 216.6 | 340 |
+| Mobile window | 41.88 | 34.62 | 99.9 | 133.4 | 250.1 | 252 |
+
+Across the six generated passes, observed long tasks fell from 131 to 77, layouts from 810 to 74 and motion jumps from 43 to 21. Desktop averages improved. The mobile roll mean fell by 0.54 Hz and the longest mobile window interval was nearly unchanged. Three passes are too few to distinguish this small rate change from run-to-run variation. The first revised mobile pass had one nonpositive sample lead. The other five had none. The baseline had none. The first mobile run included a 419 ms long task during setup or playback. The original counters could not establish whether that task overlapped the late source. The complete recorder now saves the window time, source index, scheduled time, audio clock and sample offset when a source starts late.
+
+A follow-up with that recorder caught a different cold-start miss on desktop. The ninth long-buffer source started 14.51 ms late, 355 ms into the window trace during a 71 ms task. No late starts were observed on its two replays. The mobile runs in that repeat had none. A prototype that pooled 32 disconnected gain pairs had no late starts in its six passes, but desktop roll throughput changed from 51.29 to 47.33 Hz and mobile from 50.57 to 47.58 Hz. The longest desktop roll interval increased from 200 to 550 ms. That tradeoff did not justify shipping the pool. The scheduling deadline remains a risk on a cold dense score.
+
+A separate 12-second desktop trace recorded 12 layouts and 24 paints, down from 156 and 310 respectively in the initial trace. The traces had different background load. The revised trace still had 23 minor GC events, the longest 21.53 ms. It also had 249 Chromium dropped-frame markers and 156 compositor draw markers. The trace did not provide a reliable physical presentation series. Do not convert these markers to a display frame rate. There were 63 scheduler fill calls over 8 ms. The longest occupied 196.76 ms. Dispatching new audio nodes and managing samples remain costly. An audio scheduling reserve can cover some of these gaps without solving the main-thread stall.
+
+### Private recording and piano-cover check
+
+The local MP3 decoded to 164.98 s. Each tested build used fresh analysis with no saved score as input. The separate 176.30 s cover has different voicings and timing. I aligned pitch-class energy across the recordings and followed falling bars toward the keyboard in the supplied video. Some corresponding phrases use different octaves. The opening bass also differs in register. The video guided the review of voicing and sustained notes. It is not verified reference MIDI. No score was inferred from note count or visual overlap, and no audio, score, stems or pitch traces are included here.
+
+Fresh desktop and mobile transcriptions agreed on the sequence of attacks. Against the old saved output, one extra full-score bass-register event coincided with a lower attack. Its independence is ambiguous in the mix. Natural Piano retained 990 notes in both versions. Forty hand assignments changed. Same-hand pairs spanning over an octave and overlapping by at least 25 ms fell from 64 to 33. This is a reach diagnostic. It cannot certify fingering or note accuracy. Twenty same-key intervals below 130 ms still warrant review. A short interval alone does not establish a false repeated attack.
+
+The local [capture fix](https://github.com/404MigzNotFound/LuminaKeys/commit/8bce9f314b158033e21c36f4fef84dffe0aae9d5) changes the comparison worklet and its deadline. It leaves the playback engine and analysis versions unchanged. At identical offsets, the local comparison tool rendered full, Natural, melody, bass and chord parts alongside the original audio in adjoining windows of up to eight seconds. An empty final chord window was a rest. Forty-four captures timed out during the intermediate five-way stress run. The worklet now reports progress after each second of real PCM. Only new samples can renew the remaining time and four-second margin. All 44 affected windows completed on retry. The comparison exports normalize each side, so they cannot establish the original peak headroom. The comparison used waveform and note analysis. No speaker listening test was available.
+
+All three versions produced 104 non-silent comparisons each across the 21 time windows. The note accuracy figures above use only the MIDI studies. No song-specific rules were added.
+
+### Yamaha C5 and software timing
+
+All 84 strike layers were checked. The sampled stress mix peaked at 0.9354 with zero clipped samples and zero fallbacks. The speed test steps from 0.25× to 1.25× in 0.05× increments. The worklet measures a threshold crossing in the actual piano signal downstream of the compressor. Contact compares the first observed active key with that crossing. Negative values mean early. The signed ranges and mean absolute errors below are milliseconds. The loaded run overlapped other studies. The separate run repeated the sweep after the endurance jobs finished.
+
+| Run | Throttle | Attack range | Attack MAE | Contact range | Contact MAE | Fallbacks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Loaded | 1× | 1.09 to 4.00 | 1.26 | -118.93 to 90.20 | 39.86 | 0 |
+| Loaded | 6× | -7.61 to 1.12 | 1.42 | -117.51 to 191.79 | 52.76 | 0 |
+| Separate | 1× | 1.10 to 4.02 | 1.26 | -48.82 to 59.86 | 27.63 | 0 |
+| Separate | 6× | 1.10 to 4.01 | 1.25 | 6.42 to 70.84 | 31.06 | 0 |
+
+### Endurance and application checks
+
+The long study transcribes generated audio, then runs the actual piano and transport for the complete score. Its 100 ms control polling is independent of rendering. The generated score includes 350 ms of padding. Playback time uses the audio clock. The device memory hint was 2 GiB, which does not impose a physical memory limit. The combined heap of all processes and native buffers is unknown.
+
+| Seconds | Analysis s | Last onset s | Analysis heap MiB | Playback clock s | Playback heap MiB | Checkpoints | Missing samples | Reversals |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 | 9.57 | 29.67 | 14.5 | 30.41 | 21.4 | 1 | 0 | 0 |
+| 180 | 58.11 | 179.66 | 51.2 | 180.42 | 24.4 | 6 | 0 | 0 |
+| 300 | 106.70 | 299.66 | 81.4 | 300.47 | 16.4 | 10 | 0 | 0 |
+| 600 | 220.35 | 599.66 | 103.8 | 600.45 | 18.5 | 20 | 0 | 0 |
+| 1800 | 608.01 | 1799.66 | 305.8 | 1800.43 | 29.1 | 60 | 0 | 0 |
+
+On the 30-minute run the sampled page heap ranged from 17.51 to 21.45 MiB at the checkpoints. Decoded audio in the cache ranged from 84.22 to 85.24 MiB. Audio-clock elapsed time minus transport position was 33.6 ms at the first checkpoint and 33.6 ms at the last. These samples cannot rule out all memory leaks, output gaps or device latency. The 30-minute check took about 34 minutes 49 seconds of wall time after analysis with concurrent workloads. A concurrent five-minute run exceeded the playback watchdog. The table reports the repeat with the original deadline unchanged.
+
+The local test run passed 212 automated unit tests and the browser suite. The browser suite exercises real sampled output and model loads, offline reload and local transcription, version comparison and restoration, manual edits, undo and redo, MIDI round trips and simulated input, Wait Mode, practice controls, keyboard and touch. Added checks drive 24 quick seeks and an actual loop wrap. Headless tabs stayed visible, so the background pause test simulates the visibility notification and checks the real pause and resume. Physical MIDI, speakers, microphones and display latency remain unverified.
+
+### Reproduction
+
+The local production build matched all 161 deployed files at [8bce9f3](https://github.com/404MigzNotFound/LuminaKeys/commit/8bce9f314b158033e21c36f4fef84dffe0aae9d5), including the offline worker, model files and Yamaha bank. GitHub Actions passed the studio checks, live checks and all eight extended audio jobs for that revision.
+
+Use Node 24, FFmpeg, the model and C5 preparation steps in the [README](README.md#verification) and a production build. Set `CHROMIUM_PATH` for a local Chromium binary if needed. Run the same commands on the baseline and candidate with the same browser and hardware. The old baseline needs the current scoring harness for the additional 50 ms column. Store each run’s JSON separately before the next one.
+
+```sh
+npm test
+npm run build
+npm run test:browser
+CPU=1 SET=historical npm run benchmark:extended
+CPU=1 SET=validation npm run benchmark:extended
+CPU=1 SET=independent npm run benchmark:extended
+CPU=1 LONG=1 CONTACT_SWEEP=1 npm run benchmark
+for seconds in 30 180 300 600 1800
+do
+  CPU=1 PLAY_THROUGH=1 SECONDS_TO_TEST=$seconds npm run benchmark:endurance
+done
+PROBE_SECONDS=12 npm run benchmark:frames
+COMPLETE=1 PROBE_AUDIO="/path/to/private.mp3" npm run benchmark:frames
+```
+
+Both the short frame regression and the complete test missed their existing pacing gates on this host. The last command records all three passes for both viewports before checking the strict targets. No private file is required for the generated studies. Omit `PROBE_AUDIO` to run a complete generated MIDI performance. Keep private recordings, excerpts, analysis, MIDI and diagnostic traces outside Git.
+
 ## Playback and attack checks · mixed v29 and direct v28
 
 These 13 generated studies have known pitches and start times. The previous build was [02a2912](https://github.com/404MigzNotFound/LuminaKeys/commit/02a2912132f87390dfedf59a0003ee13a40e2fb2). Both runs used Chromium with WebGL disabled. Each detection could match one note of the same pitch within 90 ms. Counts are pooled across the development, held and transfer sets. These are regression results on known material. They cannot establish accuracy on arbitrary recordings. Missed inner voices and extra harmonics remain audible in some mixtures.
