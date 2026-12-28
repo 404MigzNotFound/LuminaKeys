@@ -3,7 +3,9 @@ import bz2
 import hashlib
 import io
 import os
+import time
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 import h5py
@@ -14,8 +16,19 @@ local = os.environ.get('CREPE_ARCHIVE')
 if local:
     archive = Path(local).read_bytes()
 else:
-    with urlopen(url, timeout=90) as response:
-        archive = response.read()
+    # Parallel hosted runners can hit the origin's connection limit.
+    # Retry transient network failures only. Never retry a bad checksum.
+    for attempt in range(4):
+        try:
+            with urlopen(url, timeout=90) as response:
+                archive = response.read()
+            break
+        except (URLError, TimeoutError) as error:
+            if isinstance(error, HTTPError) and error.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            if attempt == 3:
+                raise
+            time.sleep(2 ** (attempt + 1))
 if hashlib.sha256(archive).hexdigest() != digest:
     raise ValueError('Unexpected CREPE model revision')
 
