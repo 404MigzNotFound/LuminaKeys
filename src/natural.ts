@@ -72,10 +72,12 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
           endOf(bottom)<endOf(lastBass)-.045 && bottom.amplitude<lastBass.amplitude*.8
         const octave=lastBass && Math.abs(lastBass.pitchMidi-bottom.pitchMidi)===12 &&
           bassAt-lastBass.startTimeSeconds<.13 && endOf(lastBass)-bassAt>.1
-        if(!pickup && !octave && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
+        const abovePedal=lastBass && bottom.pitchMidi>=48 && bottom.pitchMidi-lastBass.pitchMidi>12 &&
+          endOf(bottom)<endOf(lastBass)-.045
+        if(!pickup && !octave && !abovePedal && lastBass && endOf(lastBass)>bassAt && bottom.pitchMidi!==lastBass.pitchMidi && lastBass.pitchMidi<48)
           lastBass.durationSeconds=Math.max(.025,bassAt-lastBass.startTimeSeconds-.016)
         const low={...bottom,amplitude:bottom.amplitude*(bottom.pitchMidi<38?.84:.94)}
-        if(!pickup)lastBass=low
+        if(!pickup && !abovePedal)lastBass=low
         keep.push(low)
       }
       pitches.add(bottom.pitchMidi%12)
@@ -88,10 +90,23 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
       return (n.confidence??1)+n.amplitude+Math.min(.36,n.durationSeconds)+(color?.21:0)-Math.min(step,12)*.026
     }
     const limit=rich?4:sparse?(keep.length?0:1):sung?2:3
+    // Keep a long inner voice under a moving singer only if the player
+    // can reach the complete voicing, including previously held keys.
+    const reachable=(n:Note)=>{
+      const keys=keep.concat(n)
+      for(const old of recent.values())if(endOf(old)>n.startTimeSeconds &&
+          !keys.some(k=>k.pitchMidi===old.pitchMidi))keys.push(old)
+      for(const hand of ['Left','Right']){
+        const pitches=keys.filter(k=>k.hand===hand).map(k=>k.pitchMidi)
+        if(pitches.length>4 || Math.max(...pitches)-Math.min(...pitches)>12)return false
+      }
+      return true
+    }
     const chosen:number[]=[]
+    const support:Note[]=[]
     for(const n of inside.sort((a,b)=>weight(b)-weight(a))) {
       const p=n.pitchMidi,confidence=n.confidence??1
-      if(chosen.length>=limit) break
+      let deferred=chosen.length>=limit
       const prior=recent.get(p)
       // A brief treble double or a low octave from another instrument
       // can overpower a centered vocal line on an acoustic keyboard.
@@ -104,7 +119,7 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
         // while the bass moves on. Keep its own verified attack and end.
         const heldOctave=!sung && bottom && p===bottom.pitchMidi+12 && p>=48 &&
           n.durationSeconds>=.36 && confidence>=.5 && !sparse
-        if(!heldOctave && pitches.has(p%12) && (confidence<.75 || group.length>4)) continue
+        if(!heldOctave && pitches.has(p%12) && (confidence<.75 || group.length>4)) deferred=true
         if(sung && p>sung.pitchMidi+8 && (confidence<.69 || n.durationSeconds<.2)) continue
         if(sung && Math.abs(p-sung.pitchMidi)===1 && confidence<.67) continue
         if(bottom && p<48 && p-bottom.pitchMidi<5 && confidence<.66) continue
@@ -116,9 +131,22 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
       const tuneLevel=sung?.amplitude ?? outer[0]?.amplitude
       const ceiling=tuneLevel ? tuneLevel*(rich?.93:.86) : 1
       const copy={...n,amplitude:Math.min(ceiling,n.amplitude*(sung?.86:.95))}
+      if(deferred){
+        if(!rich && !sparse && sung && !n.lead && n.hand && confidence>=.58 &&
+           n.durationSeconds>beat*1.2 && endOf(n)>endOf(sung)+beat*.35)support.push(copy)
+        continue
+      }
       keep.push(copy)
       chosen.push(p)
       pitches.add(p%12)
+    }
+    // Fill remaining reach after the original melody and voicing have
+    // been secured. Never displace a more important key for a doubling.
+    for(const n of support){
+      if(chosen.length>=3)break
+      if(!reachable(n))continue
+      keep.push(n)
+      chosen.push(n.pitchMidi)
     }
     if(chosen.length) inner=chosen
     for(const n of keep.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)) {

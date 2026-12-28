@@ -6,6 +6,7 @@ import type { Note, Song } from './music.ts'
 
 export interface Instrument {
   clock?(): number
+  readonly clockRunning?: boolean
   presentationClock?():number
   readonly scheduleAhead?: { min:number, max:number }
   attack(pitch:number, velocity:number, manual:boolean, when?:number, id?:number, channel?:number, offset?:number, lead?:boolean): void
@@ -82,6 +83,7 @@ export class Transport {
     for (const depth of this.pedals.values()) if (depth >= .5) return true
     return false
   }
+  get pianoRunning() { return this.scheduler.active && this.voice?.clockRunning===true }
   level() { return this.voice?.level?.() ?? 0 }
 
   pedal(source: string, down: boolean, depth=Number(down)) {

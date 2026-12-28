@@ -73,7 +73,7 @@ export class Roll extends Scene {
     const delta=t.time-this.sentTime
     const elapsed=stamp-this.lastSent
     const motion=running && !changed && this.revision===t.clockRevision
-      ? rollMotion(delta,elapsed,speed,media,this.moving) : 'reset'
+      ? rollMotion(delta,elapsed,speed,media,this.moving,delta===0 && t.pianoRunning) : 'reset'
     const coast=motion!=='reset'
     this.revision=t.clockRevision
     this.moving=coast

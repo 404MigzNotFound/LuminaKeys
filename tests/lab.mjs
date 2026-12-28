@@ -2,9 +2,9 @@ import {build,preview} from 'vite'
 import {chromium} from 'playwright'
 import {readFile,writeFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {measure,evaluate,verifyMidi} from './reference.mjs'
+import {measure,evaluate,verifyMidi,summary} from './reference.mjs'
 import {exercise,transfer} from './transfer.mjs'
-import {score,render,corpus} from './corpus.mjs'
+import {score,render,corpus,studies,phrase} from './corpus.mjs'
 
 const outDir='test-results/lab'
 await build({logLevel:'error',build:{outDir,rollupOptions:{input:'tests/probe.mjs',output:{entryFileNames:'probe.js'}}}})
@@ -22,18 +22,26 @@ try{
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto(origin+'/bench')
-  const blind=process.env.SET==='transfer'
-  const sets=blind?[true]:process.env.SET==='held'?[true]:process.env.SET==='development'?[false]:[false,true]
-  for(const holdout of sets){
+  const sets=process.env.SET==='historical'?['development','held','transfer']:
+    process.env.SET?[process.env.SET]:['development','held']
+  const combined=[]
+  for(const set of sets){
+    assert.ok(['development','held','transfer','validation','independent'].includes(set))
+    const blind=set==='transfer'
+    const holdout=['held','transfer','independent'].includes(set)
+    const extra=studies[set]
     const results=[]
-    for(const spec of blind?transfer:corpus(holdout)){
+    for(const spec of extra??(blind?transfer:corpus(holdout))){
       const [style,,,rate,kind,codec]=spec
-      const ref=blind?exercise(spec):score(spec,holdout)
+      const ref=extra?phrase(spec):blind?exercise(spec):score(spec,holdout)
       await verifyMidi(ref)
       body=render(ref,spec)
       const song=await page.evaluate(args=>window.runScore(args),{name:style+(codec?'.mp3':'.wav'),mixed:kind==='choir'})
       const {ms,heapMiB}=song
-      const report={style,holdout,rate,ms,heapMiB,...measure(ref,song,song.line,song.chords),
+      const genre={guitar:'Guitar',c5:'Piano',synth:'Electronic',choir:'Vocals',strings:'Strings'}[kind]
+      const report={style,genre,set,holdout,rate,ms,heapMiB,chordCount:ref.chords.length,
+        strict:{...measure(ref,song,song.line,song.chords,.05),natural:evaluate(ref.notes,song.natural,.05)},
+        ...measure(ref,song,song.line,song.chords),
         natural:evaluate(ref.notes,song.natural),
         vocal:song.residualLine?evaluate(ref.notes.filter(n=>n.role==='voice'),song.residualLine):undefined}
       if(report.vocal || blind) {
@@ -46,6 +54,11 @@ try{
       assert.ok(song.notes.every(n=>Number.isFinite(n.startTimeSeconds+n.durationSeconds+n.amplitude) &&
         n.startTimeSeconds>=0 && n.durationSeconds>0))
       assert.ok(song.natural.length>0 && report.full.hits>0)
+      if(extra){
+        assert.ok(report.strict.full.hits<=report.full.hits && report.full.f1>=.5,style+' coverage')
+        results.push(report)
+        continue
+      }
       // Keep floors common to both partitions. Do not turn individual
       // study scores into targets for the transcription engine.
       if(blind){
@@ -78,7 +91,11 @@ try{
       assert.ok(mean(candidate)<=mean(results),'matched transfer duration error')
       console.log('Paired transfer checks passed. Weighted duration MAE, ms',mean(results),mean(candidate))
     }
-    await writeFile('test-results/'+(blind?'transfer':holdout?'held':'development')+'.json',JSON.stringify(results,null,2))
+    combined.push(...results)
+    await writeFile('test-results/'+set+'.json',JSON.stringify(results,null,2))
   }
+  const aggregate=summary(combined)
+  console.log('Summary',JSON.stringify(aggregate.all))
+  await writeFile('test-results/'+(process.env.SET??'lab')+'-summary.json',JSON.stringify(aggregate,null,2))
   assert.deepEqual(errors,[])
 }finally{await browser?.close();await server.close()}

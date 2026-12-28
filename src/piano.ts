@@ -77,6 +77,7 @@ export class Piano implements Instrument {
     for (const key of this.requested) if (this.cache.has(key)) hits++
     return this.requested.size ? Math.round(100*hits/this.requested.size) : 0
   }
+  get clockRunning() { return getContext().rawContext.state==='running' }
   clock() { return getContext().currentTime ?? getContext().now() }
   graphDelay = 0
   private presented = 0

@@ -12,7 +12,7 @@ function surface():Surface {
   return typeof document==='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas')
 }
 type Tile={image:Surface,x:number,y:number}
-type BarArt={path:Path2D,fill:CanvasGradient,font:string,label:string}
+type BarArt={x:number,w:number,h:number,r:number,path:Path2D,fill:CanvasGradient,font:string,label:string}
 const burstX=Array.from({length:16},(_,i)=>2*Math.sin(i*12.083))
 const sparkX=Array.from({length:16},(_,i)=>Math.sin(i*7.13))
 interface Key { midi: number, x: number, w: number, black: boolean }
@@ -376,41 +376,42 @@ export class Scene {
 
   private bar(c: Ctx, m: number, length: number, bottom: number, side?: number, finger?: number, raw = m, index=-1, uncertain=false) {
     const k = this.keys[m - LOW], col = side === undefined ? this.palette(m) : this.shades[side]
-    const lane=this.lanes[index]
-    const centerX=k.x+k.w/2
-    if (centerX<0 || centerX>this.w) return
-    const half=k.w*(k.black ? .48 : .405)
-    // Keep the bar centered over the key even with a neighbor on one side.
-    const room=(other:Key)=>Math.abs(other.x+other.w/2-centerX)/2-.6
-    const radius=Math.max(1,Math.min(half,lane?.trimLeft?room(this.keys[m-LOW-1]):half,
-      lane?.trimRight?room(this.keys[m-LOW+1]):half))
-    const left=centerX-radius,width=radius*2
-    const registers=lane?.registers
-    const split=registers && registers.length>1
-    const w=split ? width/registers.length : width
-    const x=split ? left+w*registers.indexOf(raw) : left
-    // The leading edge is the attack. Shorten only the release edge
-    // for a same-key re-strike, never an isolated short note.
-    const h = Math.max(1,length-Math.min(length*.3,lane?.gap??0))
-    if (h<=2 || w<=2) {
-      c.fillStyle=col[1]
-      c.fillRect(x,bottom-h,Math.max(.5,w-.4),h)
-      return
-    }
-    const r=Math.min(w/3,h/2,6)
     let art=this.bars.get(index)
     if(!art){
+      const lane=this.lanes[index]
+      const centerX=k.x+k.w/2
+      if (centerX<0 || centerX>this.w) return
+      const half=k.w*(k.black ? .48 : .405)
+      // Keep the bar centered over the key even with a neighbor on one side.
+      const room=(other:Key)=>Math.abs(other.x+other.w/2-centerX)/2-.6
+      const radius=Math.max(1,Math.min(half,lane?.trimLeft?room(this.keys[m-LOW-1]):half,
+        lane?.trimRight?room(this.keys[m-LOW+1]):half))
+      const left=centerX-radius,width=radius*2
+      const registers=lane?.registers
+      const split=registers && registers.length>1
+      const w=split ? width/registers.length : width
+      const x=split ? left+w*registers.indexOf(raw) : left
+      // The leading edge is the attack. Shorten only the release edge
+      // for a same-key re-strike, never an isolated short note.
+      const h = Math.max(1,length-Math.min(length*.3,lane?.gap??0))
+      if (h<=2 || w<=2) {
+        c.fillStyle=col[1]
+        c.fillRect(x,bottom-h,Math.max(.5,w-.4),h)
+        return
+      }
+      const r=Math.min(w/3,h/2,6)
       const path=new Path2D()
       path.roundRect(x+.5,.5-h,w-1,h-1,r)
       const fill=c.createLinearGradient(0,-h,0,0)
       fill.addColorStop(0,col[1])
       fill.addColorStop(1,col[2])
-      art={path,fill,font:'700 '+clamp(w*.42,7,13)+'px "Geist Variable", sans-serif',label:nameOf(split?raw:m)}
+      art={x,w,h,r,path,fill,font:'700 '+clamp(w*.42,7,13)+'px "Geist Variable", sans-serif',label:nameOf(split?raw:m)}
       if(index>=0){
         if(this.bars.size>=256)this.bars.delete(this.bars.keys().next().value!)
         this.bars.set(index,art)
       }
     }
+    const {x,w,h,r}=art
     const top=bottom-h
     const ratio=this.ratio
     c.setTransform(ratio,0,0,ratio,0,bottom*ratio)

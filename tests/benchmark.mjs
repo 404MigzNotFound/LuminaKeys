@@ -140,7 +140,8 @@ try {
     const profile=await page.context().newCDPSession(page)
     await profile.send('Emulation.setCPUThrottlingRate',{rate:6})
     try{
-      for(const speed of [.5,1,1.25]){
+      const speeds=process.env.CONTACT_SWEEP ? contacts.map(c=>c.speed) : [.5,1,1.25]
+      for(const speed of speeds){
         const sample=await page.evaluate(v=>window.contact(v),speed)
         console.log('6x contact',JSON.stringify(sample))
         assert.equal(sample.fallbacks,0)

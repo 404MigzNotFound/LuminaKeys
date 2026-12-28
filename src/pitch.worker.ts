@@ -1,3 +1,4 @@
+import { backingVoices } from './backing.ts'
 import { verify } from './analysis.ts'
 import { chordsOf } from './harmony.ts'
 import * as tf from '@tensorflow/tfjs'
@@ -96,7 +97,18 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
   postMessage({stage:'Checking rhythm, bass and chord changes'})
   const timing=rhythmOf([...cleaned,...guide].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm.length/rate,pulses)
   const result=adjustAttacks(cleaned,timing.grid,pulses)
-  postMessage({notes:result,detected,audit,...timing,chords:chordsOf(result,timing.beat)})
+  // Classify the instrumental bed first. A secondary singer, like the
+  // tracked lead, can move over a held chord without changing its name.
+  const chords=chordsOf(result,timing.beat)
+  if(reference && guide.length){
+    const extra=backingVoices(result,guide,reference)
+    if(extra.length){
+      result.push(...extra)
+      result.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+      audit.counts.Recovered=(audit.counts.Recovered??0)+extra.length
+    }
+  }
+  postMessage({notes:result,detected,audit,...timing,chords})
 }
 
 self.addEventListener('unhandledrejection', () => {

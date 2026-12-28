@@ -255,6 +255,15 @@ window.contact=async speed=>{
   t.load(single)
   t.connect(piano)
   t.setSpeed(speed)
+  // The preceding slow trial may finish with this same key held. Wait
+  // for the worker to paint the new, paused score and release it before
+  // timing a new attack. A stuck highlight remains a test failure.
+  const reset=performance.now()
+  view.draw(t,reset)
+  do{
+    await new Promise(requestAnimationFrame)
+    if(performance.now()-reset>3000)throw Error('Key did not clear before '+speed)
+  }while(view.activeKeys.has(note.pitchMidi))
   const release=await piano.prepareCapture(new AbortController().signal,[note],0,1)
   const duration=.92,start=piano.clock()
   const node=ctx.createAudioWorkletNode('lumina-capture',{outputChannelCount:[1],processorOptions:{start,duration}})
@@ -274,7 +283,7 @@ window.contact=async speed=>{
       const now=await new Promise(requestAnimationFrame)
       t.tick(now)
       view.draw(t,now)
-      if(drawn===undefined && view.active.has(note.pitchMidi)) drawn=piano.presentationClock()
+      if(drawn===undefined && view.activeKeys.has(note.pitchMidi)) drawn=piano.presentationClock()
     }while(piano.clock()-start<duration)
     const pcm=await buffer
     let peak=0
@@ -319,4 +328,34 @@ window.vocalStudy=async()=>{
     }finally{worker.terminate()}
   }
   return {total:pitches.length,tracker:await measure(),checked:await measure(new URL('voice-tiny.bin',document.baseURI).href)}
+}
+
+// Exercise the real audio scheduler over an entire analyzed score, without
+// the frame probe or a large array of per-refresh measurements.
+window.playThrough=async()=>{
+  await piano.unlock()
+  t.connect(piano)
+  t.load(arrangement(song,'Original','Both',true,{...defaults,natural:true}))
+  const start=piano.clock(),began=performance.now()
+  const missing=piano.missingSamples
+  let last=0,backwards=0,peak=0
+  const checkpoints=[]
+  t.play()
+  try{
+    while(t.playing){
+      await new Promise(r=>setTimeout(r,100))
+      const now=performance.now()
+      t.tick(now)
+      if(t.time<last)backwards++
+      last=t.time
+      peak=Math.max(peak,performance.memory?.usedJSHeapSize??0)
+      if(last>=30*(checkpoints.length+1))checkpoints.push({
+        position:last,elapsed:piano.clock()-start,heapMiB:(performance.memory?.usedJSHeapSize??0)/1048576,
+        cachedMiB:piano.cachedBytes/1048576,voices:piano.scheduled.size
+      })
+      if(now-began>(song.duration*1.2+15)*1000)throw Error('Playback stalled')
+    }
+    return {last,elapsed:piano.clock()-start,peakHeapMiB:peak/1048576,backwards,
+      missing:piano.missingSamples-missing,checkpoints}
+  } finally {t.pause()}
 }

@@ -13,6 +13,7 @@ export class Scheduler {
   private readonly warm?:(seconds:number)=>void
   private events: Event[] = []
   private cursor = 0
+  private continuation?: ReturnType<typeof setTimeout>
   private timer?: ReturnType<typeof setInterval>
   private audio?: Instrument
   private song?: Song
@@ -121,10 +122,21 @@ export class Scheduler {
     // Keep sample prefetch ahead of dispatch, including after a seek.
     this.warm?.(Math.min(this.stop,this.offset+Math.max(0,now-this.anchor)*this.speed))
     const horizon = now + this.lead
+    // Constructing a large chord's source nodes in one timer can occupy
+    // an entire refresh. Yield only while there is ample queued audio.
+    // Dispatch urgent events, including startup and seeks, synchronously.
+    const slice = range && !this.media ? performance.now()+3 : Infinity
     while (this.cursor < this.events.length) {
       const e = this.events[this.cursor]
       const when = this.anchor+(e.time-this.offset)/this.speed
       if (when > horizon || e.time >= this.stop) break
+      if(when-now>.2 && slice!==Infinity && performance.now()>=slice){
+        this.continuation??=setTimeout(()=>{
+          this.continuation=undefined
+          this.fill()
+        },0)
+        break
+      }
       ++this.cursor
       const at = Math.max(now,when)
       if ('pedal' in e) {
@@ -144,6 +156,8 @@ export class Scheduler {
     this.song = undefined
   }
   cancel() {
+    clearTimeout(this.continuation)
+    this.continuation=undefined
     clearInterval(this.timer)
     this.timer = undefined
     this.audio?.silence?.(false)

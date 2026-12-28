@@ -341,12 +341,43 @@ export function voices(notes:Note[],beat:number) {
   return result
 }
 
+// A chord considered on its own can fit both hands but still conflict
+// with a key held over from the previous beat. Try moving one inner note
+// to the free hand without changing pitch, onset, duration or dynamics.
+function redistribute(notes:Note[],source:Note[]){
+  const assigned=new Set(source.filter(n=>n.hand || n.finger).map(n=>n.pitchMidi+'@'+n.startTimeSeconds))
+  let changed=false
+  let held:Note[]=[]
+  for(const [i,n] of notes.entries()){
+    const start=n.startTimeSeconds
+    held=held.filter(k=>endOf(k)>start+.025)
+    const neighbors=held.slice()
+    held.push(n)
+    if(n.lead || !n.hand || n.pitchMidi<=43 || n.pitchMidi>=76 ||
+       assigned.has(n.pitchMidi+'@'+start))continue
+    for(let j=i+1;j<notes.length && notes[j].startTimeSeconds<endOf(n)-.025;j++)
+      neighbors.push(notes[j])
+    const other=n.hand==='Left'?'Right':'Left'
+    if(!neighbors.some(k=>k.hand===n.hand && Math.abs(k.pitchMidi-n.pitchMidi)>12))continue
+    if(neighbors.some(k=>k.hand===other ? Math.abs(k.pitchMidi-n.pitchMidi)>12 :
+      other==='Left'?k.pitchMidi<n.pitchMidi:k.pitchMidi>n.pitchMidi))continue
+    const same=neighbors.filter(k=>k.hand===other)
+    if(!same.length || same.length>=5)continue
+    n.hand=other
+    delete n.finger
+    changed=true
+  }
+  if(changed)for(const hand of ['Left','Right'] as const)
+    fingers(notes.filter(n=>n.hand===hand),hand)
+}
+
 export function arrangement(song:Song,difficulty:Difficulty,hands:Hands,lead:boolean,options:Arrangement) {
   const input=interpreted(song,lead,options)
   if(options.raw && song.detected?.length) return input
   if(options.natural && audioScore(song) && difficulty==='Original' && options.part==='All'){
     const full=arrange(input,'Original','Both')
     const notes=naturalPiano(full.notes,voices(full.notes,song.beat),song.beat,options.density??'Balanced')
+    if(song.kind==='Audio' && options.density!=='Detailed')redistribute(notes,input.notes)
     return {...full,notes:notes.filter(n=>hands==='Both'||n.hand===hands)}
   }
   if(options.part!=='All') {

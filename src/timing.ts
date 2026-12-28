@@ -76,8 +76,11 @@ export function damperTail(base:number,key:number,depth:number,held:number){
 // Consecutive polls can fall in the same audio render quantum after a
 // delayed animation frame. Keep the last moving sample as the anchor.
 // Explicit transport changes and stalled media must stop immediately.
-export function rollMotion(delta:number,elapsed:number,speed:number,media:boolean,moving:boolean){
-  if(delta===0 && moving && !media && elapsed>=0 && elapsed<40)return 'hold'
+export function rollMotion(delta:number,elapsed:number,speed:number,media:boolean,moving:boolean,scheduled=false){
+  // When the presentation timestamp repeats across a long UI task, the
+  // queued piano can still be sounding. Keep the original stamp, never
+  // extend the grace period on successive polls or across a suspension.
+  if(delta===0 && moving && !media && elapsed>=0 && elapsed<(scheduled?180:40))return 'hold'
   // The piano can be queued well past a long frame. A moving audio
   // clock may recover in two polls, one short and the next long.
   const tolerance=media ? .026 : moving ? .35 : .12

@@ -135,7 +135,7 @@ export function evaluate(expected,actual,tolerance=.09) {
     octaves,fragments,repeats,ornaments,onsetMs:ms(onset),durationMs:ms(duration)}
 }
 
-export function measure(ref,song,line,recognized) {
+export function measure(ref,song,line,recognized,tolerance=.09) {
   const grid=song.grid?.map(g=>g.time) ?? ref.beats.map((_,i)=>i*song.beat)
   const correct=ref.chords.map(({pcs,at})=>{
     const live=new Set(song.notes.filter(n=>n.startTimeSeconds<=at+.17 && endOf(n)>at+.17 && n.pitchMidi<65)
@@ -143,9 +143,9 @@ export function measure(ref,song,line,recognized) {
     return +(live.size===pcs.length && pcs.every(p=>live.has(p)))
   })
   return {
-    full:evaluate(ref.notes,song.notes),
-    melody:evaluate(ref.notes.filter(n=>n.role==='voice'),line),
-    bass:evaluate(ref.notes.filter(n=>n.role==='bass'),song.notes.filter(n=>n.pitchMidi<48)),
+    full:evaluate(ref.notes,song.notes,tolerance),
+    melody:evaluate(ref.notes.filter(n=>n.role==='voice'),line,tolerance),
+    bass:evaluate(ref.notes.filter(n=>n.role==='bass'),song.notes.filter(n=>n.pitchMidi<48),tolerance),
     chordPitchSet:mean(correct), chordLabel:recognized ? mean(ref.chords.map(c=>{
       const guess=recognized.findLast(g=>g.time<=c.at+.17 && g.end>c.at+.17)
       return +(guess?.root===c.root && guess.quality===c.quality)
@@ -153,4 +153,28 @@ export function measure(ref,song,line,recognized) {
     bpmError:Math.abs(60/ref.beat-60/song.beat),
     beatMs:grid.length ? ms(ref.beats.map(t=>Math.min(...grid.map(g=>Math.abs(t-g))))) : null
   }
+}
+
+// Weight pooled scores by actual events, never by the number of files.
+// Include substitutions in both error counts. "extra" excludes them.
+export function summary(rows){
+  const aggregate=studies=>Object.fromEntries(['full','natural','melody','bass'].map(part=>{
+    const total=key=>studies.reduce((sum,r)=>sum+r[part][key],0)
+    const tp=total('hits'),fp=total('falsePositive'),fn=total('falseNegative')
+    const macro=key=>studies.reduce((sum,r)=>sum+r[part][key],0)/studies.length
+    const worst=studies.reduce((a,b)=>a[part].f1<=b[part].f1?a:b)
+    return [part,{hits:tp,falsePositive:fp,falseNegative:fn,octaves:total('octaves'),
+      fragments:total('fragments'),repeats:total('repeats'),
+      pooled:{precision:tp/(tp+fp||1),recall:tp/(tp+fn||1),f1:2*tp/(2*tp+fp+fn||1)},
+      macro:{precision:macro('precision'),recall:macro('recall'),f1:macro('f1')},
+      worst:{style:worst.style,f1:worst[part].f1}}]
+  }))
+  const summarize=group=>({
+    ms:group.reduce((sum,r)=>sum+r.ms,0),
+    peakSampledHeapMiB:Math.max(...group.map(r=>r.heapMiB??0))||null,
+    chordAccuracy:group.reduce((sum,r)=>sum+r.chordLabel*r.chordCount,0)/group.reduce((sum,r)=>sum+r.chordCount,0),
+    ms90:aggregate(group),ms50:aggregate(group.map(r=>({...r.strict,style:r.style})))
+  })
+  return {all:summarize(rows),byGenre:Object.fromEntries([...new Set(rows.map(r=>r.genre))]
+    .map(genre=>[genre,summarize(rows.filter(r=>r.genre===genre))]))}
 }

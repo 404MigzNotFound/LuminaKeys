@@ -2,7 +2,7 @@ import { endOf, type Note, type Song } from './music.ts'
 import { chordsOf } from './harmony.ts'
 
 // A section revision keeps the surrounding score's analysis version.
-export const engine=(separated:boolean)=>separated ? 29 : 28
+export const engine=(separated:boolean)=>separated ? 31 : 30
 export type Section=[number,number]
 export function versionLabel(song:Song) {
   const current=engine(!!song.backing)

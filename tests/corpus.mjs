@@ -130,3 +130,43 @@ export function render(ref,spec) {
     return out==='-'?r.stdout:readFileSync(out)
   }finally{rmSync(tmp,{recursive:true,force:true})}
 }
+
+// Additional, independently authored phrases. These partitions are
+// separate from the 13 historical studies and their regression gates.
+export const studies={
+  validation:[
+    ['broken-sixths',1,111,48000,'c5',null,[72,67,75,70,77,73,68,70,71,76,72,69]],
+    ['low-vowels',0,101,44100,'choir','tagged',[57,60,62,59,64,62,60,59,58,60,64,62]]
+  ],
+  independent:[
+    ['modulating-strings',2,98,32000,'strings',null,[69,71,72,76,74,79,77,75,80,79,77,73]],
+    ['offbeat-rock',-1,132,44100,'guitar','stream',[72,75,72,67,70,71,75,70,73,68,71,75]],
+    ['high-vowels',0,148,48000,'choir',null,[74,72,71,74,71,69,67,72,74,71,75,72]],
+    ['electric-pickup',1,152,32000,'synth','stream',[68,71,69,73,75,72,69,72,75,71,70,75]]
+  ]
+}
+
+export function phrase([name,key,bpm,,kind,,line]){
+  const beat=60/bpm,notes=[],beats=[],chords=[]
+  const add=(role,pitch,at,length,amplitude)=>notes.push({
+    pitchMidi:pitch+key,startTimeSeconds:at,durationSeconds:length,amplitude,role,
+    channel:['voice','bass','harmony','backing'].indexOf(role)})
+  let t=.51
+  add('voice',line[0]-2,t-beat*.45,.34*beat,.43)
+  for(let i=0;i<12;i++){
+    const measure=Math.floor(i/4),pace=beat*[1,.93,1.08][measure]
+    const root=[36,41,39][measure],minor=measure===1
+    if(i%4===0){
+      const shape=[0,minor?3:4,7]
+      chords.push({at:t,root:(root+key)%12,quality:minor?'m':'',pcs:shape.map(p=>(p+root+key)%12)})
+      for(const [j,p] of shape.entries())add('harmony',root+12+p,t+.012*j,pace*(3.4-j*.11),.36+j*.04)
+    }
+    if(i%2===0)add('bass',root+(i%4? -5:0),t,pace*1.6,.56)
+    const offset=kind==='guitar' && i%2===1?.28:0
+    add('voice',line[i],t+pace*offset,pace*(.86-offset),.59+.05*(i%4))
+    if(kind==='choir' && i%4===1)add('backing',line[i]+(line[i]<64?4:-3),t+.018,pace*.7,.26)
+    beats.push(t)
+    t+=pace
+  }
+  return {...songFromNotes(name,'Generated',notes,t+.34,beat,'Audio'),beats,chords}
+}

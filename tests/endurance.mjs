@@ -1,29 +1,43 @@
 // Stress the complete audio path with a generated performance. Leave
 // the ten-minute run selectable so release checks stay small.
 import {build,preview} from 'vite'
+import {writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright'
 import {study,synth,verifyMidi} from './reference.mjs'
 import assert from 'node:assert/strict'
 
 const seconds=Number(process.env.SECONDS_TO_TEST??30)
-assert.ok([30,180,300,600].includes(seconds))
-const outDir='test-results/endurance'
+assert.ok([30,180,300,600,1800].includes(seconds))
+const outDir='test-results/endurance-'+seconds
 await build({logLevel:'error',build:{outDir,rollupOptions:{input:'tests/probe.mjs',output:{entryFileNames:'probe.js'}}}})
-const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:4233}})
+// Serve PCM directly. A half-hour WAV expanded to a base64 CDP
+// message can close Chromium before the decoder even sees the file.
+let body=Buffer.from('broken RIFF data')
+const server=await preview({build:{outDir},preview:{host:'127.0.0.1',port:4233},plugins:[{
+  name:'endurance-fixture',
+  configurePreviewServer(server){
+    server.middlewares.use('/fixture',(_req,res)=>{
+      res.setHeader('Cache-Control','no-store')
+      res.setHeader('Content-Type','audio/wav')
+      res.end(body)
+    })
+  }
+}]})
 let browser
 try {
   const ref=study('ballad',-1,120,seconds/2)
   await verifyMidi(ref)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
-    args:[process.env.CPU?'--disable-webgl':'--enable-unsafe-swiftshader','--enable-precise-memory-info']})
+    args:[process.env.CPU?'--disable-webgl':'--enable-unsafe-swiftshader','--enable-precise-memory-info','--autoplay-policy=no-user-gesture-required']})
   const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
   await page.addInitScript(()=>Object.defineProperty(navigator,'deviceMemory',{value:2}))
-  let body=Buffer.from('broken RIFF data')
-  await page.route('**/fixture',route=>route.fulfill({body}))
   await page.route('**/bench',route=>route.fulfill({contentType:'text/html',
     body:'<canvas></canvas><script type="module" src="./probe.js"></script>'}))
   await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/bench')
-  const run=()=>page.evaluate(()=>window.runScore({name:'generated.wav',mixed:false}))
+  const run=()=>page.evaluate(async()=>{
+    const {notes,ms,heapMiB}=await window.runScore({name:'generated.wav',mixed:false})
+    return {notes,ms,heapMiB}
+  })
   await assert.rejects(run(),/Cannot decode/)
   body=synth({...ref,notes:[],duration:1.5},22050)
   await assert.rejects(run(),/No clear notes/)
@@ -34,4 +48,12 @@ try {
   const at=result.notes.at(-1).startTimeSeconds
   assert.ok(at>seconds-2 && at<seconds+1)
   console.log(JSON.stringify({seconds,attacks:result.notes.length,last:at,ms:result.ms,heapMiB:result.heapMiB}))
+  if(process.env.PLAY_THROUGH){
+    const playback=await page.evaluate(()=>window.playThrough())
+    await writeFile('test-results/playback-'+seconds+'.json',JSON.stringify(playback,null,2))
+    console.log('Playback',JSON.stringify({...playback,checkpoints:playback.checkpoints.length}))
+    assert.ok(playback.last>=seconds && playback.elapsed>=seconds-.1)
+    assert.equal(playback.backwards,0)
+    assert.equal(playback.missing,0)
+  }
 }finally{await browser?.close();await server.close()}

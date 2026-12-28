@@ -123,6 +123,12 @@ time, .speed button, .mixer { font-variant-numeric: tabular-nums; }
 time { font-size: 13px; font-weight: 520; color: #d6d6e1; }
 time:last-child { color: var(--muted); }
 .wave { overflow: clip; overflow-clip-margin: 14px; height: 44px; display: flex; align-items: center; border-radius: 5px; }
+/* Only the SVG playhead is visible. Skip native thumb layout between
+   gestures while keeping the range value and accessibility tree current. */
+.wave input:not(:hover):not(:focus):not(:active) {
+  contain: strict;
+  content-visibility: hidden;
+}
 .wave svg { width: 100%; height: 38px; }
 .played, .playhead {
   position: absolute;

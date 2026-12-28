@@ -173,6 +173,103 @@ function restoreOctaves(notes:Note[],pcm:Float32Array){
   return sorted.concat(additions)
 }
 
+// A harmonic locked to another key has a fixed phase relationship and
+// follows its envelope, even on a detuned recording. Test the exact
+// harmonic, not the nearest equal-tempered key. A separate entrance,
+// release, independent partial or a changing amplitude ratio vetoes it.
+function lockedPartial(x:Signal,n:Note,lower:Note,h:number) {
+  const f=440*2**((lower.pitchMidi-69)/12),at=n.startTimeSeconds
+  const root=probe(x,f,clamp(16/f,.09,.18))
+  const partial=probe(x,h*f,clamp(21/(h*f),.076,.14))
+  const odd=probe(x,3*h*f,.072)
+  const head=partial(at+.09)
+  if(head.share<.001 || partial(at-.046).amp>head.amp*.32)return false
+  let phase=0,ratio=0
+  for(let i=0;i<6;i++){
+    const t=at+.09+i*Math.min(.048,(n.durationSeconds-.14)/5)
+    const a=root(t),b=partial(t)
+    const scale=b.amp/a.amp
+    if(a.share<.04 || b.share<.001 || scale>.46 || odd(t).amp>b.amp*.1)return false
+    const difference=wrap(b.phase-h*a.phase)
+    if(!i){phase=difference;ratio=scale}
+    else if(Math.abs(wrap(difference-phase))>.25 || Math.abs(scale-ratio)>.12*ratio)return false
+  }
+  // A key continuing beyond the bass, even faintly, is independent.
+  const release=endOf(lower)+.08
+  return partial(release).amp<head.amp*.19 && root(release).amp<root(at+.09).amp*.22
+}
+
+// A kick can briefly supply the otherwise absent low pitch implied by
+// two sustained upper keys. Require a different, sustained bass in the
+// same chord and verify the dropout after the drum in both signals.
+function impliedBass(x:Signal,f:number,t:number,d:number){
+  const low=probe(x,f,.15),second=probe(x,2*f,.12),third=probe(x,3*f,.1)
+  for(const dt of [.14,.19,Math.min(.36,d-.045)]){
+    const time=t+dt
+    if(low(time).share>.002 || second(time).share<.018 || third(time).share<.018)return false
+  }
+  return true
+}
+
+// Two heads can divide a short decay on its way down. Inspect a much
+// shorter window than the bass probe so a second hammer or phase reset
+// remains visible, even when the pitches are identical.
+function fallingTail(x:Signal,f:number,t:number){
+  const at=probe(x,f,clamp(9/f,.025,.046))
+  const before=at(t-.028)
+  if(before.share<.025)return false
+  let last=before
+  for(let i=-2;i<=1;i++){
+    const r=at(t+i*.009)
+    if(r.amp<before.amp*.42 || r.amp>last.amp*1.2 ||
+       Math.abs(wrap(r.phase-last.phase))>.32)return false
+    last=r
+  }
+  return at(t+.047).amp<before.amp*.32 && at(t+.068).amp<before.amp*.28
+}
+
+// A long bass detection may bridge two attacks. Require a real valley,
+// a reset in phase and a sustained fundamental on both sides. A pulse
+// alone (or a kick over a held bass) cannot split a key.
+function bassBreak(x:Signal,f:number,t:number){
+  const at=probe(x,f,clamp(5/f,.065,.1))
+  const left=at(t-.127),right=at(t+.105)
+  if(left.share<.055 || right.share<.055 || Math.abs(wrap(left.phase-right.phase))<1)return
+  const level=Math.min(left.amp,right.amp)
+  if(at(t-.16).amp<level*.6 || at(t+.155).amp<level*.6 ||
+     Math.abs(wrap(at(t+.155).phase-right.phase))>.48 ||
+     Math.abs(wrap(at(t-.16).phase-left.phase))>.48)return
+  let gap=0,release=0
+  for(let i=1;i<=8;i++){
+    if(at(t-.01*i).amp<level*.14){gap++;release=t-.01*i}
+    else if(gap>=2)break
+    else gap=0
+  }
+  if(gap<2 || at(t+.022).amp<level*.56)return
+  return release
+}
+
+function restoreBassAttacks(notes:Note[],pcm:Float32Array,mix:Signal){
+  const result:Note[]=[]
+  for(const n of notes){
+    let current=n
+    if(!n.lead && n.pitchMidi<48 && n.durationSeconds>.55){
+      const f=440*2**((n.pitchMidi-69)/12)
+      for(let j=lowerBound(notes,n.startTimeSeconds+.24);j<notes.length;j++){
+        const t=notes[j].startTimeSeconds
+        if(t>endOf(n)-.21)break
+        if(t-current.startTimeSeconds<.24 || notes[j].pitchMidi<=n.pitchMidi)continue
+        const release=bassBreak(pcm,f,t)
+        if(!release || (mix!==pcm && !bassBreak(mix,f,t)))continue
+        result.push({...current,durationSeconds:release-current.startTimeSeconds})
+        current={...n,startTimeSeconds:t,durationSeconds:endOf(n)-t,reason:'Recovered · bass reattack'}
+      }
+    }
+    result.push(current)
+  }
+  return result
+}
+
 export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
   const sorted=notes.slice().sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
   const out:Note[]=[],last=new Map<number,Note>()
@@ -180,6 +277,20 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
     const p=n.pitchMidi,t=n.startTimeSeconds,f=440*2**((p-69)/12)
     const prev=last.get(p)
     const confidence=n.confidence??1
+    if(!n.lead && confidence<.79 && n.durationSeconds>=.24 && p<73){
+      const group=sorted.slice(lowerBound(sorted,t-.07),lowerBound(sorted,t+.07))
+      if(p>=30 && p<48 && group.some(k=>k.pitchMidi===p+12 && k.durationSeconds>.2) &&
+         group.some(k=>k.pitchMidi===p+19 && k.durationSeconds>.2) &&
+         group.some(k=>k.pitchMidi<p && p-k.pitchMidi<=6 && k.durationSeconds>.3 &&
+           pitched(pcm,440*2**((k.pitchMidi-69)/12),t,k.durationSeconds)) &&
+         impliedBass(pcm,f,t,n.durationSeconds) && (pcm===mix || impliedBass(mix,f,t,n.durationSeconds)))continue
+      if(p>=42 && group.some(k=>{
+        const h=Math.round(2**((p-k.pitchMidi)/12))
+        return h>=2 && h<=5 && Math.abs(12*Math.log2(h)+k.pitchMidi-p)<.25 &&
+          k.durationSeconds>=.32 && endOf(k)>=endOf(n)-.045 && !k.lead &&
+          lockedPartial(pcm,n,k,h) && (pcm===mix || lockedPartial(mix,n,k,h))
+      }))continue
+    }
     if(!n.lead && confidence<.81 && f<100 && n.durationSeconds<.48 &&
        thump(pcm,f,t) && (pcm===mix || thump(mix,f,t)) &&
        sorted.slice(Math.max(0,i-12),i+10).some(k=>!k.lead && k.pitchMidi>p && k.pitchMidi<49 &&
@@ -195,12 +306,15 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
       })
       if(!partials)continue
     }
-    if(prev && !n.lead && !prev.lead && t-endOf(prev)<.018 && t-prev.startTimeSeconds<.16 &&
-       oneRise(pcm,f,t,t-prev.startTimeSeconds) &&
-       (pcm===mix || oneRise(mix,f,t,t-prev.startTimeSeconds))){
-      prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
-      prev.reason='Merged · single attack envelope'
-      continue
+    if(prev && !n.lead && !prev.lead && t-endOf(prev)<.018 && t-prev.startTimeSeconds<.16){
+      const interval=t-prev.startTimeSeconds
+      const single=(x:Signal)=>oneRise(x,f,t,interval) ||
+        (p>=57 && n.durationSeconds<.11 && fallingTail(x,f,t))
+      if(single(pcm) && (pcm===mix || single(mix))){
+        prev.durationSeconds=Math.max(endOf(prev),endOf(n))-prev.startTimeSeconds
+        prev.reason='Merged · single attack envelope'
+        continue
+      }
     }
     let note=n
     if(!n.lead && confidence<.85 && t>.1 && f<680){
@@ -235,5 +349,5 @@ export function reviewAttacks(notes:Note[],pcm:Float32Array,mix:Signal) {
     out.push(note)
     last.set(p,note)
   }
-  return restoreOctaves(out,pcm)
+  return restoreOctaves(restoreBassAttacks(out.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm,mix),pcm)
 }
