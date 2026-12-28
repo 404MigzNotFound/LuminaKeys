@@ -220,6 +220,40 @@ try {
   })
   assert.ok(offsets.every(delta=>Math.abs(delta)<1),'playhead, clip and waveform stay aligned after seeking')
   await button('Restart').click()
+  // Headless Chromium can keep every tab visible. Simulate only the
+  // visibility signal. Use the real transport, controls and audio clock.
+  await button('Play').click()
+  await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Song position"]').value)>.3)
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true})
+    try{document.dispatchEvent(new Event('visibilitychange'))}
+    finally{delete document.hidden}
+  })
+  await button('Play').waitFor()
+  const resumeAt=Number(await slider.inputValue())
+  await page.waitForTimeout(350)
+  assert.equal(Number(await slider.inputValue()),resumeAt)
+  await button('Play').click()
+  await page.waitForFunction(at=>Number(document.querySelector('[aria-label="Song position"]').value)>at+.2,resumeAt)
+  await button('Pause').click()
+  await button('Restart').click()
+  for(let i=0;i<12;i++){
+    await slider.press('ArrowRight')
+    await slider.press('ArrowLeft')
+  }
+  assert.equal(Number(await slider.inputValue()),0)
+  const repeat=button('Repeat song')
+  const wasRepeating=await repeat.getAttribute('aria-pressed')==='true'
+  if(!wasRepeating)await repeat.click()
+  await slider.press('End')
+  await slider.press('ArrowLeft')
+  assert.ok(Math.abs(Number(await slider.getAttribute('max'))-1-Number(await slider.inputValue()))<.02)
+  await button('Play').click()
+  await page.waitForFunction(()=>Number(document.querySelector('[aria-label="Song position"]').value)<2,undefined,{timeout:6000})
+  await button('Pause').click()
+  if(!wasRepeating)await repeat.click()
+  await button('Restart').click()
+  console.log('Simulated visibility pause, resume, rapid seeking and loop wrap passed.')
   for (const name of ['Repeat song', 'Auto-play']) {
     const control = button(name)
     const before = await control.getAttribute('aria-pressed')

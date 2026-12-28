@@ -5,6 +5,7 @@ class PianoCapture extends AudioWorkletProcessor {
     super()
     const { start, duration } = options.processorOptions
     this.first = Math.round(start * sampleRate)
+    this.nextReport = options.processorOptions.progress ? sampleRate : Infinity
     this.buffer = new Float32Array(Math.round(duration * sampleRate))
   }
 
@@ -21,7 +22,15 @@ class PianoCapture extends AudioWorkletProcessor {
       if (channels.length) this.buffer[offset+i] = sum/channels.length
     }
     this.offset = offset+length
-    if (this.offset < this.buffer.length) return true
+    if (this.offset < this.buffer.length) {
+      // Report completed PCM, never wall time or an estimated position.
+      // Direct waveform probes still get only the final transfer.
+      if (this.offset >= this.nextReport) {
+        this.port.postMessage(this.offset)
+        this.nextReport += sampleRate
+      }
+      return true
+    }
     this.port.postMessage(this.buffer,[this.buffer.buffer])
     return false
   }

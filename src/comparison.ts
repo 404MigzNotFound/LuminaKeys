@@ -94,7 +94,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
     const fallbacks=piano.missingSamples
     const epoch=piano.clock()+.05
     const node = ctx.createAudioWorkletNode('lumina-capture',{
-      outputChannelCount:[1],processorOptions:{start:epoch,duration}
+      outputChannelCount:[1],processorOptions:{start:epoch,duration,progress:true}
     })
     const detach = piano.monitor(node)
     const preload=window.setInterval(()=>warm(from+piano.clock()-epoch),80)
@@ -105,9 +105,22 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
       samples=await new Promise<Float32Array>((resolve,reject)=>{
         abort=()=>reject(new DOMException('Cancelled','AbortError'))
         signal.addEventListener('abort',abort,{once:true})
-        node.port.onmessage=e=>resolve(e.data)
+        // Audio processing can fall behind wall time under load. Renew
+        // only on completed audio, with the same four-second stall margin.
+        let frames=-1
+        const watch=(completed:number)=>{
+          if(!Number.isInteger(completed) || completed<=frames || completed>duration*ctx.sampleRate)return
+          frames=completed
+          clearTimeout(timer)
+          const remaining=duration-completed/ctx.sampleRate
+          timer=window.setTimeout(()=>reject(new Error('Capture timed out')),remaining*1000+4000)
+        }
+        node.port.onmessage=e=>{
+          if(typeof e.data==='number')watch(e.data)
+          else resolve(e.data)
+        }
         node.onprocessorerror=()=>reject(new Error('Capture failed'))
-        timer=window.setTimeout(()=>reject(new Error('Capture timed out')),duration*1000+4000)
+        watch(0)
         scheduler.start(piano,song,from,1,from+duration,undefined,epoch)
       })
     } finally {
@@ -116,6 +129,7 @@ export async function compare(piano:Piano,song:Song,from:number,until:number,sig
       signal.removeEventListener('abort',abort)
       scheduler.cancel()
       detach()
+      node.port.onmessage=null
       node.port.close()
     }
     if(piano.missingSamples!==fallbacks) throw new Error('Sample fallback during capture')

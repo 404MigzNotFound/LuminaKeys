@@ -182,3 +182,29 @@ test('after a burst of stalled polls, keep enough queued audio for the next long
     assert.ok(queued.every(lead=>lead>.9))
   }finally{scheduler.cancel()}
 })
+
+test('a delayed comparison can renew its deadline only with newly recorded PCM',async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const {runInNewContext}=await import('node:vm')
+  const source=await readFile(new URL('../src/capture.js',import.meta.url),'utf8')
+  let Capture
+  const messages=[]
+  const context={sampleRate:1024,AudioWorkletProcessor:class{
+    port={postMessage:data=>messages.push(data)}
+  },registerProcessor:(_,value)=>{Capture=value}}
+  runInNewContext(source,context)
+  for(const progress of [true,false]){
+    messages.length=0
+    const recorder=new Capture({processorOptions:{start:.25,duration:2.5,progress}})
+    for(let i=0;i<22;i++){
+      context.currentFrame=i*128
+      const block=new Float32Array(128).fill(i)
+      assert.equal(recorder.process([[block]],[[block]]),i<21)
+    }
+    const samples=messages.pop()
+    assert.deepEqual(messages,progress?[1024,2048]:[])
+    assert.equal(samples.length,2560)
+    assert.equal(samples[0],2)
+    assert.equal(samples.at(-1),21)
+  }
+})
