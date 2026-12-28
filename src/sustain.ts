@@ -1,3 +1,4 @@
+import {sameSustain,sustainedEnd} from './continuity.ts'
 import {clamp,endOf,type Note} from './music.ts'
 
 // Local, pitch-selective demodulation. Cache one Hann quadrature pair
@@ -199,39 +200,44 @@ function release(x:Float32Array,n:Note,next:number) {
       }
     }
   }
-  return answer
+  return answer===end ? sustainedEnd(x,n,next) : answer
 }
 
 // Test a suspected overtone against the moving phase of its parent.
 // Detuning affects both partials proportionally. An independent treble
 // attack usually changes either this phase relation or the amplitude ratio.
 function lockedPartial(x:Float32Array,n:Note,parent:Note,multiple:number){
-  const start=Math.max(n.startTimeSeconds,parent.startTimeSeconds)+.04
+  const start=Math.max(n.startTimeSeconds,parent.startTimeSeconds)+.02
   const span=Math.min(endOf(n),endOf(parent))-start
-  if(span<.07 || span<n.durationSeconds*.6)return false
+  if(span<.055 || span<n.durationSeconds*.56)return false
   const f=440*2**((parent.pitchMidi-69)/12)
-  const width=Math.round(rate*clamp(18/f,.045,.084))
-  if(span*rate<width*1.65)return false
+  const width=Math.round(rate*clamp(18/f,.044,.165))
+  if(span*rate<width*1.34)return false
   const a=filterPair(f,width),b=filterPair(f*multiple,width)
+  // Even an exact harmonic may be a separately played key. Preserve
+  // it when it carries a consistent upper octave of its own.
+  const upper=f*multiple*2<rate*.48 ? filterPair(f*multiple*2,width) : undefined
   const count=Math.ceil((span*rate-width)/(width*.5))
-  let ratio=0,phase=0
+  let ratio=0,phase=0,voiced=0
   for(let i=0;i<=count;i++){
     const pos=Math.round(start*rate+(span*rate-width)*i/count)
     if(pos<0 || pos+width>x.length)return false
-    let rx=0,ry=0,sx=0,sy=0,power=0
+    let rx=0,ry=0,sx=0,sy=0,ux=0,uy=0,power=0
     for(let j=0;j<width;j++){
       const v=x[pos+j]
       power+=v*v
       rx+=v*a.x[j];ry+=v*a.y[j]
       sx+=v*b.x[j];sy+=v*b.y[j]
+      if(upper){ux+=v*upper.x[j];uy+=v*upper.y[j]}
     }
     const base=Math.hypot(rx,ry),amp=Math.hypot(sx,sy)
-    if(base*base<width*power*.002 || amp<base*.008 || amp>base*.36 || base<.001)return false
+    if(base*base<width*power*.002 || amp<base*.008 || amp>base*.4 || base<.001)return false
+    if(Math.hypot(ux,uy)>amp*.16)voiced++
     const angle=Math.atan2(sy,sx)-multiple*Math.atan2(ry,rx)
     if(!i){phase=angle;ratio=amp/base}
-    else if(Math.abs(turn(angle-phase))>.55 || Math.abs(amp/base/ratio-1)>.28)return false
+    else if(Math.abs(turn(angle-phase))>.69 || Math.abs(amp/base/ratio-1)>.34)return false
   }
-  return true
+  return voiced<(count+1)*.5
 }
 
 const pairs=new Map<string,{x:Float32Array,y:Float32Array}>()
@@ -253,13 +259,13 @@ function filterPair(f:number,size:number){
 }
 
 function overtone(x:Float32Array,n:Note,notes:Note[],i:number){
-  if(n.lead || n.pitchMidi<70 || (n.confidence??1)>.55)return false
+  if(n.lead || n.pitchMidi<55 || (n.confidence??1)>.73)return false
   let from=i
   while(from && notes[from-1].startTimeSeconds>=n.startTimeSeconds-.045)from--
   for(let j=from;j<notes.length && notes[j].startTimeSeconds<=n.startTimeSeconds+.045;j++){
     const base=notes[j],d=n.pitchMidi-base.pitchMidi
-    const harmonic=d===19?3:d===28?5:d===31?6:0
-    if(harmonic && base.amplitude>=n.amplitude && base.durationSeconds>=n.durationSeconds*.85 &&
+    const harmonic=d===19?3:d===28?5:d===31?6:d===38?9:0
+    if(harmonic && base.amplitude>=n.amplitude && base.durationSeconds>=n.durationSeconds*.72 &&
        lockedPartial(x,n,base,harmonic))return true
   }
   return false
@@ -300,7 +306,7 @@ export function sustain(notes:Note[],x:Float32Array){
     const n=notes[i]
     if(swept(x,n) || overtone(x,n,notes,i)) continue
     const last=prior.get(n.pitchMidi)
-    if(last && (continuousAttack(x,last,n) || bridge(x,last,n) || ringing(x,last,n) || maskedSustain(x,last,n))){
+    if(last && (continuousAttack(x,last,n) || bridge(x,last,n) || ringing(x,last,n) || maskedSustain(x,last,n) || sameSustain(x,last,n))){
       last.durationSeconds=Math.max(endOf(last),endOf(n))-last.startTimeSeconds
       last.reason='Merged · continuous tuned partial'
       continue

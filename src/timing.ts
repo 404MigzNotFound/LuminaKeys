@@ -78,18 +78,18 @@ export function damperTail(base:number,key:number,depth:number,held:number){
 export class RollClock {
   private at=-Infinity
   private last=0
-  position(now:number,stamp:number,time:number,speed:number,stop:number,running:boolean){
+  position(now:number,stamp:number,time:number,speed:number,stop:number,running:boolean,horizon=350){
     const dt=now-this.at
     // rAF reports the start of the refresh. A clock message delivered
     // later in the same frame describes a slightly *future* position.
     // Project it back too, otherwise every new poll speeds up the roll.
-    const age=clamp(now-stamp,-20,350)
+    const age=clamp(now-stamp,-20,horizon)
     const aim=time+(running?(age+clamp(dt/2,0,8))*speed/1000:0)
     const step=this.last+Math.max(0,dt)*speed/1000
     const drift=aim-step
     // Correct sub-frame audio clock quantization over several images.
     // Keep the displayed leading edge moving in the same direction.
-    const smooth=running && dt>=0 && dt<50 && age<350 && Math.abs(drift)<.027*speed
+    const smooth=running && dt>=0 && dt<50 && age<horizon && Math.abs(drift)<.027*speed
     this.last=clamp(smooth?Math.max(this.last,step+drift*.16):aim,0,stop)
     this.at=now
     return this.last

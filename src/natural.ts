@@ -74,7 +74,11 @@ export function naturalPiano(notes:Note[],parts:Parts,beat:number,density:Densit
       if(!rich && around && p<48 && lastBass && Math.abs(p-lastBass.pitchMidi)===12 &&
          at-lastBass.startTimeSeconds<.13) continue
       if(!rich && (sung || group.length>3)) {
-        if(pitches.has(p%12) && (confidence<.75 || group.length>4)) continue
+        // A sustained inner octave often supplies the piano's chord
+        // while the bass moves on. Keep its own verified attack and end.
+        const heldOctave=!sung && bottom && p===bottom.pitchMidi+12 && p>=48 &&
+          n.durationSeconds>=.36 && confidence>=.5 && !sparse
+        if(!heldOctave && pitches.has(p%12) && (confidence<.75 || group.length>4)) continue
         if(sung && p>sung.pitchMidi+8 && (confidence<.69 || n.durationSeconds<.2)) continue
         if(sung && Math.abs(p-sung.pitchMidi)===1 && confidence<.67) continue
         if(bottom && p<48 && p-bottom.pitchMidi<5 && confidence<.66) continue

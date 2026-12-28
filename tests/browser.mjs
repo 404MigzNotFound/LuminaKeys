@@ -173,7 +173,13 @@ try {
   for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [844, 390], [1024, 768], [1280, 800]]) {
     await page.setViewportSize({ width, height })
     await page.evaluate(() => document.fonts.ready)
-    await page.waitForTimeout(120)
+    // A worker-backed canvas retains the default 300 × 150 bitmap
+    // until its first presentation. Wait for the actual resize event.
+    await page.waitForFunction(()=>{
+      const c=document.querySelector('canvas')
+      return c && Math.abs(c.width-c.clientWidth*devicePixelRatio)<=1 &&
+        Math.abs(c.height-c.clientHeight*devicePixelRatio)<=1
+    },undefined,{timeout:5000})
     const metrics = await page.evaluate(() => {
       const c = document.querySelector('canvas')
       return [document.body.scrollWidth, document.body.scrollHeight, c.height, c.width]
@@ -205,6 +211,14 @@ try {
   assert.equal(Number(await speed.inputValue()), 1)
   await slider.press('ArrowRight')
   assert.equal(Number(await slider.inputValue()), 1)
+  const offsets=await slider.evaluate(input=>{
+    const wave=input.closest('.wave')
+    const rect=selector=>wave.querySelector(selector).getBoundingClientRect()
+    const track=rect('svg'),played=rect('.played svg'),head=rect('.playhead')
+    return [head.x-track.x-track.width*input.value/input.max,rect('.played').right-head.x,
+      played.x-track.x,played.y-track.y]
+  })
+  assert.ok(offsets.every(delta=>Math.abs(delta)<1),'playhead, clip and waveform stay aligned after seeking')
   await button('Restart').click()
   for (const name of ['Repeat song', 'Auto-play']) {
     const control = button(name)

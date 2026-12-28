@@ -18,10 +18,10 @@ const cursor=new RollClock()
 // A seek, frozen clock or Wait gate resets the prediction immediately.
 function draw(frameTime:number){
   frame=0
-  const {stamp,time,level,coast,stop}=request
+  const {stamp,time,level,coast,stop,horizon}=request
   const now=performance.timeOrigin+frameTime
   const age=Math.max(0,now-stamp)
-  const position=cursor.position(now,stamp,time,state.speed,stop,coast)
+  const position=cursor.position(now,stamp,time,state.speed,stop,coast,horizon)
   const [w,h,r,visible,first,labels,motion]=layout
   scene.layout(w,h,r,visible,first,labels,motion,repaint)
   repaint=false
@@ -34,7 +34,7 @@ function draw(frameTime:number){
     for(const p of keys)lastKeys.add(p)
     self.postMessage({keys:[...keys]})
   }
-  const moving=state.playing && !state.pending.size && age<350
+  const moving=state.playing && !state.pending.size && age<horizon
   if(moving || scene.animating(state,now-origin))frame=requestAnimationFrame(draw)
 }
 

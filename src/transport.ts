@@ -155,7 +155,7 @@ export class Transport {
   instrumentVolume = .7
   onError = (_message:string) => {}
 
-  private get useBacking() {
+  get useBacking() {
     return this.mix !== 'Piano' && !!this.backing && !this.ear
   }
   private releaseBacking() {

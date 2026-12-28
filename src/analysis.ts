@@ -1,3 +1,4 @@
+import {chordEntrance} from './continuity.ts'
 import {hann} from './window.ts'
 import { sustain } from './sustain.ts'
 import { displacedBass, measuredAttack } from './partials.ts'
@@ -233,15 +234,36 @@ function virtualBass(n:Note,notes:Note[],pcm:Float32Array,reference:Signal){
   const width=Math.min(.235,d*.85)
   const center=t+(d-width)/2
   if(band(pcm,p+12,center,width).share<.019)return false
-  let rival=false
+  let rival=false,octave=false,twelfth=false
   for(let i=lowerBound(notes,Math.max(0,t-4));i<notes.length;i++){
     const other=notes[i]
     if(other.startTimeSeconds>t+.08)break
+    if(endOf(other)>t+.08 && other.startTimeSeconds<=t+.065){
+      if(other.pitchMidi===p+12)octave=true
+      if(other.pitchMidi===p+19)twelfth=true
+    }
     const delta=Math.abs(other.pitchMidi-p)
-    if(delta>=2 && delta<=6 && endOf(other)>t+.09 &&
-       band(pcm,other.pitchMidi,center,width).share>.025){rival=true;break}
+    if(!rival && delta>=2 && delta<=6 && endOf(other)>t+.09 &&
+       band(pcm,other.pitchMidi,center,width).share>.025)rival=true
   }
   if(!rival)return false
+  // When two independent upper keys explain a missing fundamental,
+  // examine the body separately from kick energy at the chord edges.
+  if(octave && twelfth && d>.22 && (n.confidence??1)<.66){
+    const hollow=(x:Signal)=>{
+      let weak=0
+      const span=Math.min(.19,d*.63)
+      for(let k=0;k<5;k++){
+        const at=t+(d-span)*(.13+k*.185)
+        const share=band(x,p,at,span).share
+        if(share>.018)return false
+        if(share<.004 && band(x,p+12,at,span).share>.02 &&
+           band(x,p+19,at,span).share>.02)weak++
+      }
+      return weak>=3
+    }
+    if(hollow(pcm) && (reference===pcm || hollow(reference)))return true
+  }
   const absent=(x:Signal)=>{
     const steps=Math.max(1,Math.ceil((d-width)/(width*.55)))
     let weak=0
@@ -296,6 +318,8 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
       early.add(n)
   }
   let pulse=0
+  // Preserve the original search order while refining individual attacks.
+  const anchors=ranked.filter(n=>!early.has(n)).map(({pitchMidi,startTimeSeconds})=>({pitchMidi,startTimeSeconds}))
   for(let i=0;i<ranked.length;i++){
     if(early.has(ranked[i]) || virtualBass(ranked[i],ranked,pcm,reference))continue
     const n=ranked[i],at=n.startTimeSeconds,p=n.pitchMidi
@@ -438,6 +462,7 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
     const preceding=prior.get(n.pitchMidi)
     const earliest=preceding?endOf(preceding):0
     let start=measuredAttack(pcm,n,earliest)
+    if(Math.abs(start-at)<.007)start=chordEntrance(pcm,n,anchors,earliest)
     // A steep rise out of silence is better localized in the broadband
     // signal. Confirm the particular chord member in the first 40 ms.
     if(Math.abs(start-at)<.007 && n.durationSeconds>.16) {

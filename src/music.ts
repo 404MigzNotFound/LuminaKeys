@@ -81,7 +81,7 @@ export function pianoPitch(m: number) {
   return m
 }
 
-export function lowerBound(notes: Note[], time: number) {
+export function lowerBound(notes: readonly Pick<Note,'startTimeSeconds'>[], time: number) {
   let lo = 0, hi = notes.length
   while (lo < hi) {
     const mid = (lo + hi) >>> 1

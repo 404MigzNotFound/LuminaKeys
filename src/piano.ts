@@ -56,6 +56,11 @@ export class Piano implements Instrument {
   private filePedals = new Map<number,number>()
   private scheduled = new Set<{ entry?:Entry, stop:(at:number,tail:number)=>void, end:number }>()
   private aux = new Panner(0).connect(this.room)
+  // Pan is fixed for every dynamic layer, release and resonance of a root.
+  // Share that node for the lifetime of the instrument, including cache misses.
+  private pans = new Map<number,Panner>()
+  private encoded = new Map<string,ArrayBuffer>()
+  private encodedBytes = 0
   private ringAt = -1
   private rings = new Set<number>()
   private requested = new Set<string>()
@@ -110,11 +115,19 @@ export class Piano implements Instrument {
   ambience = .13
   onStatus = () => {}
   failed = false
-  get ready() { return [...this.cache.values()].some(e => e.layer > 0) }
+  get ready() {
+    for(const entry of this.cache.values()) if(entry.layer)return true
+    return false
+  }
   get sustained() { return [...this.pedals.values()].some(d=>d>=.5) }
 
   constructor() {
-    getContext().lookAhead = .012
+    const context=getContext()
+    context.lookAhead = .012
+    // Tone defaults to a worker message every half-lookahead (6 ms).
+    // Scheduled attacks already use Web Audio timestamps. Tone still
+    // needs its ticker for envelope cleanup and the manual sampler.
+    if('updateInterval' in context)context.updateInterval=.025
     void compressorDelay(getContext().sampleRate).then(d=>{this.graphDelay=d}).catch(()=>{})
     this.ceiling.curve=ceilingCurve()
     this.limiter.connect(this.ceiling)
@@ -214,10 +227,43 @@ export class Piano implements Instrument {
     if(first || this.requested.has(key)) this.onStatus()
   }
 
-  private async loadEntry(key:string,signal:AbortSignal,seconds=Infinity) {
+  // decodeAudioData detaches its input. Retain a bounded compressed
+  // copy of repeat samples instead of making another service worker
+  // round trip each time an idle PCM layer is evicted.
+  private async sampleBytes(key:string,signal:AbortSignal){
+    const hit=this.encoded.get(key)
+    if(hit){
+      this.encoded.delete(key)
+      this.encoded.set(key,hit)
+      return hit.slice(0)
+    }
     const response = await fetch('./c5-v1/' + key + '.mp3', {signal})
     if (!response.ok) throw new Error('Sample missing')
-    const decoded = await getContext().decodeAudioData(await response.arrayBuffer())
+    const data=await response.arrayBuffer()
+    signal.throwIfAborted()
+    const limit=(this.small?6:12)*1048576
+    if(!this.closed && !this.encoded.has(key) && data.byteLength<=limit){
+      while(this.encodedBytes+data.byteLength>limit){
+        const oldest=this.encoded.keys().next().value!
+        this.encodedBytes-=this.encoded.get(oldest)!.byteLength
+        this.encoded.delete(oldest)
+      }
+      this.encoded.set(key,data.slice(0))
+      this.encodedBytes+=data.byteLength
+    }
+    return data
+  }
+
+  private async loadEntry(key:string,signal:AbortSignal,seconds=Infinity) {
+    const bytes=await this.sampleBytes(key,signal)
+    const decoded=await getContext().decodeAudioData(bytes).catch(error=>{
+      const invalid=this.encoded.get(key)
+      if(invalid){
+        this.encoded.delete(key)
+        this.encodedBytes-=invalid.byteLength
+      }
+      throw error
+    })
     if (this.closed || signal.aborted) return
     const onset=hammerStart(decoded)
     const skip=Math.max(0,onset-Math.round(.002*decoded.sampleRate))
@@ -233,7 +279,11 @@ export class Piano implements Instrument {
     const [a,b] = key.split('-')
     const layer = Number(a) ? Number(b) : 0
     const root = layer ? Number(a) : Number(b) || 60
-    const pan = new Panner({ pan:clamp((root - 63) / 112, -.27, .27), channelCount:2 }).connect(this.room)
+    let pan=this.pans.get(root)
+    if(!pan){
+      pan=new Panner({pan:clamp((root-63)/112,-.27,.27),channelCount:2}).connect(this.room)
+      this.pans.set(root,pan)
+    }
     const hammer=layer ? Math.max(0,onset-skip)/pcm.sampleRate : 0
     return {pcm,skip:pcm===decoded ? skip : 0,hammer,root,layer,bytes:pcm.length*pcm.numberOfChannels*4,
       pan,last:performance.now(),busyUntil:0}
@@ -273,7 +323,10 @@ export class Piano implements Instrument {
     for(let i=this.phrase.length-1;i>=0;i--) priority.set(this.phrase[i],this.phrase.length-i)
     const order=[...this.cache].sort(([a,x],[b,y]) =>
       (priority.get(a)??0)-(priority.get(b)??0) ||
-      Number(this.requested.has(a))-Number(this.requested.has(b)) || x.last-y.last)
+      Number(this.requested.has(a))-Number(this.requested.has(b)) ||
+      // A key-up sample costs a small fraction of an attack. Keep
+      // short effects ahead of speculative long layers on equal priority.
+      Number(!x.layer)-Number(!y.layer) || x.last-y.last)
     for (const [key,e] of order) {
       if (used.has(e) || this.pinned.has(e) || now < e.busyUntil) continue
       this.free(e)
@@ -293,7 +346,6 @@ export class Piano implements Instrument {
 
   private free(e: Entry) {
     e.sample?.dispose()
-    e.pan.dispose()
   }
 
   private response(v: number, manual: boolean) {
@@ -341,7 +393,7 @@ export class Piano implements Instrument {
     await Promise.all(Array.from({length:this.small?2:4},load))
     const release=()=>{
       if(this.excerpt===entries) this.excerpt=new Map()
-      // Let the 8 ms cancellation envelope complete before detaching pans.
+      // Let the 8 ms cancellation envelope complete before unpinning layers.
       setTimeout(()=>{
         for(const e of entries.values()){
           if(!borrowed.has(e)) this.free(e)
@@ -475,7 +527,8 @@ export class Piano implements Instrument {
       if(played>=0) this.phrase.splice(0,played+1)
       // Recheck the front of the queue if a small cache could not hold
       // the full phrase. Active and releasing sources remain protected.
-      for(const next of this.phrase.slice(0,3)) {
+      for(let i=0;i<3 && i<this.phrase.length;i++){
+        const next=this.phrase[i]
         if(!this.cache.has(next)) this.want(next,'phrase')
       }
     }
@@ -602,6 +655,10 @@ export class Piano implements Instrument {
     this.controller.abort()
     this.cache.forEach(e => this.free(e))
     this.cache.clear()
+    this.encoded.clear()
+    this.encodedBytes=0
+    for(const pan of this.pans.values())pan.dispose()
+    this.pans.clear()
     this.cachedBytes=0
     this.fallback.dispose()
     this.room.dispose()

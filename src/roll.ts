@@ -4,13 +4,13 @@ import type { Transport } from './transport.ts'
 
 export { geometry } from './rollScene.ts'
 export type PaintRequest={
-  stamp:number, time:number, level:number, stop:number, coast:boolean,
+  stamp:number, time:number, level:number, stop:number, coast:boolean, horizon:number,
   layout:[number,number,number,number,number,boolean,boolean],
   score?:Pick<RollState,'targets'|'song'>,
   state:Omit<RollState,'targets'|'song'>
 }
 
-export type ClockUpdate=Pick<PaintRequest,'stamp'|'time'|'level'|'coast'|'stop'>
+export type ClockUpdate=Pick<PaintRequest,'stamp'|'time'|'level'|'coast'|'stop'|'horizon'>
 
 export class Roll extends Scene {
   private display=new DisplayClock()
@@ -56,21 +56,21 @@ export class Roll extends Scene {
       worker.postMessage({surface,origin:performance.timeOrigin},[surface])
     }catch{fail()}
   }
-  draw(t:Transport,now:number){
+  draw(t:Transport,now:number,stamp=performance.now()){
     if(!this.worker){
       this.paint(t,now,this.display.position(t,now),t.effects && this.motion ? t.level() : 0)
       return
     }
     const {effects,colors,coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
       fullRange,auto,fingers,confirmations}=t
-    const stamp=performance.now()
-    const running=playing && !wait && !listening && !pending.size && t.mix==='Piano'
+    const running=playing && !wait && !listening && !pending.size
+    const media=t.useBacking
     const changed=t.targets!==this.sent
     // The worker presents intermediate frames. Idle audio updates need
     // only resynchronize its clock, while input and seeks go immediately.
     const delta=t.time-this.sentTime
     const elapsed=stamp-this.lastSent
-    const coast=running && !changed && delta>0 && Math.abs(delta-speed*elapsed/1000)<.055
+    const coast=running && !changed && delta>0 && Math.abs(delta-speed*elapsed/1000)<(media?.026:.055)
     // A dynamic frame (input, wait, confirmation, or layout change)
     // must always be followed by a complete snapshot to clear it.
     const idle=running && !held.size && !trails.size && !confirmations.size
@@ -84,11 +84,14 @@ export class Roll extends Scene {
       old.layout[0]===this.w && old.layout[1]===this.h && old.layout[2]===this.ratio &&
       old.layout[3]===this.visible && old.layout[4]===this.first &&
       old.layout[5]===this.labels && old.layout[6]===this.motion
-    if(compact && elapsed<26)return
+    if(compact && elapsed<(media ? 16 : 26))return
     const level=effects && this.motion ? t.level() : 0
     this.sentTime=t.time
     this.lastSent=stamp
-    const clock:ClockUpdate={stamp:performance.timeOrigin+stamp,time:t.time,level,coast,stop}
+    // A stable piano clock has audio queued ahead. Media can stall at
+    // any instant, so only interpolate a couple of frames on that route.
+    const horizon=media ? 50 : t.auto ? 650 : 350
+    const clock:ClockUpdate={stamp:performance.timeOrigin+stamp,time:t.time,level,coast,stop,horizon}
     if(compact){
       this.worker.postMessage(clock)
       return

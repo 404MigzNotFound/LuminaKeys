@@ -45,13 +45,21 @@ function shape(c: Ctx, x: number, y: number, w: number, h: number, r: number | n
   c.roundRect(x, y, w, h, r)
 }
 
+// In unit coordinates the radial falloff depends only on the tint. The
+// current transform still determines the position and radius of each draw.
+const glows = new Map<string,CanvasGradient>()
 function glow(c: Ctx, x: number, y: number, w: number, h: number, color: string) {
   c.save()
   c.translate(x, y)
   c.scale(w, h)
-  const g = c.createRadialGradient(0, 0, 0, 0, 0, 1)
-  g.addColorStop(0, color)
-  g.addColorStop(1, color.slice(0, 7) + '00')
+  let g=glows.get(color)
+  if(!g){
+    g=c.createRadialGradient(0,0,0,0,0,1)
+    g.addColorStop(0,color)
+    g.addColorStop(1,color.slice(0,7)+'00')
+    if(glows.size>=32)glows.clear()
+    glows.set(color,g)
+  }
   c.fillStyle = g
   c.fillRect(-1, -1, 2, 2)
   c.restore()
@@ -106,10 +114,14 @@ export class Scene {
   // by a fractional distance without rebuilding or resampling its outline.
   private bars=new Map<number,BarArt>()
   private tiles=new Map<number,Tile>()
+  private faces=new Map<number,{shadow?:Path2D,bed:Path2D,top:Path2D,fill:CanvasGradient,side?:CanvasGradient}>()
+  private lights:Tile[]=[]
   private tilePixels=0
   private invalidateTiles(){
     this.bars.clear()
     this.tiles.clear()
+    this.faces.clear()
+    this.lights.length=0
     this.tilePixels=0
   }
   private shades = [purple, cyan]
@@ -206,6 +218,27 @@ export class Scene {
     return this.keys.find(k => !k.black && x >= k.x && x < k.x + k.w)?.midi
   }
 
+  // Only the opacity changes with the meter. Keep the two lights
+  // independent, preserving their original source-over blend and clip.
+  private ambient(c:Ctx){
+    const w=this.w,r=this.ratio,line=this.line
+    for(let side=0;side<2;side++){
+      let tile=this.lights[side]
+      if(!tile){
+        const cx=w*(.21+side*.47),rx=w*.45,ry=line*.86
+        const left=Math.max(0,Math.floor((cx-rx)*r)),top=Math.floor((line-ry)*r)
+        const image=surface()
+        image.width=Math.ceil(Math.min(w,cx+rx)*r)-left
+        image.height=Math.ceil(line*r)-top
+        const ctx=image.getContext('2d')!
+        ctx.setTransform(r,0,0,r,-left,-top)
+        glow(ctx,cx,line,rx,ry,this.shades[side][3]+'44')
+        tile=this.lights[side]={image,x:left/r,y:top/r}
+      }
+      c.drawImage(tile.image,tile.x,tile.y,tile.image.width/r,tile.image.height/r)
+    }
+  }
+
   private keyArt(c:Ctx,k:Key,lit:boolean,halo:boolean){
     if(!halo){this.key(c,k,lit);return}
     const col=this.palette(k.midi),center=k.x+k.w/2
@@ -256,46 +289,59 @@ export class Scene {
     const h = this.keyHeight * (black ? .625 : 1)
     // A pressed key pivots downward. Narrow the front lip and darken the bed.
     const lip = lit ? (black ? 2.5 : 1.5) : (black ? 7 : 5)
-    const radius = Math.min(w / 3, black ? 4 : 5)
-    const g = c.createLinearGradient(0, y, 0, y + h)
-    if (lit) {
-      g.addColorStop(0, col[0])
-      g.addColorStop(.35, col[1])
-      g.addColorStop(1, col[2])
-    } else if (black) {
-      g.addColorStop(0, '#111218')
-      g.addColorStop(.82, '#22232d')
-      g.addColorStop(1, '#3a3b45')
-    } else {
-      g.addColorStop(0, '#959bad')
-      g.addColorStop(.17, '#d0d4e0')
-      g.addColorStop(.67, '#edecf4')
-      g.addColorStop(1, '#fafaff')
+    const id=midi*3+(lit ? (col===this.shades[0]?1:2) : 0)
+    let face=this.faces.get(id)
+    if(!face){
+      const radius = Math.min(w / 3, black ? 4 : 5)
+      const g = c.createLinearGradient(0, y, 0, y + h)
+      if (lit) {
+        g.addColorStop(0, col[0])
+        g.addColorStop(.35, col[1])
+        g.addColorStop(1, col[2])
+      } else if (black) {
+        g.addColorStop(0, '#111218')
+        g.addColorStop(.82, '#22232d')
+        g.addColorStop(1, '#3a3b45')
+      } else {
+        g.addColorStop(0, '#959bad')
+        g.addColorStop(.17, '#d0d4e0')
+        g.addColorStop(.67, '#edecf4')
+        g.addColorStop(1, '#fafaff')
+      }
+      const path=(left:number,width:number,height:number)=>{
+        const result=new Path2D()
+        result.roundRect(left,y,width,height,[0,0,radius,radius])
+        return result
+      }
+      const shadow=black ? path(x-2,w+5,h+3) : undefined
+      const bed=path(x,w,h-1)
+      const top=path(black?x+1:x,black?w-2:w,h-lip)
+      const side=lit ? c.createLinearGradient(x,0,x+w,0) : undefined
+      if(side){
+        side.addColorStop(0,'#16102b70')
+        side.addColorStop(.13,'#ffffff16')
+        side.addColorStop(.85,'#ffffff00')
+        side.addColorStop(1,'#12092c73')
+      }
+      face={shadow,bed,top,fill:g,side}
+      this.faces.set(id,face)
     }
-    if (black) {
-      c.fillStyle = '#00061a42'
-      shape(c, x - 2, y, w + 5, h + 3, [0, 0, radius, radius])
-      c.fill()
+    if(face.shadow){
+      c.fillStyle='#00061a42'
+      c.fill(face.shadow)
     }
     c.fillStyle = lit ? col[4] : black ? '#08090e' : '#a7abbb'
-    shape(c, x, y, w, h - 1, [0, 0, radius, radius])
-    c.fill()
-    c.fillStyle = g
-    shape(c, x + (black ? 1 : 0), y, w - (black ? 2 : 0), h - lip, [0, 0, radius, radius])
-    c.fill()
-    if (black) {
-      c.strokeStyle = lit ? col[0] : '#ffffff21'
-      c.lineWidth = 1
-      c.stroke()
+    c.fill(face.bed)
+    c.fillStyle=face.fill
+    c.fill(face.top)
+    if(black){
+      c.strokeStyle=lit ? col[0] : '#ffffff21'
+      c.lineWidth=1
+      c.stroke(face.top)
     }
-    if (lit) {
-      const side = c.createLinearGradient(x, 0, x + w, 0)
-      side.addColorStop(0, '#16102b70')
-      side.addColorStop(.13, '#ffffff16')
-      side.addColorStop(.85, '#ffffff00')
-      side.addColorStop(1, '#12092c73')
-      c.fillStyle = side
-      c.fill()
+    if(face.side){
+      c.fillStyle=face.side
+      c.fill(face.top)
     }
     if (!this.labels) return
     const octave = midi % 12 === 0
@@ -438,8 +484,7 @@ export class Scene {
       this.light = Math.max(level, this.light * .86)
       if (this.light > .015) {
         c.globalAlpha = Math.min(.85, this.light * 1.15)
-        for (let side=0;side<2;side++)
-          glow(c, w * (.21 + side * .47), line, w * .45, line * .86, this.shades[side][3] + '44')
+        this.ambient(c)
         c.globalAlpha = 1
       }
     }

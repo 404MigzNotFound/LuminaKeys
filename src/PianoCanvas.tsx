@@ -26,8 +26,11 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
     const redraw = (now:number) => {
       frame=0
       const wasPlaying=t.playing, waiting=t.pending.size
+      // Sample before tick warms the next phrase. A slow cache refill
+      // must not shift the audio timestamp sent to the roll.
+      const stamp=performance.now()
       t.tick(now)
-      view.draw(t,now)
+      view.draw(t,now,stamp)
       const gradeChanged=gradeAt!==t.coach.changedAt
       if (gradeChanged) {
         gradeAt=t.coach.changedAt
