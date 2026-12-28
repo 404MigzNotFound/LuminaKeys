@@ -668,6 +668,7 @@ try {
   assert.equal(await page.evaluate(() => window.recordingPlays),0)
   assert.deepEqual(errors, [])
   console.log('Offline reload, stored MIDI, favorites, sample playback and transcription passed.')
+  if (!STUDIO_URL) await (await import('./updates.mjs')).testUpdates(browser, midiBytes)
 
   const phone = await browser.newPage({ viewport:{width:390,height:844}, isMobile:true, hasTouch:true, deviceScaleFactor:3,
     userAgent:'Mozilla/5.0 (Linux; Android 11; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' })

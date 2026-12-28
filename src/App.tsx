@@ -18,6 +18,7 @@ import { PianoCanvas } from './PianoCanvas.tsx'
 import { Transport } from './transport.ts'
 import { beatOf, lessons, interpreted, defaults, arrangement as arrangePart, type Difficulty, type Hands } from './arrange.ts'
 import { useLibrary } from './library.ts'
+import { keepOpen, watchUpdates } from './updates.ts'
 import { Calibration } from './Calibration.tsx'
 import { Effects, Editor, LibraryPanel, Practice, Progress, Sound } from './StudioPanels.tsx'
 import './studio.css'
@@ -27,11 +28,6 @@ const studio = new Transport()
 const converter = new AudioTranscriber()
 const listener = new Listener()
 const coachMic = new Listener()
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
-    console.warn('Offline cache unavailable in this browser.')
-  })
-}
 let instrument: Piano | undefined
 
 function Slider({ name, value, min = 0, max = 1, step = .01, change }: {
@@ -222,6 +218,17 @@ function App() {
   const session = useRef(0)
   const uploadId = useRef(0)
   const live = mic !== 'off'
+
+  // The worker may update in the background. Preserve live and paused takes,
+  // a staged arrangement, MIDI input and any in-memory-only library changes.
+  const safeToRefresh = useRef(() => false)
+  useLayoutEffect(() => {
+    safeToRefresh.current = () => !panel && !draft && !task && !dragging && !expanded &&
+      !countIn && !live && !earPending && !calibrating && !t.ear && !t.listening &&
+      !t.playing && !t.pending.size && !t.held.size && !t.sustain && !queue.current.length &&
+      !(t.time > 0 && t.time < t.song.duration) && lib.canReload()
+  })
+  useEffect(() => watchUpdates(() => safeToRefresh.current()), [])
 
   const unlock = useCallback(() => {
     try {
@@ -491,8 +498,10 @@ function App() {
     converter.cancel()
     setTask('')
   }
-  async function upload(file?: File, separate = panel === 'Upload audio' ? removeVocals : true, prior?:Song,section?:[number,number]) {
-    if (!file) return
+  function upload(file?: File, separate = panel === 'Upload audio' ? removeVocals : true, prior?:Song,section?:[number,number]) {
+    if (file) return keepOpen(importSong(file, separate, prior, section))
+  }
+  async function importSong(file: File, separate: boolean, prior?:Song, section?:[number,number]) {
     hideIntro()
     count(0)
     setDropped(undefined)
@@ -798,7 +807,7 @@ function App() {
         prior={lib.custom.find(s=>s.id===song.previousId)} song={song} t={t} hands={hands} difficulty={difficulty}
         includeLead={includeLead} options={options} apply={(level,side,lead,settings)=>apply(level,side,false,lead,settings)}
         update={update} listen={v=>void listen(v)} select={s=>select(s)} edit={()=>setPanel('Edit notes')}
-        download={()=>void import('./midi.ts').then(m=>m.exportMidi(t.song))}/>}
+        download={()=>void keepOpen(import('./midi.ts').then(m=>m.exportMidi(t.song)))}/>}
       {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}
       {panel === 'Edit notes' && <Editor song={interpreted(song,includeLead,options)} time={t.time} save={s=>select(lib.save({...s,sourceId:song.sourceId??song.id,previousId:song.id}))}
         audition={m=>{unlock();t.press('preview',m);window.setTimeout(()=>t.release('preview'),500)}}/>}

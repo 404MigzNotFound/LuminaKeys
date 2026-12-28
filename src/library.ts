@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { keepOpen } from './updates.ts'
 import { demos, idOf } from './music.ts'
 import type { Song } from './music.ts'
 import { hydrate, sharedRows } from './versions.ts'
@@ -105,27 +106,50 @@ export function useLibrary() {
   const [custom, setCustom] = useState<Song[]>([])
   const [profile, setProfile] = useState(initial)
   const [warning, warn] = useState('')
+  const stored = useRef(profile)
+  const volatile = useRef(false)
+  const canReload = () => !volatile.current && stored.current === profile
   useEffect(() => {
     let alive = true
-    void songsDB('read').then(songs => {
+    void keepOpen(songsDB('read')).then(songs => {
       if (alive) setCustom(current => [...current,...songs.filter(s => !current.some(c => c.id === s.id))])
-    }).catch(() => warn('Song storage is unavailable. New songs will stay in this tab.'))
+    }).catch(() => {
+      volatile.current = true
+      warn('Song storage is unavailable. New songs will stay in this tab.')
+    })
     return () => { alive = false }
   }, [])
   useEffect(() => {
-    try { localStorage.setItem(profileKey,JSON.stringify(profile)) }
-    catch { warn('This browser could not save your practice history.') }
+    // Don't write an old snapshot back when a tab reloads or receives another tab's progress.
+    if (stored.current === profile) return
+    try {
+      localStorage.setItem(profileKey, JSON.stringify(profile))
+      stored.current = profile
+    } catch { warn('This browser could not save your practice history.') }
   }, [profile])
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key !== profileKey || !event.newValue) return
+      const latest = initial()
+      stored.current = latest
+      setProfile(latest)
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
 
   function save(song: Song) {
     const item = { ...song, id: crypto.randomUUID() }
     setCustom(items => [item,...items])
-    void songsDB('save',item).catch(() => warn('Storage is full or blocked. This song is available until you reload.'))
+    void keepOpen(songsDB('save',item)).catch(() => {
+      volatile.current = true
+      warn('Storage is full or blocked. This song is available until you reload.')
+    })
     return item
   }
   function remove(song: Song) {
     const id = idOf(song)
-    void songsDB('remove',song).then(() => {
+    void keepOpen(songsDB('remove',song)).then(() => {
       setCustom(items => items.filter(s => idOf(s) !== id))
       setProfile(p => ({ ...p, recent:p.recent.filter(x => x !== id), favorites:p.favorites.filter(x => x !== id),
         lists:p.lists.map(l => ({ ...l, songs:l.songs.filter(x => x !== id) })) }))
@@ -163,7 +187,7 @@ export function useLibrary() {
     return ids.flatMap(id => index.get(id) ?? [])
   }
   const activeStreak = [today(),yesterday()].includes(profile.last) ? profile.streak : 0
-  return { all, custom, save, remove, profile, setProfile, record, resolve, played, activeStreak, warning, warn }
+  return { all, custom, save, remove, canReload, profile, setProfile, record, resolve, played, activeStreak, warning, warn }
 }
 export type Library = ReturnType<typeof useLibrary>
 
@@ -187,7 +211,10 @@ async function offlineAsset(url:URL) {
 
 // The service worker caches used samples on demand. An explicit download also
 // saves the less common velocities and pedal effects for offline sessions.
-export async function saveOffline(progress: (value: number) => void) {
+export function saveOffline(progress: (value: number) => void) {
+  return keepOpen(downloadBank(progress))
+}
+async function downloadBank(progress: (value: number) => void) {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD) throw new Error('Offline mode needs the published site.')
   const registration = await Promise.race([
     navigator.serviceWorker.ready,

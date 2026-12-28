@@ -1,55 +1,116 @@
-// Only handle this installation's paths. GitHub Pages projects share an origin.
+// GitHub Pages projects share one origin. Only touch this studio's caches.
 const scope = self.registration.scope
 const prefix = 'lumina:' + scope
-const name = prefix + ':shell:' + revision
+const shells = prefix + ':shell:'
+const name = shells + revision
 const audio = prefix + ':c5-v1'
 const stems = prefix + ':stems-v1'
-self.addEventListener('install', e => e.waitUntil((async () => {
+const metadata = new URL('.lumina-shell', scope)
+const tabs = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+  .filter(client => client.url.startsWith(scope))
+const retired = async () => (await caches.keys()).filter(key => key.startsWith(shells) && key !== name)
+const match = (cacheName, key) => caches.match(key, { cacheName, ignoreVary: true })
+async function info(cacheName) {
+  const response = cacheName && await match(cacheName, metadata)
+  return response ? response.json() : {}
+}
+
+self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(name)
-  const existed = (await cache.match(new URL('index.html', scope), {ignoreVary: true})) != null
+  const existed = !!await cache.match(new URL('index.html', scope), { ignoreVary: true })
+  const previous = (await retired()).at(-1)
+  const { files } = await info(previous)
   try {
-    await cache.addAll(shell.map(file => new Request(new URL(file, scope), {cache: 'reload'})))
+    // Reuse unchanged model weights and chunks. Changed files must match
+    // the build, even if the CDN still returns a successful older response.
+    const requests = []
+    for (const [file, hash] of Object.entries(shell)) {
+      const key = new URL(file, scope)
+      const saved = files?.[file] === hash && await match(previous, key)
+      if (saved) await cache.put(key, saved)
+      else requests.push(new Request(key, { cache: 'reload', integrity: 'sha256-' + hash }))
+    }
+    await cache.addAll(requests)
+    await cache.put(metadata, Response.json({ files: shell, pins: {} }))
   } catch (error) {
     if (!existed) await caches.delete(name)
     throw error
   }
   await self.skipWaiting()
 })()))
-self.addEventListener('activate', e => e.waitUntil((async () => {
-  // Open tabs can still request the previous build's lazy imports after claim().
-  const previous = await previousShells()
-  for (const key of previous.slice(0, -1)) await caches.delete(key)
-  await self.clients.claim()
-})()))
-async function previousShells() {
-  return (await caches.keys()).filter(key => key.startsWith(prefix + ':shell:') && key !== name)
+
+// Keep in-progress imports on the version that opened them, even if two
+// updates land during one recording or the browser suspends the worker.
+let pins
+const getPins = () => pins ??= info(name).then(data => data.pins || {})
+async function persist(map, candidates) {
+  const used = new Set(Object.values(map))
+  const cache = await caches.open(name)
+  await cache.put(metadata, Response.json({ files: shell, pins: map }))
+  await Promise.all(candidates.filter(key => key.startsWith(shells) && key !== name && !used.has(key))
+    .map(key => caches.delete(key)))
 }
-self.addEventListener('fetch', e => {
-  const r = e.request
-  if (!r.url.startsWith(scope) || r.method !== 'GET' || r.headers.has('range')) return
+function notify(client) {
+  client.postMessage({ type: 'lumina:version', revision })
+}
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  const old = await retired(), previous = old.at(-1)
+  const clients = await tabs()
+  const prior = (await info(previous)).pins || {}
+  const map = {}
+  if (previous) for (const client of clients) map[client.id] = prior[client.id] || previous
+  pins = Promise.resolve(map)
+  await persist(map, old)
+  await self.clients.claim()
+  for (const client of clients) notify(client)
+})()))
+
+self.addEventListener('message', event => {
+  const client = event.source
+  if (event.data?.type !== 'lumina:ready' || !client?.url?.startsWith(scope)) return
+  event.waitUntil((async () => {
+    const map = await getPins()
+    notify(client)
+    if (!Object.keys(map).length) return
+    const live = new Set((await tabs()).map(tab => tab.id))
+    const unused = new Set()
+    for (const [id, key] of Object.entries(map)) {
+      if (live.has(id) && !(id === client.id && event.data.revision === revision)) continue
+      unused.add(key)
+      delete map[id]
+    }
+    if (unused.size) await persist(map, [...unused])
+  })())
+})
+
+self.addEventListener('fetch', event => {
+  const r = event.request
+  if (!r.url.startsWith(scope) || r.method !== 'GET' || r.headers.has('range') || r.headers.has('authorization')) return
   const file = r.url.slice(scope.length).split('?')[0]
+  // Navigations must restart on the exact HTML installed with this worker.
   if (r.mode === 'navigate' && (!file || file === 'index.html')) {
-    e.respondWith(fetch(r).then(res => {
-      if (!res.ok) throw new Error('Site unavailable')
-      return res
-    }).catch(async () => (await caches.open(name)).match(new URL('index.html', scope), {ignoreVary: true})))
-  } else if (file.startsWith('assets/') && !shell.includes(file)) {
-    e.respondWith((async () => {
-      const key = (await previousShells()).at(-1)
-      const found = key && await (await caches.open(key)).match(new URL(file, scope), {ignoreVary: true})
-      return found || fetch(r)
+    event.respondWith(match(name, new URL('index.html', scope)).then(hit => hit || fetch(r)))
+    return
+  }
+  const bank = file.startsWith('c5-v1/') ? audio : file.startsWith('stems-v1/') ? stems : null
+  const key = new URL(file, scope)
+  if (bank) {
+    event.respondWith((async () => {
+      const cache = await caches.open(bank)
+      const saved = await cache.match(key, { ignoreVary: true })
+      if (saved) return saved
+      const response = await fetch(r)
+      if (response.ok) await cache.put(key, response.clone()).catch(() => {})
+      return response
     })())
-  } else if (file.startsWith('c5-v1/') || file.startsWith('stems-v1/') || shell.includes(file)) {
-    e.respondWith((async () => {
-      const cache = await caches.open(file.startsWith('c5-v1/') ? audio : file.startsWith('stems-v1/') ? stems : name)
-      // Crossorigin script/style requests can have a different Origin header
-      // from install-time fetches. These scoped, static files never vary by user.
-      const key = new URL(file, scope)
-      const found = await cache.match(key, {ignoreVary: true})
-      if (found) return found
-      const res = await fetch(r)
-      if (res.ok) await cache.put(key, res.clone()).catch(() => {})
-      return res
+  } else if (file.startsWith('assets/') || Object.hasOwn(shell, file)) {
+    event.respondWith((async () => {
+      const previous = event.clientId && (await getPins())[event.clientId]
+      if (previous) {
+        const saved = await match(previous, key)
+        if (saved) return saved
+      }
+      return await match(name, key) || fetch(r)
     })())
   }
 })
