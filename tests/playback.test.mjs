@@ -46,6 +46,22 @@ test('a late poll cannot turn a normal frame into backward motion or a double st
   }
 })
 
+test('a long frame followed by two uneven audio polls keeps the piano moving',()=>{
+  assert.equal(rollMotion(.012,183,1,false,true),'advance')
+  assert.equal(rollMotion(.188,17,1,false,true),'advance')
+  assert.equal(rollMotion(.012,183,1,true,true),'reset')
+  const clock=new RollClock()
+  let previous=clock.position(1000,1000,1,1,8,true,650)
+  let last=1000
+  for(const [now,time] of [[1183,1.012],[1200,1.2],[1217,1.217],[1234,1.234]]){
+    const shown=clock.position(now,now,time,1,8,true,650)
+    assert.ok(Math.abs(shown-previous-(now-last)/1000)<.0031)
+    previous=shown
+    last=now
+  }
+  assert.equal(clock.position(1251,1251,.8,1,8,false,650),.8)
+})
+
 test('short connected vowels resist octave flips, detached leaps and real register corrections survive',()=>{
   const votes=[64,76,65].flatMap(pitch=>Array(3).fill({pitch,strength:.95}))
   const line=[key(64,.1,.21),{...key(64,.31,.18),onsetDip:.9},key(65,.49,.32)]

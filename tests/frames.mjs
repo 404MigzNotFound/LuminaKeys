@@ -15,7 +15,13 @@ for(let i=0;i<song.beats.length;i++){
   for(const p of [k+12,k+16,k+19])song.notes.push({pitchMidi:p,startTimeSeconds:song.beats[i],durationSeconds:.32,amplitude:.49})
 }
 song.notes.sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
-const midi=process.env.PROBE_MIDI ? await readFile(process.env.PROBE_MIDI) : Buffer.from(encodeMidi(song))
+const recording=process.env.PROBE_AUDIO
+const input=recording ? {
+  name:'Frame study.mp3',mimeType:'audio/mpeg',buffer:await readFile(recording)
+} : {
+  name:'Frame study.mid',mimeType:'audio/midi',
+  buffer:process.env.PROBE_MIDI ? await readFile(process.env.PROBE_MIDI) : Buffer.from(encodeMidi(song))
+}
 // Serve the production bundle with a measurement hook at the call to
 // Scene.paint. Keep network caching and audio requests unmodified.
 const worker=(await readdir('dist/assets')).find(f=>/^roll.worker-.*\.js$/.test(f))
@@ -71,12 +77,16 @@ try{
       }
     })
     const profile=await page.context().newCDPSession(page)
-    await profile.send('Emulation.setCPUThrottlingRate',{rate:6})
+    if(!recording)await profile.send('Emulation.setCPUThrottlingRate',{rate:6})
     await page.goto(server.resolvedUrls.local[0])
     const button=name=>page.getByRole('button',{name,exact:true})
     await button('Play my first note').waitFor()
-    await page.locator('input[type=file]').first().setInputFiles({name:'Frame study.mid',mimeType:'audio/midi',buffer:midi})
-    await page.getByRole('heading',{name:'Frame study'}).waitFor()
+    await page.locator('input[type=file]').first().setInputFiles(input)
+    await page.getByRole('heading',{name:'Frame study'}).waitFor({timeout:recording?300000:30000})
+    if(recording){
+      await page.getByText('Natural Piano · Balanced',{exact:true}).waitFor()
+      await profile.send('Emulation.setCPUThrottlingRate',{rate:6})
+    }
     const roll=page.workers().find(w=>w.url().includes('roll.worker-'))
     assert.ok(roll,'no roll worker')
     await roll.evaluate(()=>self.observed.length=0)

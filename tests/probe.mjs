@@ -228,8 +228,18 @@ window.cacheOrder=async()=>{
     if(keys.some(k=>!player.cache.has(k))) throw Error('Could not prime the layer order study')
     player.budget=keys.slice(0,12).reduce((total,k)=>total+player.cache.get(k).bytes,0)
     player.trim()
-    return {opening:keys.slice(0,3).filter(k=>player.cache.has(k)).length,
-      withinBudget:[...player.cache.values()].reduce((n,e)=>n+e.bytes,0)<=player.budget}
+    const withinBudget=()=>[...player.cache.values()].reduce((n,e)=>n+e.bytes,0)<=player.budget
+    const result={opening:keys.slice(0,3).filter(k=>player.cache.has(k)).length,withinBudget:withinBudget()}
+    // A new phrase returns to two old keys just outside its warm window.
+    // No new audio can finish decoding during this synchronous eviction.
+    player.resetPhrase()
+    const reprise=[8,0,1].map(i=>({pitchMidi:pitches[i],amplitude:.52}))
+    player.prefetch(pitches[8],.52,reprise,1)
+    player.budget=keys.slice(0,4).reduce((n,k)=>n+player.cache.get(k).bytes,0)
+    player.trim()
+    if(!withinBudget() || ![8,0,1].every(i=>player.cache.has(keys[i])))
+      throw Error('Returning phrase was evicted before idle C5 samples')
+    return result
   }finally{player.dispose()}
 }
 

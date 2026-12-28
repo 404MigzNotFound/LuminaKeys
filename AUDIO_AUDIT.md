@@ -23,10 +23,18 @@ After building, run `PROBE_SECONDS=12 npm run benchmark:frames`. The test import
 
 | Viewport | Roll FPS | Roll frame interval, p95 | Roll motion error, p95 | Main window FPS | Late sample starts |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 1280 × 800, DPR 1 | 59.84 | 16.8 ms | 0.87 ms | 59.75 | 0 |
-| 390 × 844, DPR 2 | 60.00 | 16.8 ms | 0.83 ms | 59.84 | 0 |
+| 1280 × 800, DPR 1 | 59.92 | 16.7 ms | 0.83 ms | 59.59 | 0 |
+| 390 × 844, DPR 2 | 60.00 | 16.7 ms | 0.77 ms | 59.92 | 0 |
 
-Motion error compares movement in the score with elapsed frame time at normal speed. No step differed by over 8 ms in this run. The desktop roll had one 50.1 ms frame interval. A steady 60 FPS on every frame remains unverified. The probe counts animation callbacks that draw the roll. It cannot measure physical display scanout or speaker latency.
+Motion error compares movement in the score with elapsed frame time at normal speed. No step differed by over 8 ms in this run. The desktop roll had one 33.4 ms frame interval. A steady 60 FPS on every frame remains unverified. The probe counts animation callbacks that draw the roll. It cannot measure physical display scanout or speaker latency.
+
+### Long playback check
+
+A separate desktop run used a locally transcribed MP3 with Natural Piano at normal speed and 6× CPU throttling during playback. The initial 162-second measurement caught 17 steps with more than 8 ms of motion error. A repeat on the same build showed zero, so the problem was intermittent. The regression suite now also reproduces the clock pattern with a synthetic 183 ms stall and two uneven audio polls.
+
+The updated clock takes one render-time reading per sample and smooths long polls while audio advances. The piano keeps the next phrase first and looks up to 96 notes farther ahead when deciding which decoded samples to evict. The final 162-second check saw 93 sample decodes during playback compared with 119 in the preceding instrumented run. The roll averaged 59.97 FPS with five intervals over 25 ms, a maximum interval of 50 ms and 0.82 ms of motion error at the 95th percentile. The main window averaged 59.56 FPS. No motion error exceeded 3 ms and no measured piano sample started late. The original recording and its score stay out of the repository. There is no verified reference score for this recording.
+
+To repeat the playback check with your own material, set `PROBE_AUDIO` to a local MP3 file and `PROBE_SECONDS` to a duration at least three seconds shorter than the piece, then run `npm run benchmark:frames`. Transcription runs before the throttle starts. Each viewport uses a fresh profile.
 
 ## V3 playback update · mixed v23 and direct v22
 

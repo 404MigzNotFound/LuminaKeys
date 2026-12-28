@@ -66,6 +66,8 @@ export class Piano implements Instrument {
   private requested = new Set<string>()
   // Keep repeats in score order, separate from the recent coverage meter.
   private phrase:string[]=[]
+  private score?:readonly Note[]
+  private next=0
   private excerpt=new Map<string,Entry>()
   private pinned=new Map<Entry,number>()
   fallbacks = 0
@@ -80,7 +82,10 @@ export class Piano implements Instrument {
   private presented = 0
   presentationClock() {
     const ctx=getContext().rawContext as unknown as AudioContext
-    if(ctx.state==='running') this.presented=Math.max(this.presented,ctx.currentTime-outputDelay(ctx))
+    if(ctx.state==='running'){
+      const rendered=ctx.currentTime
+      this.presented=Math.max(this.presented,rendered-outputDelay(ctx,performance.now(),rendered))
+    }
     return this.presented
   }
   private queued = new Set<string>()
@@ -323,7 +328,28 @@ export class Piano implements Instrument {
     // A later decode can finish just before a chord starts. Evict the
     // most distant unused layers first, even when the first key is old.
     const priority=new Map<string,number>()
-    for(let i=this.phrase.length-1;i>=0;i--) priority.set(this.phrase[i],this.phrase.length-i)
+    // The same layers often return just outside the prefetch window.
+    // Rank cached entries by their next use without decoding ahead or
+    // retaining a second copy of the score. Prefer the small damper and
+    // resonance buffers to a large layer with no upcoming strike.
+    const score=this.score
+    if(score){
+      const end=Math.min(score.length,this.next+96)
+      for(let i=end-1;i>=this.next;i--){
+        const n=score[i]
+        const root=rootOf(n.pitchMidi)
+        const layer=layerOf(this.response(n.amplitude,false))
+        priority.set(root+'-'+layer,end-i)
+        priority.set('up-'+root,end-i)
+        priority.set('ring-'+root,end-i)
+      }
+    }
+    for(const key of this.phrase){
+      const root=key.slice(0,key.indexOf('-'))
+      priority.set('up-'+root,97)
+      priority.set('ring-'+root,97)
+    }
+    for(let i=this.phrase.length-1;i>=0;i--) priority.set(this.phrase[i],97+this.phrase.length-i)
     const order=[...this.cache].sort(([a,x],[b,y]) =>
       (priority.get(a)??0)-(priority.get(b)??0) ||
       Number(this.requested.has(a))-Number(this.requested.has(b)) ||
@@ -419,13 +445,16 @@ export class Piano implements Instrument {
   }
 
   resetPhrase() {
+    this.score=undefined
     this.phrase.length=0
     this.requested.clear()
     this.upcoming.clear()
   }
 
   // Warm upcoming notes without waiting for the slower AI worker or a full bank.
-  prefetch(m: number, velocity: number) {
+  prefetch(m: number, velocity: number, score?:readonly Note[],next=0) {
+    this.score=score
+    this.next=next
     const root = rootOf(m)
     const v=this.response(velocity,false)
     const key = root + '-' + layerOf(v)
@@ -658,6 +687,7 @@ export class Piano implements Instrument {
     this.controller.abort()
     this.cache.forEach(e => this.free(e))
     this.cache.clear()
+    this.score=undefined
     this.encoded.clear()
     this.encodedBytes=0
     for(const pan of this.pans.values())pan.dispose()

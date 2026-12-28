@@ -4,10 +4,10 @@ type Output = Pick<AudioContext,'currentTime'> & Partial<Pick<AudioContext,'getO
 
 // Keep rendering time for scheduling. This is the position at the speakers
 // for the roll and for timestamped MIDI, pointer and keyboard events.
-export function outputDelay(ctx:Output, now=performance.now()) {
+export function outputDelay(ctx:Output, now=performance.now(),rendered=ctx.currentTime) {
   const stamp=ctx.getOutputTimestamp?.()
   if(stamp?.contextTime && stamp.performanceTime && stamp.performanceTime<=now+5 && now-stamp.performanceTime<120) {
-    const delay=ctx.currentTime-stamp.contextTime-(now-stamp.performanceTime)/1000
+    const delay=rendered-stamp.contextTime-(now-stamp.performanceTime)/1000
     if(delay>=0 && delay<1) return delay
   }
   return clamp((ctx.baseLatency||0)+(ctx.outputLatency||0),0,1)
@@ -78,7 +78,10 @@ export function damperTail(base:number,key:number,depth:number,held:number){
 // Explicit transport changes and stalled media must stop immediately.
 export function rollMotion(delta:number,elapsed:number,speed:number,media:boolean,moving:boolean){
   if(delta===0 && moving && !media && elapsed>=0 && elapsed<40)return 'hold'
-  if(delta>0 && Math.abs(delta/speed-elapsed/1000)<(media?.026:.12))return 'advance'
+  // The piano can be queued well past a long frame. A moving audio
+  // clock may recover in two polls, one short and the next long.
+  const tolerance=media ? .026 : moving ? .35 : .12
+  if(delta>0 && Math.abs(delta/speed-elapsed/1000)<tolerance)return 'advance'
   return 'reset'
 }
 
@@ -98,8 +101,8 @@ export class RollClock {
     const drift=aim-step
     // Correct sub-frame audio clock quantization over several images.
     // Keep the displayed leading edge moving in the same direction.
-    const smooth=running && dt>=0 && dt<120 && age<horizon &&
-      Math.abs(drift)<(horizon>50?.12:.027)*speed
+    const smooth=running && dt>=0 && dt<horizon && age<horizon &&
+      Math.abs(drift)<(horizon>50?.35:.027)*speed
     // Limit correction to a fraction of a frame, including the first
     // poll after a busy main thread. Do not stretch a seek into a slide.
     const limit=Math.min(.003,dt*.00018)*speed

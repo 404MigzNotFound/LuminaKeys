@@ -4,6 +4,8 @@
 
 Learn from an MP3, WAV, MIDI file, microphone performance, or a built-in score. All transcription and playback run on your device. The public GitHub Pages build uses no paid API, account, external sample service or application backend.
 
+![Choose Moonlight Sonata, play the demo and zoom in on the keys](docs/media/demo-walkthrough.gif)
+
 ## Start playing
 
 Select **Library** to choose a song. The demos are beginner arrangements of Moonlight Sonata, Ode to Joy and Twinkle, Twinkle, Little Star. The first is a study transposed to A minor. On your first visit, tap **Play my first note** to start at middle C. Open **Progress → First five notes** to return. On a phone the lesson zooms in on the keys you need. The zoom button restores the full keyboard.
@@ -122,7 +124,9 @@ do
 done
 ```
 
-Run `npm run benchmark:frames` after a production build to measure the roll and the main window separately under Chromium’s 6× CPU throttle. The probe imports a generated MIDI study and reports frame intervals, motion jitter and late sample starts. Set `PROBE_SECONDS` for a longer run or `PROBE_MIDI` for a local MIDI file with enough playing time. Results depend on the host. See [the audio audit](AUDIO_AUDIT.md) for the measurement limits.
+Run `npm run benchmark:frames` after a production build to measure the roll and the main window separately under Chromium’s 6× CPU throttle. The probe imports a generated MIDI study and reports frame intervals, motion jitter and late sample starts. Set `PROBE_SECONDS` for a longer run. Supply a local file with `PROBE_MIDI` or use `PROBE_AUDIO` for an MP3. The MP3 path waits for local transcription before throttling playback of Natural Piano on both viewports. Leave at least three extra seconds in the recording for startup and shutdown. Results depend on the host. See [the audio audit](AUDIO_AUDIT.md) for the measurement limits.
+
+To regenerate the walkthrough, install FFmpeg and run `node tests/capture.js` after the build. The capture uses a fresh browser profile and the built-in Moonlight Sonata demo.
 
 Run `npm run benchmark` with FFmpeg on the path for the four generated audio cases. The test verifies the MIDI reference, runs the real models in Chromium and writes local analysis to ignored `test-results/`. Set `AUDITION=1` for paired WAV comparisons or `LONG=1` for the extended study. Use **Actions → Extended audio regression → Run workflow** or include `[audio-lab]` in the tip commit to run all eight jobs. The transfer job also checks out the previous engine and compares it against the same five MIDI-verified exercises on the same runner. The long study measures actual rendered piano against highlight timing across all 21 speeds. The endurance studies use 30, 180, 300 and 600 seconds of generated audio with an emulated mobile viewport and memory hint. They test cancellation and recovery before transcription. Keep personal recordings and listening exports outside version control.
 

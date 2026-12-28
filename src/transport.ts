@@ -15,7 +15,7 @@ export interface Instrument {
   silence?(manual: boolean): void
   preloadSeconds?(playing:boolean): number
   resetPhrase?(): void
-  prefetch?(pitch: number, velocity: number): void
+  prefetch?(pitch: number, velocity: number, score?:readonly Note[], next?:number): void
   level?(): number
 }
 
@@ -56,7 +56,7 @@ export class Transport {
     const until=Math.min(stop,at+seconds*(this.playing?this.speed:1))
     while (this.preload < notes.length && notes[this.preload].startTimeSeconds < until) {
       const n = notes[this.preload++]
-      this.voice?.prefetch?.(this.pitch(n),n.amplitude)
+      this.voice?.prefetch?.(this.pitch(n),n.amplitude,notes,this.preload)
     }
   }
   coaching = false
