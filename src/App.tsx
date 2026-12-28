@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AudioLines, BookOpen, LibraryBig, Trophy, Sparkles, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileMusic,
@@ -50,13 +50,28 @@ function Art({ song }: { song: Song }) {
 }
 
 function Timeline({ song, transport, seek }: { song: Song, transport: Transport, seek: (s: number) => void }) {
-  // Playback moves the scrubber continuously. Update only the timeline on
-  // these ticks, leaving the keyboard, controls and dialogs mounted.
-  const [, refresh] = useState(0)
-  useEffect(()=>{
-    transport.onPosition = () => refresh(frame=>frame+1)
+  // Keep the range accessible while moving its indicator. No React
+  // render or SVG path reconciliation is needed for a clock update.
+  const wave=useRef<HTMLDivElement>(null)
+  const elapsed=useRef<HTMLTimeElement>(null)
+  const range=useRef<HTMLInputElement>(null)
+  useLayoutEffect(()=>{
+    const stops=wave.current!.querySelectorAll('stop')
+    const track=wave.current!, input=range.current!, label=elapsed.current!
+    transport.onPosition=()=>{
+      const t=transport.time, offset=t/song.duration*100+'%'
+      track.style.setProperty('--level',offset)
+      for(const stop of stops)stop.setAttribute('offset',offset)
+      input.value=String(t)
+      const text=clock(t)
+      if(label.textContent!==text){
+        label.textContent=text
+        input.setAttribute('aria-valuetext',text+' of '+clock(song.duration))
+      }
+    }
     return () => { transport.onPosition = () => {} }
-  },[transport])
+  },[transport,song])
+  useLayoutEffect(()=>{ transport.onPosition() })
   const time = transport.time
   const progress = time / song.duration * 100
   const bars = useMemo(() => Array.from({ length: 160 }, (_, i) => {
@@ -64,8 +79,8 @@ function Timeline({ song, transport, seek }: { song: Song, transport: Transport,
     return 'M' + (i*5+2.5) + ' ' + (22-height) + 'v' + height*2
   }).join(''), [song])
   return <div className="timeline flex items-center">
-    <time>{clock(time)}</time>
-    <div className="wave relative min-w-0 flex-1" style={{ '--level': progress + '%' } as CSSProperties}>
+    <time ref={elapsed}>{clock(time)}</time>
+    <div ref={wave} className="wave relative min-w-0 flex-1" style={{ '--level': progress + '%' } as CSSProperties}>
       <svg viewBox="0 0 800 44" preserveAspectRatio="none" aria-hidden="true">
         <defs><linearGradient id="played">
           <stop offset={progress + '%'} stopColor="#bd9bff"/><stop offset={progress + '%'} stopColor="#4d5064"/>
@@ -74,13 +89,13 @@ function Timeline({ song, transport, seek }: { song: Song, transport: Transport,
           d={bars} />
       </svg>
       <span className="playhead" />
-      <input type="range" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+      <input ref={range} type="range" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
         aria-label="Song position" min={0} max={song.duration} value={time} step="any"
         aria-valuetext={clock(time) + ' of ' + clock(song.duration)}
         onKeyDown={e => {
           if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
             e.preventDefault()
-            seek(time + (e.key === 'ArrowRight' ? 1 : -1))
+            seek(transport.time + (e.key === 'ArrowRight' ? 1 : -1))
           }
         }}
         onChange={e => seek(e.currentTarget.valueAsNumber)} />

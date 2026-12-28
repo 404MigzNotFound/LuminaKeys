@@ -1,3 +1,4 @@
+import {hann} from './window.ts'
 import {clamp, endOf, type Note} from './music.ts'
 
 const rate=22050
@@ -51,6 +52,7 @@ export function measuredAttack(x:Float32Array,n:Note,earliest:number) {
   const stride=Math.round(rate*.004)
   const c=2*Math.cos(2*Math.PI*f/rate)
   const center=Math.round(at*rate)
+  const taper=hann(width)
   const envelope=new Float64Array(47)
   let max=0
   for(let k=0;k<envelope.length;k++){
@@ -58,7 +60,7 @@ export function measuredAttack(x:Float32Array,n:Note,earliest:number) {
     if(start<0 || start+width>x.length) continue
     let a=0,b=0,power=0
     for(let i=0;i<width;i++){
-      const v=x[start+i]*(.5-.5*Math.cos(2*Math.PI*i/width))
+      const v=x[start+i]*taper[i]
       const next=v+c*a-b
       b=a
       a=next

@@ -1,12 +1,13 @@
 import { RollClock } from './timing.ts'
 import { Scene, type RollState } from './rollScene.ts'
-import type { PaintRequest } from './roll.ts'
+import type { PaintRequest, ClockUpdate } from './roll.ts'
 import font from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url'
 
 let scene:Scene
 let frame=0
 let score:PaintRequest['score']
-let request:PaintRequest
+let request:ClockUpdate
+let layout:PaintRequest['layout']
 let state:RollState
 const lastKeys=new Set<number>()
 let repaint=false
@@ -17,7 +18,7 @@ const cursor=new RollClock()
 // A seek, frozen clock or Wait gate resets the prediction immediately.
 function draw(frameTime:number){
   frame=0
-  const {layout,stamp,time,level,coast,stop}=request
+  const {stamp,time,level,coast,stop}=request
   const now=performance.timeOrigin+frameTime
   const age=Math.max(0,now-stamp)
   const position=cursor.position(now,stamp,time,state.speed,stop,coast)
@@ -37,7 +38,7 @@ function draw(frameTime:number){
   if(moving || scene.animating(state,now-origin))frame=requestAnimationFrame(draw)
 }
 
-self.onmessage=({data}:MessageEvent<PaintRequest|{prepare:PaintRequest['layout']}|{surface:OffscreenCanvas,origin:number}>)=>{
+self.onmessage=({data}:MessageEvent<PaintRequest|ClockUpdate|{prepare:PaintRequest['layout']}|{surface:OffscreenCanvas,origin:number}>)=>{
   if('surface' in data){
     origin=data.origin
     scene=new Scene(data.surface)
@@ -53,9 +54,13 @@ self.onmessage=({data}:MessageEvent<PaintRequest|{prepare:PaintRequest['layout']
     scene.layout(...data.prepare)
     return
   }
-  score=data.score??score
-  if(!score)return
+  if('state' in data){
+    score=data.score??score
+    if(!score)return
+    layout=data.layout
+    state={...score,...data.state}
+  }
+  if(!state)return
   request=data
-  state={...score,...data.state}
   if(!frame)frame=requestAnimationFrame(draw)
 }

@@ -1,3 +1,4 @@
+import {hann} from './window.ts'
 import { transients, type Pulse } from './evidence.ts'
 import { clamp, endOf, lowerBound } from './music.ts'
 import type { Note } from './music.ts'
@@ -58,7 +59,7 @@ export type Detection = {
   pitchMidi: number, startFrame: number, durationFrames: number, amplitude: number
 }
 
-export function candidate(raw: Detection, frames: number[][], onsets: number[][],
+export function candidate(raw: Detection, frames: ArrayLike<number>[], onsets: ArrayLike<number>[],
   offset: number, length: number): Candidate | undefined {
   const col = raw.pitchMidi - 21
   const at = offset + frameTime(raw.startFrame)
@@ -94,10 +95,11 @@ function tonalSupport(pcm: Float32Array, n: Note) {
   const hz = 440 * 2 ** ((n.pitchMidi-69)/12)
   const sample = Math.floor(n.startTimeSeconds*sampleRate)
   const count = Math.min(pcm.length-sample, Math.floor(sampleRate * Math.min(n.durationSeconds,clamp(10/hz,.08,.17))))
+  const taper=hann(count)
   const coeff = 2 * Math.cos(2*Math.PI*hz/sampleRate)
   let a = 0, b = 0, power = 0
   for (let i=0;i<count;i++) {
-    const x = pcm[sample+i] * (.5-.5*Math.cos(2*Math.PI*i/count))
+    const x = pcm[sample+i] * taper[i]
     const v = x + coeff*a - b
     b = a
     a = v
@@ -186,13 +188,14 @@ function newAttack(pcm: Float32Array, midi: number, time: number, gap:number) {
   // Longer windows smear consecutive hammer strikes in the lowest octave.
   const size = Math.round((midi>=48 ? .08 : clamp(3/hz,.047,.066))*sampleRate)
   if (center < size || center+size > pcm.length) return true
+  const taper=hann(size)
   function measure(multiple:number, offset:number) {
     const step = 2*Math.PI*hz*multiple/sampleRate
     const dx = Math.cos(step), dy = Math.sin(step)
     let x = Math.cos(step*offset), y = Math.sin(step*offset)
     let re = 0, im = 0, power = 0
     for (let i=0; i<size; i++) {
-      const sample = pcm[center+offset+i] * (.5-.5*Math.cos(2*Math.PI*i/size))
+      const sample = pcm[center+offset+i] * taper[i]
       re += x*sample
       im += y*sample
       power += sample*sample
@@ -304,13 +307,14 @@ function lockedOctave(n:Note, bass:Note, pcm:Float32Array) {
   if (duration<.4 || Math.abs(endOf(n)-endOf(bass))>.16) return false
   const size=Math.round(.1*sampleRate)
   const omega=2*Math.PI*440*2**((bass.pitchMidi-69)/12)/sampleRate
+  const taper=hann(size)
   let ratio=0, phase=0
   for (let frame=0;frame<4;frame++) {
     const offset=Math.round((start+.012+frame*(duration-.13)/3)*sampleRate)
     if (offset+size>pcm.length) return false
     let x=0,y=0,u=0,v=0,power=0
     for (let j=0;j<size;j++) {
-      const s=pcm[offset+j]*(.5-.5*Math.cos(2*Math.PI*j/size))
+      const s=pcm[offset+j]*taper[j]
       const c=Math.cos(omega*j), d=Math.sin(omega*j)
       x+=s*c
       y+=s*d
@@ -366,11 +370,12 @@ function pitchedBass(n:Note,pcm:Float32Array) {
   const size=Math.round(.085*sampleRate), stride=Math.round(.035*sampleRate)
   const span=Math.min(pcm.length-start,Math.round(sampleRate*clamp(n.durationSeconds+.045,.16,.37)))
   const omega=2*Math.PI*hz/sampleRate
+  const taper=hann(size)
   let lastX=0,lastY=0,prior=0,stable=0,longest=0
   for(let offset=0;offset+size<=span;offset+=stride){
     let x=0,y=0,power=0
     for(let j=0;j<size;j++){
-      const s=pcm[start+offset+j]*(.5-.5*Math.cos(2*Math.PI*j/size))
+      const s=pcm[start+offset+j]*taper[j]
       const angle=(j+offset)*omega
       x+=s*Math.cos(angle)
       y+=s*Math.sin(angle)
@@ -416,11 +421,12 @@ function restoreReleases(notes:Note[],pcm:Float32Array,joined:Set<Note>) {
     const start=Math.round(end*sampleRate)-size
     if(start<0) {result.push(n);continue}
     let lastX=0,lastY=0,prior=0,initial=0,until=end,weak=0
+    const taper=hann(size)
     const cx=Math.cos(w),cy=Math.sin(w)
     for(let pos=start;pos+size<=limit*sampleRate;pos+=stride) {
       let x=0,y=0,power=0,c=Math.cos(w*pos),s=Math.sin(w*pos)
       for(let j=0;j<size;j++) {
-        const v=pcm[pos+j]*(.5-.5*Math.cos(2*Math.PI*j/size))
+        const v=pcm[pos+j]*taper[j]
         x+=c*v
         y+=s*v
         power+=v*v

@@ -202,13 +202,105 @@ function release(x:Float32Array,n:Note,next:number) {
   return answer
 }
 
+// Test a suspected overtone against the moving phase of its parent.
+// Detuning affects both partials proportionally. An independent treble
+// attack usually changes either this phase relation or the amplitude ratio.
+function lockedPartial(x:Float32Array,n:Note,parent:Note,multiple:number){
+  const start=Math.max(n.startTimeSeconds,parent.startTimeSeconds)+.04
+  const span=Math.min(endOf(n),endOf(parent))-start
+  if(span<.07 || span<n.durationSeconds*.6)return false
+  const f=440*2**((parent.pitchMidi-69)/12)
+  const width=Math.round(rate*clamp(18/f,.045,.084))
+  if(span*rate<width*1.65)return false
+  const a=filterPair(f,width),b=filterPair(f*multiple,width)
+  const count=Math.ceil((span*rate-width)/(width*.5))
+  let ratio=0,phase=0
+  for(let i=0;i<=count;i++){
+    const pos=Math.round(start*rate+(span*rate-width)*i/count)
+    if(pos<0 || pos+width>x.length)return false
+    let rx=0,ry=0,sx=0,sy=0,power=0
+    for(let j=0;j<width;j++){
+      const v=x[pos+j]
+      power+=v*v
+      rx+=v*a.x[j];ry+=v*a.y[j]
+      sx+=v*b.x[j];sy+=v*b.y[j]
+    }
+    const base=Math.hypot(rx,ry),amp=Math.hypot(sx,sy)
+    if(base*base<width*power*.002 || amp<base*.008 || amp>base*.36 || base<.001)return false
+    const angle=Math.atan2(sy,sx)-multiple*Math.atan2(ry,rx)
+    if(!i){phase=angle;ratio=amp/base}
+    else if(Math.abs(turn(angle-phase))>.55 || Math.abs(amp/base/ratio-1)>.28)return false
+  }
+  return true
+}
+
+const pairs=new Map<string,{x:Float32Array,y:Float32Array}>()
+function filterPair(f:number,size:number){
+  const key=f+'/'+size
+  const hit=pairs.get(key)
+  if(hit)return hit
+  const x=new Float32Array(size),y=new Float32Array(size)
+  const w=2*Math.PI*f/rate
+  for(let i=0;i<size;i++){
+    const a=.5-.5*Math.cos(2*Math.PI*i/size)
+    x[i]=a*Math.cos(w*i)
+    y[i]=a*Math.sin(w*i)
+  }
+  const pair={x,y}
+  if(pairs.size>=48)pairs.delete(pairs.keys().next().value!)
+  pairs.set(key,pair)
+  return pair
+}
+
+function overtone(x:Float32Array,n:Note,notes:Note[],i:number){
+  if(n.lead || n.pitchMidi<70 || (n.confidence??1)>.55)return false
+  let from=i
+  while(from && notes[from-1].startTimeSeconds>=n.startTimeSeconds-.045)from--
+  for(let j=from;j<notes.length && notes[j].startTimeSeconds<=n.startTimeSeconds+.045;j++){
+    const base=notes[j],d=n.pitchMidi-base.pitchMidi
+    const harmonic=d===19?3:d===28?5:d===31?6:0
+    if(harmonic && base.amplitude>=n.amplitude && base.durationSeconds>=n.durationSeconds*.85 &&
+       lockedPartial(x,n,base,harmonic))return true
+  }
+  return false
+}
+
+// A drum or a moving chord can briefly mask the middle of a long
+// sustain. Estimate detuning from the two clean wings of the interval.
+// Accept only if the predicted phase also agrees across the gap, with
+// no amplitude reset, intervening silence or rapid dip at the join.
+function maskedSustain(x:Float32Array,left:Note,right:Note){
+  const p=left.pitchMidi,t=right.startTimeSeconds,gap=t-endOf(left)
+  if(p<40 || p>78 || left.lead || right.lead || gap>.72 ||
+     left.durationSeconds<.18 || right.durationSeconds<.09 ||
+     (right.confidence??1)>.74)return false
+  const rows=trace(x,p,Math.min(endOf(left),t)-.126,t+.104,false,true)
+  const last=rows.length-1
+  const start=rows[0],end=rows[last]
+  const a=turn(rows[3].phase-start.phase)/3,b=turn(end.phase-rows[last-3].phase)/3
+  if(Math.abs(a-b)>.045 || Math.abs(a)>.4 || end.amp>start.amp*1.22 ||
+     end.amp<start.amp*.1 || Math.abs(turn(end.phase-start.phase-last*(a+b)/2))>.48)return false
+  let floor=Infinity
+  for(let j=0;j<=last;j++){
+    const row=rows[j]
+    floor=Math.min(floor,row.amp)
+    if(row.share<.00026 || row.amp>floor*1.85 || row.amp<start.amp*.09 ||
+       Math.abs(turn(row.phase-start.phase-j*(a+b)/2))>.59)return false
+  }
+  const edge=trace(x,p,t-.055,t+.055,true)
+  const first=edge[0].amp,lastAmp=edge.at(-1)!.amp
+  const min=Math.min(first,lastAmp)
+  return lastAmp<first*1.55 && edge.every(row=>row.amp>min*.55 && row.share>.00006)
+}
+
 export function sustain(notes:Note[],x:Float32Array){
   const prior=new Map<number,Note>()
   const out:Note[]=[]
-  for(const n of notes){
-    if(swept(x,n)) continue
+  for(let i=0;i<notes.length;i++){
+    const n=notes[i]
+    if(swept(x,n) || overtone(x,n,notes,i)) continue
     const last=prior.get(n.pitchMidi)
-    if(last && (continuousAttack(x,last,n) || bridge(x,last,n) || ringing(x,last,n))){
+    if(last && (continuousAttack(x,last,n) || bridge(x,last,n) || ringing(x,last,n) || maskedSustain(x,last,n))){
       last.durationSeconds=Math.max(endOf(last),endOf(n))-last.startTimeSeconds
       last.reason='Merged · continuous tuned partial'
       continue

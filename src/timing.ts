@@ -80,14 +80,17 @@ export class RollClock {
   private last=0
   position(now:number,stamp:number,time:number,speed:number,stop:number,running:boolean){
     const dt=now-this.at
-    const age=clamp(now-stamp,0,350)
+    // rAF reports the start of the refresh. A clock message delivered
+    // later in the same frame describes a slightly *future* position.
+    // Project it back too, otherwise every new poll speeds up the roll.
+    const age=clamp(now-stamp,-20,350)
     const aim=time+(running?(age+clamp(dt/2,0,8))*speed/1000:0)
     const step=this.last+Math.max(0,dt)*speed/1000
     const drift=aim-step
     // Correct sub-frame audio clock quantization over several images.
     // Keep the displayed leading edge moving in the same direction.
     const smooth=running && dt>=0 && dt<50 && age<350 && Math.abs(drift)<.027*speed
-    this.last=Math.min(stop,smooth?Math.max(this.last,step+drift*.25):aim)
+    this.last=clamp(smooth?Math.max(this.last,step+drift*.16):aim,0,stop)
     this.at=now
     return this.last
   }

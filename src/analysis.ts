@@ -1,3 +1,4 @@
+import {hann} from './window.ts'
 import { sustain } from './sustain.ts'
 import { displacedBass, measuredAttack } from './partials.ts'
 import { clamp, endOf, lowerBound, type Note } from './music.ts'
@@ -68,21 +69,6 @@ function energy(x:Signal,at:number,length:number) {
   let power=0
   for(let i=a;i<b;i++) power+=x[i]*x[i]
   return power/Math.max(1,b-a)/(x instanceof Int16Array ? 32768**2 : 1)
-}
-
-// Reuse the taper across keys and channels. Never retain arbitrary
-// recording-length windows in the worker.
-const tapers=new Map<number,Float64Array>()
-function hann(length:number) {
-  const hit=tapers.get(length)
-  if(hit)return hit
-  const out=new Float64Array(length), step=2*Math.PI/length
-  for(let i=0;i<length;i++)out[i]=.5-.5*Math.cos(step*i)
-  if(length<=4608){
-    if(tapers.size>=24)tapers.delete(tapers.keys().next().value!)
-    tapers.set(length,out)
-  }
-  return out
 }
 
 // Short and sustained pitch evidence normalized to local broadband energy.
@@ -237,6 +223,39 @@ function coherent(x:Float32Array,pitch:number,left:number,right:number,mode:'nor
   return true
 }
 
+// A major/minor third above a real bass can imply a second, virtual
+// fundamental when the upper chord supplies its second and third partials.
+// Check the body away from a kick at either edge. A quiet fundamental or
+// a separate fifth harmonic in either signal vetoes the rejection.
+function virtualBass(n:Note,notes:Note[],pcm:Float32Array,reference:Signal){
+  const p=n.pitchMidi,t=n.startTimeSeconds,d=n.durationSeconds
+  if(n.lead || p<30 || p>=50 || d<.14 || (n.confidence??1)>.72)return false
+  const width=Math.min(.235,d*.85)
+  const center=t+(d-width)/2
+  if(band(pcm,p+12,center,width).share<.019)return false
+  let rival=false
+  for(let i=lowerBound(notes,Math.max(0,t-4));i<notes.length;i++){
+    const other=notes[i]
+    if(other.startTimeSeconds>t+.08)break
+    const delta=Math.abs(other.pitchMidi-p)
+    if(delta>=2 && delta<=6 && endOf(other)>t+.09 &&
+       band(pcm,other.pitchMidi,center,width).share>.025){rival=true;break}
+  }
+  if(!rival)return false
+  const absent=(x:Signal)=>{
+    const steps=Math.max(1,Math.ceil((d-width)/(width*.55)))
+    let weak=0
+    for(let i=0;i<=steps;i++){
+      const at=t+(d-width)*i/steps
+      const fundamental=band(x,p,at,width).share
+      if(fundamental>.05 || band(x,p+27.86,at,width).share>.008)return false
+      if(fundamental<.004 && band(x,p+12,at,width).share>.015)weak++
+    }
+    return weak>=(steps+1)*.5
+  }
+  return absent(pcm) && (reference===pcm || absent(reference))
+}
+
 // Verify candidates against two timescales and the independent mix. Retain
 // every pre-filter observation for the editor, even when the player omits it.
 export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[],reference:Signal=pcm) {
@@ -278,7 +297,7 @@ export function verify(raw:Note[],cleaned:Note[],pcm:Float32Array,pulses:Pulse[]
   }
   let pulse=0
   for(let i=0;i<ranked.length;i++){
-    if(early.has(ranked[i]))continue
+    if(early.has(ranked[i]) || virtualBass(ranked[i],ranked,pcm,reference))continue
     const n=ranked[i],at=n.startTimeSeconds,p=n.pitchMidi
     const width=Math.min(n.durationSeconds,p<50?.17:.11)
     const body=band(pcm,p,at,width)

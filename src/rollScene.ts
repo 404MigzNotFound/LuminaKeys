@@ -12,6 +12,7 @@ function surface():Surface {
   return typeof document==='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas')
 }
 type Tile={image:Surface,x:number,y:number}
+type BarArt={path:Path2D,fill:CanvasGradient,font:string,label:string}
 const burstX=Array.from({length:16},(_,i)=>2*Math.sin(i*12.083))
 const sparkX=Array.from({length:16},(_,i)=>Math.sin(i*7.13))
 interface Key { midi: number, x: number, w: number, black: boolean }
@@ -101,9 +102,13 @@ export class Scene {
   private beams = new Map<number, number>()
   protected burstUntil = 0
   private cachedColors: string[] = []
+  // Paths are relative to the leading edge, so the whole bar can travel
+  // by a fractional distance without rebuilding or resampling its outline.
+  private bars=new Map<number,BarArt>()
   private tiles=new Map<number,Tile>()
   private tilePixels=0
   private invalidateTiles(){
+    this.bars.clear()
     this.tiles.clear()
     this.tilePixels=0
   }
@@ -310,8 +315,9 @@ export class Scene {
     c.restore()
   }
 
-  private bar(c: Ctx, m: number, top: number, bottom: number, side?: number, finger?: number, raw = m, lane?:Lane, uncertain=false) {
+  private bar(c: Ctx, m: number, length: number, bottom: number, side?: number, finger?: number, raw = m, index=-1, uncertain=false) {
     const k = this.keys[m - LOW], col = side === undefined ? this.palette(m) : this.shades[side]
+    const lane=this.lanes[index]
     const centerX=k.x+k.w/2
     if (centerX<0 || centerX>this.w) return
     const half=k.w*(k.black ? .48 : .405)
@@ -326,24 +332,35 @@ export class Scene {
     const x=split ? left+w*registers.indexOf(raw) : left
     // The leading edge is the attack. Shorten only the release edge
     // for a same-key re-strike, never an isolated short note.
-    const length=bottom-top
     const h = Math.max(1,length-Math.min(length*.3,lane?.gap??0))
     if (h<=2 || w<=2) {
       c.fillStyle=col[1]
       c.fillRect(x,bottom-h,Math.max(.5,w-.4),h)
       return
     }
-    top = bottom - h
-    const g = c.createLinearGradient(0, top, 0, bottom)
-    g.addColorStop(0, col[1])
-    g.addColorStop(1, col[2])
-    const r = Math.min(w / 3, h / 2, 6)
-    shape(c, x + .5, top + .5, w - 1, h - 1, r)
-    c.fillStyle = g
-    c.fill()
-    c.strokeStyle = col[0]
-    c.lineWidth = 1
-    c.stroke()
+    const r=Math.min(w/3,h/2,6)
+    let art=this.bars.get(index)
+    if(!art){
+      const path=new Path2D()
+      path.roundRect(x+.5,.5-h,w-1,h-1,r)
+      const fill=c.createLinearGradient(0,-h,0,0)
+      fill.addColorStop(0,col[1])
+      fill.addColorStop(1,col[2])
+      art={path,fill,font:'700 '+clamp(w*.42,7,13)+'px "Geist Variable", sans-serif',label:nameOf(split?raw:m)}
+      if(index>=0){
+        if(this.bars.size>=256)this.bars.delete(this.bars.keys().next().value!)
+        this.bars.set(index,art)
+      }
+    }
+    const top=bottom-h
+    c.save()
+    c.translate(0,bottom)
+    c.fillStyle=art.fill
+    c.fill(art.path)
+    c.strokeStyle=col[0]
+    c.lineWidth=1
+    c.stroke(art.path)
+    c.restore()
     c.fillStyle = '#ffffff35'
     c.fillRect(x + 2, top + r, 1.25, h - 2 * r)
     if(uncertain && w>4 && h>5) {
@@ -371,21 +388,21 @@ export class Scene {
       c.font = '650 11px "Geist Variable", sans-serif'
       c.textAlign = 'center'
       c.textBaseline = 'middle'
-      c.fillText(String(finger), x + w / 2, Math.max(top + 10, 9))
+      c.fillText(String(finger), x + w / 2, top + 10)
     }
     if (this.labels && h > 12) {
       c.fillStyle = col[4]
-      c.font = '700 ' + clamp(w * .42, 7, 13) + 'px "Geist Variable", sans-serif'
+      c.font = art.font
       c.textAlign = 'center'
       c.textBaseline = 'middle'
-      const center = Math.min(bottom, this.line) - Math.min(16, h / 2)
+      const center = bottom - Math.min(16, h / 2)
       if (w < 13 && h > 16) {
         c.save()
         c.translate(x + w / 2, center)
         c.rotate(-Math.PI / 2)
-        c.fillText(nameOf(split ? raw : m), 0, 0, Math.min(h - 3, 23))
+        c.fillText(art.label, 0, 0, Math.min(h - 3, 23))
         c.restore()
-      } else c.fillText(nameOf(split ? raw : m), x + w / 2, center, w - 2)
+      } else c.fillText(art.label, x + w / 2, center, w - 2)
     }
   }
 
@@ -393,7 +410,7 @@ export class Scene {
     const { ctx: c, line, w, h, ratio } = this
     if (w <= 0 || h <= 0 || !this.fade) return
     const { song, listening } = t
-    if (this.cachedColors.length!==t.colors.length || this.cachedColors.some((v,i)=>v!==t.colors[i])) {
+    if (this.cachedColors[0]!==t.colors[0] || this.cachedColors[1]!==t.colors[1]) {
       this.invalidateTiles()
       this.cachedColors = t.colors.slice()
       this.shades = t.colors.map(colors)
@@ -401,6 +418,7 @@ export class Scene {
     }
     this.byNote.clear()
     if (t.targets !== this.targets) {
+      this.bars.clear()
       this.targets = t.targets
       let end=0
       this.ends=t.targets.map(n=>end=Math.max(end,endOf(n)))
@@ -420,15 +438,14 @@ export class Scene {
       this.light = Math.max(level, this.light * .86)
       if (this.light > .015) {
         c.globalAlpha = Math.min(.85, this.light * 1.15)
-        for (const side of [0,1]) {
+        for (let side=0;side<2;side++)
           glow(c, w * (.21 + side * .47), line, w * .45, line * .86, this.shades[side][3] + '44')
-        }
         c.globalAlpha = 1
       }
     }
     const position = listening ? (now - t.liveStart) / 1000 : time
     const beatLine = (at:number,measure?:number) => {
-      const y = Math.round(line - (at-position)*scale)
+      const y = line - (at-position)*scale
       c.fillStyle = measure ? '#c6d1ff38' : '#c6d1ff16'
       c.fillRect(0,y,w,measure ? 1.5 : 1)
       if (measure && y>22 && y<line-8) {
@@ -462,7 +479,7 @@ export class Scene {
         active.add(p)
         const age = Math.max(0, now - since)
         const gap = this.motion ? Math.max(0, 1 - age / 210) ** 2 * line * .6 : 0
-        this.bar(c, p, line - gap - 32 - age * scale / 1000, line - gap)
+        this.bar(c, p, 32 + age * scale / 1000, line - gap)
       }
     } else {
       const notes = t.targets
@@ -474,12 +491,12 @@ export class Scene {
         if (start > time + ahead) break
         if (endOf(n) <= time) continue
         const p = pianoPitch(n.pitchMidi)
-        const waiting = targets.some(target=>target.startTimeSeconds===start && pianoPitch(target.pitchMidi)===p)
+        const waiting = targets.length>0 && targets.some(target=>target.startTimeSeconds===start && pianoPitch(target.pitchMidi)===p)
         const bottom = waiting ? line - 5 : line - (start - time) * scale
         const side = (n.hand ?? (n.pitchMidi < MIDDLE ? 'Left':'Right')) === 'Left' ? 0 : 1
         if (start <= time && !waiting && !t.wait && (!t.coaching || t.auto)) active.add(p)
         if (start <= time || waiting) this.byNote.set(p,side)
-        this.bar(c, p, bottom - n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi, this.lanes[i], (n.confidence??1)<.5)
+        this.bar(c, p, n.durationSeconds * scale, bottom, side, t.fingers ? n.finger : undefined, n.sourcePitch ?? n.pitchMidi, i, (n.confidence??1)<.5)
       }
 
     }
@@ -514,7 +531,7 @@ export class Scene {
       c.globalAlpha = 1
     }
     c.fillStyle = this.fade
-    c.fillRect(0, 0, w, line)
+    c.fillRect(0, 0, w, Math.min(94,line*.32))
     c.restore()
     for (const k of this.keys) if (!k.black && active.has(k.midi))
       this.stamp(c, k, active.has(k.midi))

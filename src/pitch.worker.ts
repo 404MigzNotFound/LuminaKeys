@@ -2,7 +2,8 @@ import { verify } from './analysis.ts'
 import { chordsOf } from './harmony.ts'
 import * as tf from '@tensorflow/tfjs'
 import {configureWasm} from './wasm.ts'
-import { BasicPitch, outputToNotesPoly } from '@spotify/basic-pitch'
+import {decodeHeads} from './decoder.ts'
+import { BasicPitch } from '@spotify/basic-pitch'
 import { rhythmOf, adjustAttacks } from './rhythm.ts'
 import { transients } from './evidence.ts'
 import type { Note } from './music.ts'
@@ -40,37 +41,40 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
     // Pad both edges to catch the first attack and avoid truncating the last
     // notes when the model limits the number of returned frames.
     const pad = 4096
-    const window = new Float32Array(end-start+pad+8192)
-    window.set(pcm.subarray(start,end),pad)
-    const frames: number[][] = [], onsets: number[][] = []
+    const length=end-start+pad+8192
+    const frames:Float32Array[]=[], onsets:Float32Array[]=[]
     // Basic Pitch 1.0.1 prepends half an overlap and retains 142
     // rows per frame. Frame in PCM to avoid a large stacked tensor and
     // a dtype-less tf.fill on the WASM backend. Drop each contour output
     // before processing the next window; only two 88-key heads are used.
     const size=2*rate-256, margin=15*256
     const frame=new Float32Array(size)
-    const count=Math.floor(window.length*Math.floor(rate/256)/rate)
-    for(let pos=-margin;frames.length<count && pos<window.length;pos+=size-2*margin){
-      frame.fill(0)
-      frame.set(window.subarray(Math.max(0,pos),pos+size),Math.max(0,-pos))
+    const count=Math.floor(length*Math.floor(rate/256)/rate)
+    for(let pos=-margin;frames.length<count && pos<length;pos+=size-2*margin){
+      const at=start+pos-pad
+      const a=Math.max(start,at),b=Math.min(end,at+size)
+      if(a>at || b<at+size)frame.fill(0)
+      if(b>a)frame.set(pcm.subarray(a,b),a-at)
       tf.engine().startScope()
       try {
         const input=tf.tensor3d(frame,[1,size,1])
         const [f,o]=await detector.evaluateSingleFrame(input,0)
         const remaining=count-frames.length
-        const read=async (output:tf.Tensor3D)=>{
+        const read=async (output:tf.Tensor3D,target:Float32Array[])=>{
           const rows=detector.unwrapOutput(output)
-          return (rows.shape[0]>remaining ? rows.slice([0,0],[remaining,-1]) : rows).array()
+          const data=await rows.data() as Float32Array
+          for(let j=0;j<Math.min(remaining,rows.shape[0]);j++)
+            target.push(data.subarray(j*88,(j+1)*88))
         }
-        frames.push(...await read(f))
-        onsets.push(...await read(o))
+        await read(f,frames)
+        await read(o,onsets)
       } finally {
         tf.engine().endScope()
       }
       postMessage({progress:(i+Math.min(stride,pcm.length-i)*frames.length/count)/pcm.length})
     }
     if (!frames.length) continue
-    const batch = outputToNotesPoly(frames, onsets, mixed ? .46 : .41, mixed ? .32 : .28, mixed ? 5 : 4, true, null, null, true, 6)
+    const batch = decodeHeads(frames,onsets,mixed)
     batch.sort((a,b) => a.startFrame-b.startFrame)
     for (const raw of batch) {
       const n = candidate(raw,frames,onsets,(start-pad)/rate,pcm.length/rate)

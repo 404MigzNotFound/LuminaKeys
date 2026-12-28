@@ -16,6 +16,7 @@ const hz = (p: number) => Frequency(p, 'midi').toFrequency()
 
 interface Entry {
   hammer: number
+  skip: number
   pcm: AudioBuffer
   root: number
   layer: number
@@ -83,16 +84,20 @@ export class Piano implements Instrument {
   private closed = false
   private controller = new AbortController()
   private readonly small = limitedMemory()
-  private readonly budget = (this.small ? 38 : 112) * 1048576
-  readonly scheduleAhead = this.small ? { min:.64, max:1.02 } : { min:.68, max:1.28 }
+  // Make room for a chord, its releasing predecessors and the next
+  // chord together. Repeatedly decoding an evicted 16s stereo layer can
+  // cost more transient memory than keeping the phrase resident.
+  private readonly budget = (this.small ? 88 : 128) * 1048576
+  private cachedBytes=0
+  readonly scheduleAhead = this.small ? { min:.76, max:1.14 } : { min:.8, max:1.4 }
   private reserve=0
   preloadSeconds(playing:boolean) {
     // On a larger cache decode the opening phrase while the score is
     // idle. Leave room for the attack layers on a small cache.
-    if(!playing) return this.small ? .4 : 4
-    // Expand only when sample delivery falls behind. Earlier queued notes
-    // retain eviction priority under the same decoded-byte budget.
-    return this.small ? 1.62+Math.min(.8,this.reserve) : 3.6+this.reserve
+    if(!playing) return this.small ? 1.2 : 4
+    // Expand only when sample delivery falls behind. Protect imminent
+    // notes before speculative layers in the decoded bank.
+    return this.small ? 1.92+Math.min(.8,this.reserve) : 3.6+this.reserve
   }
   private fallback = new PolySynth(Synth, {
     oscillator: { type: 'custom', partials: [1, .42, .18, .08, .035] },
@@ -116,7 +121,7 @@ export class Piano implements Instrument {
     this.ceiling.connect(getContext().rawContext.destination)
     this.meter.fftSize = this.wave.length
     this.output.connect(this.meter)
-    // A speculative warm set alone can evict the first chord on a 38 MiB
+    // A speculative warm set alone can evict the first chord on a constrained
     // cache. Let the transport supply the exact opening layers on phones.
     this.want('60-11')
     if (!this.small) {
@@ -149,7 +154,7 @@ export class Piano implements Instrument {
   level() {
     this.meter.getFloatTimeDomainData(this.wave)
     let power = 0
-    for (const s of this.wave) power += s * s
+    for (let i=0;i<this.wave.length;i++) power+=this.wave[i]*this.wave[i]
     return Math.min(1, Math.sqrt(power / this.wave.length) * 6)
   }
 
@@ -204,6 +209,7 @@ export class Piano implements Instrument {
     if(!entry) return
     const first=entry.layer>0 && !this.ready
     this.cache.set(key,entry)
+    this.cachedBytes+=entry.bytes
     this.trim()
     if(first || this.requested.has(key)) this.onStatus()
   }
@@ -217,7 +223,9 @@ export class Piano implements Instrument {
     const skip=Math.max(0,onset-Math.round(.002*decoded.sampleRate))
     let pcm = decoded
     const length=Math.min(decoded.length-skip,Math.ceil(seconds*decoded.sampleRate))
-    if (skip || length<decoded.length) {
+    // Web Audio can start at an exact frame offset in the decoded bank.
+    // Only comparison excerpts need their own short buffers here.
+    if (Number.isFinite(seconds) && length<decoded.length) {
       pcm = getContext().createBuffer(decoded.numberOfChannels,length,decoded.sampleRate)
       for(let ch=0;ch<pcm.numberOfChannels;ch++)
         pcm.getChannelData(ch).set(decoded.getChannelData(ch).subarray(skip,skip+length))
@@ -227,23 +235,34 @@ export class Piano implements Instrument {
     const root = layer ? Number(a) : Number(b) || 60
     const pan = new Panner({ pan:clamp((root - 63) / 112, -.27, .27), channelCount:2 }).connect(this.room)
     const hammer=layer ? Math.max(0,onset-skip)/pcm.sampleRate : 0
-    return {pcm,hammer,root,layer,bytes:pcm.length*pcm.numberOfChannels*4,
+    return {pcm,skip:pcm===decoded ? skip : 0,hammer,root,layer,bytes:pcm.length*pcm.numberOfChannels*4,
       pan,last:performance.now(),busyUntil:0}
   }
 
   // Scheduled playback already owns its source and envelope. Create the
   // interactive sampler only for layers actually played by the user.
   private manualLayer(e:Entry){
+    // Tone's manual sampler always starts at frame zero. Trim once on
+    // first manual use. Sources already scheduled retain the old buffer.
+    if(e.skip){
+      const {pcm,skip}=e
+      const trimmed=getContext().createBuffer(pcm.numberOfChannels,pcm.length-skip,pcm.sampleRate)
+      for(let ch=0;ch<pcm.numberOfChannels;ch++)pcm.copyFromChannel(trimmed.getChannelData(ch),ch,skip)
+      const saved=skip*pcm.numberOfChannels*4
+      this.cachedBytes-=saved
+      e.bytes-=saved
+      e.pcm=trimmed
+      e.skip=0
+    }
     return e.sample??=new Sampler({urls:{[e.root]:e.pcm},attack:.001,
       release:e.root<55?.52:.33,curve:'exponential'}).connect(e.pan)
   }
 
   private trimTimer?:ReturnType<typeof setTimeout>
   private trim() {
-    let size = 0
-    for (const e of this.cache.values()) size += e.bytes
-    if (size <= this.budget) return
-    const used = new Set([...this.voices.values()].flatMap(v => v.entries))
+    if (this.cachedBytes <= this.budget) return
+    const used = new Set<Entry>()
+    for(const voice of this.voices.values())for(const e of voice.entries)used.add(e)
     // A cancelled voice can still be fading through its panner. Wait for
     // onended, and evict speculative effects before the approaching chord.
     for (const item of this.scheduled) if (item.entry) used.add(item.entry)
@@ -259,8 +278,8 @@ export class Piano implements Instrument {
       if (used.has(e) || this.pinned.has(e) || now < e.busyUntil) continue
       this.free(e)
       this.cache.delete(key)
-      size -= e.bytes
-      if (size <= this.budget) return
+      this.cachedBytes-=e.bytes
+      if (this.cachedBytes <= this.budget) return
     }
     // Manual releases have no onended notification. Revisit a pinned tail
     // after it decays even when no more samples arrive.
@@ -377,7 +396,8 @@ export class Piano implements Instrument {
     const source = e ? ctx.createBufferSource() : ctx.createOscillator()
     const rate = e ? 2 ** ((pitch-e.root)/12) : 1
     when=advanceAttack(when,this.clock(),this.graphDelay,offset===0 ? e?.hammer??0 : 0,rate)
-    const life = e ? e.pcm.duration/rate-offset : 2.5
+    const skip=e ? e.skip/e.pcm.sampleRate : 0
+    const life = e ? (e.pcm.duration-skip)/rate-offset : 2.5
     if (life<=0) { gain.disconnect(); source.disconnect(); return }
     // A separate release gain leaves an in-flight attack ramp or synth
     // decay intact on browsers without AudioParam.cancelAndHoldAtTime.
@@ -412,7 +432,7 @@ export class Piano implements Instrument {
     if ('buffer' in source && e) {
       source.buffer = e.pcm
       source.playbackRate.value = rate
-      source.start(when,offset*rate)
+      source.start(when,skip+offset*rate)
     } else if ('frequency' in source) {
       source.frequency.value = hz(pitch)
       source.type = 'triangle'
@@ -427,7 +447,7 @@ export class Piano implements Instrument {
     const e = this.want(key)
     if (!e) return
     const target = pitch ?? e.root
-    e.busyUntil = Math.max(e.busyUntil,when+e.pcm.duration*2**((e.root-target)/12)+.05)
+    e.busyUntil = Math.max(e.busyUntil,when+(e.pcm.duration-e.skip/e.pcm.sampleRate)*2**((e.root-target)/12)+.05)
     if (manual) this.manualLayer(e).triggerAttack(hz(target),when,gain)
     else this.queue(e,target,when,gain)
   }
@@ -582,6 +602,7 @@ export class Piano implements Instrument {
     this.controller.abort()
     this.cache.forEach(e => this.free(e))
     this.cache.clear()
+    this.cachedBytes=0
     this.fallback.dispose()
     this.room.dispose()
     this.meter.disconnect()

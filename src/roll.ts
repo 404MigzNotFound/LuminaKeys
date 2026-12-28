@@ -10,12 +10,15 @@ export type PaintRequest={
   state:Omit<RollState,'targets'|'song'>
 }
 
+export type ClockUpdate=Pick<PaintRequest,'stamp'|'time'|'level'|'coast'|'stop'>
+
 export class Roll extends Scene {
   private display=new DisplayClock()
   private worker?:Worker
   private sent?:Transport['targets']
   private sentTime=-1
   private lastSent=0
+  private steady?:PaintRequest
 
   override resize(force=false){
     super.resize(force)
@@ -54,9 +57,8 @@ export class Roll extends Scene {
     }catch{fail()}
   }
   draw(t:Transport,now:number){
-    const level=t.effects && this.motion ? t.level() : 0
     if(!this.worker){
-      this.paint(t,now,this.display.position(t,now),level)
+      this.paint(t,now,this.display.position(t,now),t.effects && this.motion ? t.level() : 0)
       return
     }
     const {effects,colors,coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
@@ -69,20 +71,39 @@ export class Roll extends Scene {
     const delta=t.time-this.sentTime
     const elapsed=stamp-this.lastSent
     const coast=running && !changed && delta>0 && Math.abs(delta-speed*elapsed/1000)<.055
-    if(coast && elapsed<26 && !held.size && !trails.size && !confirmations.size)return
+    // A dynamic frame (input, wait, confirmation, or layout change)
+    // must always be followed by a complete snapshot to clear it.
+    const idle=running && !held.size && !trails.size && !confirmations.size
+    const old=idle ? this.steady : undefined
+    const prev=old?.state
+    const stop=t.loop && t.loopRegion ? t.loopRegion[1] : t.song.duration
+    const compact=coast && old && prev && old.stop===stop && prev.speed===speed &&
+      prev.auto===auto && prev.fullRange===fullRange && prev.fingers===fingers &&
+      prev.effects===effects && prev.coaching===coaching &&
+      prev.colors[0]===colors[0] && prev.colors[1]===colors[1] &&
+      old.layout[0]===this.w && old.layout[1]===this.h && old.layout[2]===this.ratio &&
+      old.layout[3]===this.visible && old.layout[4]===this.first &&
+      old.layout[5]===this.labels && old.layout[6]===this.motion
+    if(compact && elapsed<26)return
+    const level=effects && this.motion ? t.level() : 0
     this.sentTime=t.time
     this.lastSent=stamp
+    const clock:ClockUpdate={stamp:performance.timeOrigin+stamp,time:t.time,level,coast,stop}
+    if(compact){
+      this.worker.postMessage(clock)
+      return
+    }
     for(const [p,at] of confirmations){
       if(now-at>=180)confirmations.delete(p)
       else this.burstUntil=Math.max(this.burstUntil,at+180)
     }
     const score=changed?{targets:t.targets,song:{beat:t.song.beat,kind:t.song.kind,grid:t.song.grid}}:undefined
     this.sent=t.targets
-    const req:PaintRequest={stamp:performance.timeOrigin+stamp,time:t.time,level,score,coast,
-      stop:t.loop && t.loopRegion ? t.loopRegion[1] : t.song.duration,
+    const req:PaintRequest= { ...clock,score,
       layout:this.dimensions(),
-      state:{effects,colors,coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
+      state:{effects,colors:colors.slice(),coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
         fullRange,auto,fingers,confirmations,gateNotes:t.gateNotes}}
+    this.steady=idle?req:undefined
     this.worker.postMessage(req)
   }
   dispose(){
@@ -91,6 +112,7 @@ export class Roll extends Scene {
       this.worker.terminate()
       this.worker=undefined
     }
+    this.steady=undefined
     this.sent=undefined
   }
 }
