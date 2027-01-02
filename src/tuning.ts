@@ -6,6 +6,9 @@ const size = 8192
 // Smaller offsets stay inside the detector's own tolerance. Leaving them alone
 // keeps in-tune recordings bit-for-bit unchanged.
 const threshold = .2
+// A correction near half a semitone cannot tell which neighbor was meant.
+// Never move the audio further than this.
+const limit = .35
 
 function spectrum(re: Float64Array, im: Float64Array) {
   const n = re.length
@@ -66,17 +69,19 @@ export function tuningOffset(pcm: Float32Array, rate: number) {
 }
 
 // Resample to concert pitch. A time t in the result is t * ratio in the source.
-export function retuneRatio(offset: number) { return 2 ** (-offset/12) }
+export function retuneRatio(offset: number) {
+  return 2 ** (-Math.max(-limit,Math.min(limit,offset))/12)
+}
 
 export function retune<T extends Float32Array | Int16Array>(x: T, offset: number): T {
   const ratio = retuneRatio(offset)
   const out = new (x.constructor as new (n:number)=>T)(Math.floor(x.length/ratio))
-  const limit = x instanceof Int16Array ? 32767 : Infinity
+  const peak = x instanceof Int16Array ? 32767 : Infinity
   for (let i=0; i<out.length; i++) {
     const at = i*ratio, k = Math.floor(at), f = at-k
     const a = x[k-1] ?? x[k] ?? 0, b = x[k] ?? 0, c = x[k+1] ?? b, d = x[k+2] ?? c
     const v = b + .5*f*(c-a + f*(2*a-5*b+4*c-d + f*(3*(b-c)+d-a)))
-    out[i] = Math.max(-limit, Math.min(limit, v))
+    out[i] = Math.max(-peak, Math.min(peak, v))
   }
   return out
 }

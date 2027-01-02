@@ -27,8 +27,11 @@ export function cleanup(notes: Note[], pcm?: Float32Array) {
     if (!notes.some(o=>o.pitchMidi>p && o.startTimeSeconds>=end-.045 && o.startTimeSeconds<=start+.045)) return false
     const a = around(p,end).before, b = around(p,end-.07).before
     const level = Math.max(a.amp,b.amp)
-    return Math.max(a.share,b.share) > .002 && around(p,start).after.amp <= level*1.15 &&
-      around(p,(end+start)/2).at.amp >= level*.35
+    const restart = around(p,start)
+    const rang = (part: number) => around(p,end+(start-end)*part).at.amp >= level*.35
+    // A longer gap must also show no strike peak and ring the whole way.
+    if (start-end > .22 && !(restart.at.amp <= level*1.15 && rang(.25) && rang(.75))) return false
+    return Math.max(a.share,b.share) > .002 && restart.after.amp <= level*1.15 && rang(.5)
   }
   let merged = 0
 
@@ -42,7 +45,7 @@ export function cleanup(notes: Note[], pcm?: Float32Array) {
     if (prior && !source.lead && !prior.lead && source.channel === prior.channel &&
         ((confidence(source) < .6 && gap < .045) ||
          (pcm && gap <= .12 && tail(source.pitchMidi,source.startTimeSeconds)) ||
-         (source.pitchMidi <= 52 && gap <= .22 && heldThrough(prior,source)))) {
+         (source.pitchMidi <= 52 && gap <= .32 && heldThrough(prior,source)))) {
       prior.durationSeconds = Math.max(endOf(prior),endOf(source))-prior.startTimeSeconds
       ++merged
       continue
@@ -95,12 +98,18 @@ export function cleanup(notes: Note[], pcm?: Float32Array) {
     result.some(low=>[7,12,19].includes(n.pitchMidi-low.pitchMidi) &&
       Math.abs(low.startTimeSeconds-n.startTimeSeconds) < .035 &&
       endOf(low) >= endOf(n) && low.amplitude > 1.6*n.amplitude)
-  // 5. An octave or twelfth above a sounding key, with no strike of its own,
-  // is that string's harmonic or the room ringing on.
+  // The third or tenth of a held chord, over a bass sounding as its root. Two
+  // octaves higher it is that string's fifth harmonic, so it gets no shelter.
+  const third = (n: Note) => n.durationSeconds > .8 && scale.has(n.pitchMidi%12) &&
+    result.some(low=>low.pitchMidi<48 && low.pitchMidi<n.pitchMidi && n.pitchMidi-low.pitchMidi<24 &&
+      [3,4].includes((n.pitchMidi-low.pitchMidi)%12) && scale.has(low.pitchMidi%12) &&
+      low.startTimeSeconds <= n.startTimeSeconds+.055 && endOf(low) > n.startTimeSeconds+.05)
+  // 5. A fifth, octave or twelfth above a sounding key, with no strike of its
+  // own, is an overtone, sympathetic string or the room ringing on.
   const harmonic = (n: Note) => {
-    if (!pcm || n.lead || confidence(n) >= .75) return false
-    const low = result.find(low=>[12,19].includes(n.pitchMidi-low.pitchMidi) &&
-      low.startTimeSeconds < n.startTimeSeconds-.12 &&
+    if (!pcm || n.lead || confidence(n) >= .75 || third(n)) return false
+    const low = result.find(low=>[7,12,19].includes(n.pitchMidi-low.pitchMidi) &&
+      low.startTimeSeconds < n.startTimeSeconds-(n.pitchMidi-low.pitchMidi<19 ? .07 : .12) &&
       endOf(low) > n.startTimeSeconds+Math.min(.1,n.durationSeconds*.5) &&
       low.amplitude >= n.amplitude)
     if (!low) return false

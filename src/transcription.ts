@@ -405,16 +405,19 @@ function pitchedBass(n:Note,pcm:Float32Array) {
 function restoreReleases(notes:Note[],pcm:Float32Array,joined:Set<Note>) {
   const next=new Map<number,number>()
   const result:Note[]=[]
+  const lastAttack=notes.reduce((t,n)=>Math.max(t,n.startTimeSeconds),0)
   for(let i=notes.length-1;i>=0;i--){
     const n=notes[i],p=n.pitchMidi, end=endOf(n)
+    // A long key of the closing chord may fade far below its release level.
+    const closing=n.durationSeconds>.8 && lastAttack-n.startTimeSeconds<.25
     // Bass and sustained inner parts can remain periodic far past a
     // model dropout. Bound the search by the next actual attack.
     const inner=p>=48 && p<65 && n.durationSeconds>.42
-    const follow=p<48 ? .64 : inner ? 1.25 : .28
+    const follow=closing ? 2.5 : p<48 ? .64 : inner ? 1.25 : .28
     const limit=Math.min(next.get(p)??Infinity,pcm.length/sampleRate,end+follow)
     next.set(p,n.startTimeSeconds)
-    if(joined.has(n) || n.lead || n.confidence===undefined || p<27 || p>84 || n.durationSeconds<(p<48?.095:.115) ||
-       limit-end<.05 || tonalSupport(pcm,n)<(inner?.008:.025)) {result.push(n);continue}
+    if((joined.has(n) && !closing) || n.lead || n.confidence===undefined || p<27 || p>84 || n.durationSeconds<(p<48?.095:.115) ||
+       limit-end<.05 || tonalSupport(pcm,n)<(inner||closing?.008:.025)) {result.push(n);continue}
     const size=Math.round(sampleRate*Math.min(n.durationSeconds,p<48 ? .115 : p<65 ? .105 : .075))
     const hz=440*2**((p-69)/12), w=2*Math.PI*hz/sampleRate
     const stride=Math.round(sampleRate*.04)
@@ -440,7 +443,7 @@ function restoreReleases(notes:Note[],pcm:Float32Array,joined:Set<Note>) {
       if(value<(inner?.00038:.006)*size*power+1e-8) break
       if(value<.006*size*power) weak++
       if(pos===start) initial=value
-      else if(value<(inner?.032:follow>.28?.078:.13)*initial || value<(inner?.235:.34)*prior || value>1.65*prior ||
+      else if(value<(closing?.008:inner?.032:follow>.28?.078:.13)*initial || value<(inner?.235:.34)*prior || value>1.65*prior ||
               x*lastX+y*lastY<(inner?.74:.86)*Math.sqrt(value*prior)) break
       lastX=x
       lastY=y
@@ -611,20 +614,20 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, 
     while(pulse<pulses.length && pulses[pulse].time<n.startTimeSeconds-.055) pulse++
     const transient=pulses[pulse]
     const noisy=transient?.noise && transient.time<=n.startTimeSeconds+.055
-    // A middle-register chord tone in key, over a bass already accepted as its
-    // root, needs 12% less harmonic support. Loud peaks mask these voices.
-    const voicing = n.pitchMidi>=48 && n.pitchMidi<=67 && !!scale?.includes(n.pitchMidi%12) &&
-      accepted.some(b=>b.pitchMidi<48 && [0,3,4,7].includes((n.pitchMidi-b.pitchMidi)%12) &&
-        scale.includes(b.pitchMidi%12) &&
-        b.startTimeSeconds<=n.startTimeSeconds+.055 && endOf(b)>n.startTimeSeconds+.05)
-    const ease = voicing ? .88 : 1
-    if ((mixed || noisy) && unpitched(n,pcm,support/ease)) continue
+    // Loud octaves can mask the third of a held chord. Keep a long in-key
+    // third or tenth over its accepted bass root without easing other inner
+    // voices. Two octaves higher it is the bass string's fifth harmonic.
+    const third = n.durationSeconds>.8 && !!scale?.includes(n.pitchMidi%12) &&
+      accepted.some(x=>x.pitchMidi<48 && x.pitchMidi<n.pitchMidi && n.pitchMidi-x.pitchMidi<24 &&
+        [3,4].includes((n.pitchMidi-x.pitchMidi)%12) && scale.includes(x.pitchMidi%12) &&
+        x.startTimeSeconds<=n.startTimeSeconds+.055 && endOf(x)>n.startTimeSeconds+.05)
+    if ((mixed || noisy) && unpitched(n,pcm,support)) continue
     // Reject short percussion leaks and weak, synchronous harmonics. Real
     // octave doublings with independent attacks survive these checks.
-    if (support === 0 || (weak && support < .009*ease && (n.durationSeconds < .18 || n.amplitude < .31))) continue
+    if (support === 0 || (!third && weak && support < .009 && (n.durationSeconds < .18 || n.amplitude < .31))) continue
     const clearTone=mixed && n.pitchMidi>=48 && support>.12 && n.onset>.38
     if (!clearTone && weak && n.durationSeconds < .105 && n.amplitude < .34) continue
-    if (weak && [12,19,24].some(interval => {
+    if (!third && weak && [12,19,24].some(interval => {
       const bass = prior.get(n.pitchMidi-interval)
       return bass && Math.abs(bass.startTimeSeconds-n.startTimeSeconds) < .055 &&
         bass.amplitude > 1.6*n.amplitude && endOf(bass) >= endOf(n)-.06 && support < .055
