@@ -235,7 +235,7 @@ export class AudioTranscriber {
         Object.assign(song,scoreParts(notes,song.vocalLine))
         if (!notes.length) song.beat=beatOf(song.notes)
       }
-      if (!song.notes.length) throw new Error('No clear notes detected. Try a clearer mix, or turn off vocal removal for an instrumental recording.')
+      if (!song.notes.length) throw new Error('No clear notes detected. Try a clearer mix, or choose Solo Piano for an instrumental recording.')
       return song
     } finally {
       if (worker === this.worker) {

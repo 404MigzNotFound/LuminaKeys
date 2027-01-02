@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { Roll } from './roll.ts'
-import { clamp, isBlack } from './music.ts'
+import { clamp, isBlack, nameOf } from './music.ts'
+import type { Note, NoteEdit } from './music.ts'
 import type { Transport } from './transport.ts'
 
 interface Props {
@@ -11,11 +12,13 @@ interface Props {
   first: number
   onUpdate: () => void
   unlock: () => void
+  editing?: { selected?: Note, canUndo: boolean, select: (note?: Note) => void,
+    edit: (kind: NoteEdit, note: Note) => void, undo: () => void }
 }
 
 // Only the audio scheduler dispatches future playback. Park the drawing loop
 // when the viewport and the practice prompt have stopped changing.
-export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpdate }:Props) {
+export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpdate, editing }:Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [local,setLocal]=useState(false)
   const roll = useRef<Roll | null>(null)
@@ -75,10 +78,41 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
     t.wake()
   },[t,visible,first,labels,t.visualRevision,t.song,t.listening,local])
 
+  // Capture phase: while a bar is selected, its shortcuts win over the computer piano (M is a key).
+  useEffect(()=>{
+    if(!editing) return
+    const down=(e:KeyboardEvent)=>{
+      if((e.target as HTMLElement).closest?.('input,select,textarea,dialog')) return
+      const note=editing.selected
+      const take=(run:()=>void)=>{ e.preventDefault(); e.stopPropagation(); run() }
+      if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z') return take(editing.undo)
+      if(!note || e.ctrlKey || e.metaKey || e.altKey) return
+      const kind:NoteEdit|undefined = e.key==='Delete'||e.key==='Backspace' ? 'delete' :
+        e.key==='ArrowUp' ? 'up' : e.key==='ArrowDown' ? 'down' : e.key.toLowerCase()==='m' ? 'merge' : undefined
+      if(kind) take(()=>editing.edit(kind,note))
+      else if(e.key==='Escape') take(()=>editing.select())
+    }
+    window.addEventListener('keydown',down,true)
+    return ()=>window.removeEventListener('keydown',down,true)
+  },[editing])
+
+  function noteUnder(element:HTMLCanvasElement,clientX:number,clientY:number) {
+    const rect=element.getBoundingClientRect()
+    return roll.current?.noteAt(t.song.notes,clientX-rect.left,clientY-rect.top,t.time,t.song.beat)
+  }
   function input(event:PointerEvent<HTMLCanvasElement>) {
     const el=event.currentTarget
     if (event.type==='pointerdown') {
       if (event.button!==0) return
+      if (editing) {
+        const note=noteUnder(el,event.clientX,event.clientY)
+        const rect=el.getBoundingClientRect()
+        if (note || roll.current?.hit(event.clientX-rect.left,event.clientY-rect.top)===undefined) {
+          if (t.playing) { t.pause(); onUpdate() }
+          editing.select(note)
+          return
+        }
+      }
       unlock()
       el.setPointerCapture(event.pointerId)
     } else if (!el.hasPointerCapture(event.pointerId)) return
@@ -98,9 +132,25 @@ export function PianoCanvas({ transport:t, labels, visible, first, unlock, onUpd
     }
   }
   const up=(e:PointerEvent<HTMLCanvasElement>)=>t.release('pointer:'+e.pointerId)
-  return <canvas key={String(local)} className="absolute inset-0 h-full w-full touch-none" ref={canvas}
+  const selected=editing?.selected
+  const box=selected && !t.playing ? roll.current?.noteRect(selected,t.time,t.song.beat) : undefined
+  return <>
+    <canvas key={String(local)} className="absolute inset-0 h-full w-full touch-none" ref={canvas}
     aria-label={visible===36?'61-key piano, C2 to C7. Use the keyboard shortcuts button for computer controls.':
       'Focused piano. Use the lower and higher key buttons to move across the keyboard.'}
     onPointerDown={input} onPointerMove={input} onPointerUp={up} onLostPointerCapture={up}
-    onPointerCancel={up} onContextMenu={e=>e.preventDefault()} />
+    onPointerCancel={up} onContextMenu={e=>e.preventDefault()}
+      onDoubleClick={e=>{
+        const note=editing && noteUnder(e.currentTarget,e.clientX,e.clientY)
+        if (note) editing.edit('merge',note)
+      }} />
+    {box && <div className="note-selection" aria-hidden="true"
+      style={{left:box.x,top:box.y,width:box.w,height:box.h}}/>}
+    {editing && <div className="note-editor" role="toolbar" aria-label="Note editing">
+      <span role="status">{selected ? nameOf(selected.pitchMidi)+' at '+selected.startTimeSeconds.toFixed(2)+'s' : 'Click a note bar'}</span>
+      {selected && ([['delete','Delete note','Delete'],['up','Semitone up','\u2191'],['down','Semitone down','\u2193'],['merge','Merge with next','Merge']] as const)
+        .map(([kind,label,text])=><button key={kind} aria-label={label} title={label} onClick={()=>editing.edit(kind,selected)}>{text}</button>)}
+      <button aria-label="Undo note edit" disabled={!editing.canUndo} onClick={editing.undo}>Undo</button>
+    </div>}
+  </>
 }

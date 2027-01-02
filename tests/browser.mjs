@@ -311,9 +311,8 @@ try {
   await button('Dismiss').click()
   console.log('Starting local transcription.')
   await button('Upload audio').click()
-  const toggle = page.getByRole('switch',{name:'Remove vocals'})
-  assert.equal(await toggle.getAttribute('aria-checked'),'true')
-  await toggle.click()
+  assert.equal(await button('Full Mix / Vocals').getAttribute('aria-pressed'),'true')
+  await button('Solo Piano').click()
   const transfer = await page.evaluateHandle(bytes => {
     const files = new DataTransfer()
     files.items.add(new File([new Uint8Array(bytes)], 'polyphony.wav', { type: 'audio/wav' }))
@@ -399,6 +398,7 @@ try {
   console.log('Original and captured piano are audible on either side of the A/B gap.')
   await button('Close').click()
   await button('Audio mixer').click()
+  await page.getByText('Advanced Audio',{exact:true}).click()
   const calibration=page.getByRole('slider',{name:'Input timing'})
   await calibration.press('ArrowRight')
   assert.equal(await calibration.inputValue(),'1')
@@ -459,6 +459,7 @@ try {
     assert.ok(part.length>0)
   }
   await button('Practice').click()
+  await practicePanel.getByText('Advanced Audio',{exact:true}).click()
   await practicePanel.getByRole('switch',{name:/Original detections/}).click()
   await practicePanel.getByRole('button',{name:/^Practice [0-9]+ notes$/}).click()
   assert.ok((await exportNotes()).length>0)
@@ -574,6 +575,47 @@ try {
   await file.setInputFiles({ name:'Roundtrip.mid', mimeType:'audio/midi', buffer:midiBytes })
   await page.getByRole('heading',{name:'Roundtrip'}).waitFor()
   console.log('Score editor and MIDI round trip passed.')
+
+  // Canvas editing: select a falling bar, shift, undo, delete, undo, then reload the saved row.
+  const savedPitches=()=>page.evaluate(()=>new Promise(resolve=>{
+    const open=indexedDB.open('lumina-keys-v1')
+    open.onsuccess=()=>{
+      const read=open.result.transaction('songs').objectStore('songs').getAll()
+      read.onsuccess=()=>{open.result.close();resolve(read.result.find(s=>s.title==='Roundtrip').notes.map(n=>n.pitchMidi))}
+    }
+  }))
+  const original=await savedPitches()
+  await button('Edit Notes').click()
+  const canvas=page.locator('.viewport canvas')
+  const bounds=await canvas.boundingBox()
+  const selected=page.locator('.note-selection')
+  search: for(let y=bounds.height*.735;y>130;y-=8) for(let x=6;x<bounds.width;x+=9) {
+    await canvas.click({position:{x,y}})
+    if(await selected.count()) break search
+  }
+  assert.equal(await selected.count(),1)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(300)
+  assert.notDeepEqual(await savedPitches(),original)
+  await button('Undo note edit').click()
+  await page.waitForTimeout(300)
+  assert.deepEqual(await savedPitches(),original)
+  search: for(let y=bounds.height*.735;y>130;y-=8) for(let x=6;x<bounds.width;x+=9) {
+    await canvas.click({position:{x,y}})
+    if(await selected.count()) break search
+  }
+  await page.keyboard.press('Delete')
+  await page.waitForTimeout(300)
+  // This fixture holds an exact duplicate, drawn as one bar; both copies go together.
+  assert.ok((await savedPitches()).length<original.length)
+  await page.keyboard.press('Control+z')
+  await page.waitForTimeout(300)
+  assert.deepEqual(await savedPitches(),original)
+  await button('Edit Notes').click()
+  await button('Clean').click()
+  assert.equal(await button('Clean').getAttribute('aria-pressed'),'true')
+  await button('Glow').click()
+  console.log('Canvas note editing and visual themes passed.')
 
   await button('Library').click()
   await button('Favorite Roundtrip').click()

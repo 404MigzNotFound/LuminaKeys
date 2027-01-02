@@ -4,7 +4,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AudioLines, BookOpen, LibraryBig, Trophy, Sparkles, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileMusic,
   Gauge, Hand, Keyboard, LoaderCircle, Maximize, Mic, Minimize, Music2, Pause, Piano as Keys,
-  Play, Repeat2, RotateCcw, SlidersHorizontal, Square, Type, Upload, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
+  Play, Repeat2, RotateCcw, SlidersHorizontal, Square, Type, Upload, Download, PencilLine, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react'
 import '@fontsource-variable/geist'
 import './styles.css'
 import logo from './mark.svg'
@@ -12,8 +12,8 @@ import moon from './moon.svg'
 import { AudioTranscriber, needsReview } from './audioTranscriber.ts'
 import { useInputs } from './inputs.ts'
 import { Listener } from './listener.ts'
-import { audioScore, chordEnd, clamp, clock, demos, isBlack, nameOf, pianoPitch, rows } from './music.ts'
-import type { Song } from './music.ts'
+import { editNote, audioScore, chordEnd, clamp, clock, demos, isBlack, nameOf, pianoPitch, rows } from './music.ts'
+import type { Note, NoteEdit, Song } from './music.ts'
 import { Piano } from './piano.ts'
 import { PianoCanvas } from './PianoCanvas.tsx'
 import { Transport } from './transport.ts'
@@ -21,10 +21,11 @@ import { beatOf, lessons, interpreted, defaults, arrangement as arrangePart, typ
 import { useLibrary } from './library.ts'
 import { keepOpen, watchUpdates } from './updates.ts'
 import { Calibration } from './Calibration.tsx'
-import { Effects, Editor, LibraryPanel, Practice, Progress, Sound } from './StudioPanels.tsx'
+import { Effects, Editor, LibraryPanel, Practice, Progress, Sound, SourceChoice, ThemeChoice } from './StudioPanels.tsx'
+import { SaveMedia } from './SaveMedia.tsx'
 import './studio.css'
 
-type Panel = 'Practice' | 'Progress' | 'Edit notes' | 'Visuals' | 'Choose a song' | 'Keyboard controls' | 'Audio mixer' | 'How to play' | 'Upload audio'
+type Panel = 'Practice' | 'Progress' | 'Edit notes' | 'Visuals' | 'Choose a song' | 'Keyboard controls' | 'Audio mixer' | 'How to play' | 'Upload audio' | 'Export'
 const studio = new Transport()
 const converter = new AudioTranscriber()
 const listener = new Listener()
@@ -146,6 +147,12 @@ function App() {
   const [song, setSong] = useState(t.song)
   const [draft,setDraft]=useState<Song>()
   const lib = useLibrary()
+  const [editing,setEditing]=useState(false)
+  const [picked,pick]=useState<Note>()
+  const edits=useRef<Song[]>([])
+  useState(()=>{
+    try { if(localStorage.getItem('lumina-keys:theme')==='clean') t.theme='clean' } catch { /* default */ }
+  })
   const [includeLead, setIncludeLead] = useState(true)
   const [options,setOptions]=useState(defaults)
   const [hands, setHands] = useState<Hands>('Both')
@@ -337,6 +344,9 @@ function App() {
     activate(next,fromList)
   }
   function activate(next:Song, fromList:boolean) {
+    setEditing(false)
+    pick(undefined)
+    edits.current=[]
     if (savedAuto.current !== undefined) {
       t.setAuto(savedAuto.current)
       savedAuto.current = undefined
@@ -427,6 +437,8 @@ function App() {
     if (!arrangement.notes.length) return
     if (resume) t.pause()
     const position = t.time
+    setEditing(false)
+    pick(undefined)
     t.load(arrangement,true)
     t.loopRegion = range
     t.loop = active
@@ -444,6 +456,54 @@ function App() {
     setHands(side)
     setPanel(null)
     setResult('')
+  }
+
+  // Editing shows the stored full score, so each bar is exactly one saved note.
+  function showScore(next:Song) {
+    const at=t.time
+    t.load(arrangePart(next,'Original','Both',true,defaults),true)
+    t.seek(at)
+    t.setCoach(false)
+    setSong(next)
+    update()
+  }
+  function toggleEditing() {
+    count(0)
+    t.pause()
+    pick(undefined)
+    if(editing) {
+      const at=t.time
+      t.load(arrangePart(song,difficulty,hands,includeLead,options),true)
+      t.seek(at)
+      update()
+    } else {
+      if(t.ear) stopEar()
+      showScore(song)
+    }
+    setEditing(!editing)
+  }
+  function changeNote(kind:NoteEdit,note:Note) {
+    t.pause()
+    const next=editNote(song,note,kind)
+    if(!next) { setError(kind==='merge' ? 'No later note of the same pitch to merge.' : 'That pitch is outside the piano.'); return }
+    if(!next.notes.length) { setError('A song needs at least one note.'); return }
+    // Built-in scores stay intact: the first correction creates a saved copy.
+    const own=lib.custom.some(s=>s.id===song.id)
+    const saved=own ? next : lib.save({...next,title:song.title+' \u00b7 edit',kind:'Edit',originKind:song.originKind ?? song.kind})
+    if(own) { edits.current.push(song); lib.revise(saved) }
+    else { edits.current=[{...song,id:saved.id,title:saved.title,kind:saved.kind,originKind:saved.originKind}]; lib.played(saved) }
+    setError('')
+    showScore(saved)
+    const pitch=note.pitchMidi+(kind==='up'?1:kind==='down'?-1:0)
+    pick(kind==='delete' ? undefined : t.song.notes.find(n=>n.pitchMidi===pitch &&
+      Math.abs(n.startTimeSeconds-note.startTimeSeconds)<.001))
+  }
+  function undoNote() {
+    const prior=edits.current.pop()
+    if(!prior) return
+    pick(undefined)
+    lib.revise(prior)
+    showScore(prior)
   }
 
   function stopEar() {
@@ -499,7 +559,7 @@ function App() {
     converter.cancel()
     setTask('')
   }
-  function upload(file?: File, separate = panel === 'Upload audio' ? removeVocals : true, prior?:Song,section?:[number,number]) {
+  function upload(file?: File, separate = removeVocals, prior?:Song,section?:[number,number]) {
     if (file) return keepOpen(importSong(file, separate, prior, section))
   }
   async function importSong(file: File, separate: boolean, prior?:Song, section?:[number,number]) {
@@ -686,7 +746,8 @@ function App() {
 
       <section className="instrument" aria-label="Piano roll">
         <div className="viewport">
-          <PianoCanvas visible={visible} first={first} transport={t} labels={labels} unlock={unlock} onUpdate={update} />
+          <PianoCanvas visible={visible} first={first} transport={t} labels={labels} unlock={unlock} onUpdate={update}
+            editing={editing && !live ? {selected:picked,canUndo:!!edits.current.length,select:pick,edit:changeNote,undo:undoNote} : undefined} />
         </div>
         <div className="stage-tools flex items-center justify-between">
           <div className="roll-options">
@@ -706,7 +767,12 @@ function App() {
               <span><i/>Left hand</span><span><i/>Right hand</span>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="stage-actions flex gap-2">
+            {!live && <button className="stage-button edit-toggle" aria-pressed={editing} onClick={toggleEditing}
+              aria-label="Edit Notes" title="Edit Notes"><PencilLine/><span>Edit Notes</span></button>}
+            <ThemeChoice t={t} update={update}/>
+            {!live && <button className="stage-button" title="Export MP3 or video" aria-label="Export MP3 or video"
+              onClick={()=>show('Export')}><Download/></button>}
             <button className="stage-button" title="Visuals" aria-label="Visuals" onClick={()=>show('Visuals')}><Sparkles/></button>
             {zoom && <>
               <button className="stage-button" disabled={first===0} aria-label="Show lower keys" onClick={() => zoomPan(-1)}><ChevronLeft /></button>
@@ -722,7 +788,7 @@ function App() {
             </button>
           </div>
         </div>
-        {intro && !live && !t.playing && !panel && !task && !error && !t.coaching && !t.held.size &&
+        {intro && !editing && !live && !t.playing && !panel && !task && !error && !t.coaching && !t.held.size &&
           <div className="first-note">
             <button onClick={()=>startLesson(0)}><Sparkles size={16}/>Play my first note</button>
             <button aria-label="Explore the studio" title="Explore the studio" onClick={hideIntro}><X size={14}/></button>
@@ -788,17 +854,10 @@ function App() {
     {panel && <Dialog title={panel} close={() => setPanel(null)}>
       {panel === 'Upload audio' && <>
         {dropped && <button className="primary w-full" onClick={()=>void upload(dropped)}>Import {dropped.name}</button>}
-        <div className="segments source-choice">
-          <button aria-pressed={!removeVocals} onClick={()=>setRemoveVocals(false)}>Solo piano</button>
-          <button aria-pressed={removeVocals} onClick={()=>setRemoveVocals(true)}>Mixed recording</button>
-        </div>
+        <SourceChoice mixed={removeVocals} change={setRemoveVocals}/>
         <button className="dropzone" onClick={() => input.current?.click()}>
           <Upload size={28}/><strong>Drop an MP3, WAV or MIDI file here</strong>
           <span>or choose a file from your device</span>
-        </button>
-        <button className="setting" role="switch" aria-label="Remove vocals" aria-checked={removeVocals}
-          onClick={()=>setRemoveVocals(v=>!v)}>
-          <span>Remove vocals<small>Turn off for a solo piano recording or an instrumental track.</small></span><i/>
         </button>
         <p>MP3 and WAV files open with bass, chords and lead together. The sung tune becomes piano notes. The voice stays out of playback. Analysis runs on this device. MIDI files keep their original notes.</p>
       </>}
@@ -813,6 +872,10 @@ function App() {
       {panel === 'Progress' && <Progress song={song} lib={lib} select={s=>select(s)}/>}
       {panel === 'Edit notes' && <Editor song={interpreted(song,includeLead,options)} time={t.time} save={s=>select(lib.save({...s,sourceId:song.sourceId??song.id,previousId:song.id}))}
         audition={m=>{unlock();t.press('preview',m);window.setTimeout(()=>t.release('preview'),500)}}/>}
+      {panel === 'Export' && instrument && <>
+        <p>Records the current arrangement and visual style in real time.</p>
+        <SaveMedia song={t.song} piano={instrument} look={{theme:t.theme,colors:t.colors}} before={()=>{t.pause();update()}}/>
+      </>}
       {panel === 'Visuals' && <Effects t={t} update={update}/>}
       {panel === 'Audio mixer' && <div className="mixer">
         <div>
@@ -835,9 +898,13 @@ function App() {
             <Slider name="Instrumental volume" value={t.instrumentVolume} change={setBackingVolume}/>
           </div>
           <p>Instruments plays the separated backing, including the bass and drums. Some vocals may remain. Mic Wait mode silences the backing.</p>
-        </> : song.source ? <p>Choose Practice → Remove vocals to create an instrumental backing for this song.</p> :
-          <p>Upload an MP3 or WAV with Remove vocals enabled to listen to the instruments.</p>}
-        {instrument && <><Sound piano={instrument} update={update}/><Calibration piano={instrument} t={t}/></>}
+        </> : song.source ? <p>In Practice, choose Full Mix / Vocals and reanalyze to create an instrumental backing.</p> :
+          <p>Upload an MP3 or WAV as Full Mix / Vocals to listen to the instruments.</p>}
+        {instrument && <><Sound piano={instrument} update={update}/>
+          <details className="chord-list advanced-audio"><summary>Advanced Audio</summary>
+            <small>Recent samples ready {instrument.coverage}% · Alternate sounds used {instrument.fallbacks} times</small>
+            <Calibration piano={instrument} t={t}/>
+          </details></>}
       </div>}
       {panel === 'Keyboard controls' && <>
         <div className="flex items-center justify-between">

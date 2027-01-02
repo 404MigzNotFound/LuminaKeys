@@ -60,10 +60,10 @@ export class Roll extends Scene {
   }
   draw(t:Transport,now:number,stamp=performance.now()){
     if(!this.worker){
-      this.paint(t,now,this.display.position(t,now),t.effects && this.motion ? t.level() : 0)
+      this.paint(t,now,this.display.position(t,now),t.effects && t.theme==='glow' && this.motion ? t.level() : 0)
       return
     }
-    const {effects,colors,coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
+    const {effects,theme,colors,coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
       fullRange,auto,fingers,confirmations}=t
     const running=playing && !wait && !listening && !pending.size
     const media=t.useBacking
@@ -91,13 +91,13 @@ export class Roll extends Scene {
     const stop=t.loop && t.loopRegion ? t.loopRegion[1] : t.song.duration
     const compact=!reset && coast && old && prev && old.stop===stop && prev.speed===speed &&
       prev.auto===auto && prev.fullRange===fullRange && prev.fingers===fingers &&
-      prev.effects===effects && prev.coaching===coaching &&
+      prev.effects===effects && prev.theme===theme && prev.coaching===coaching &&
       prev.colors[0]===colors[0] && prev.colors[1]===colors[1] &&
       old.layout[0]===this.w && old.layout[1]===this.h && old.layout[2]===this.ratio &&
       old.layout[3]===this.visible && old.layout[4]===this.first &&
       old.layout[5]===this.labels && old.layout[6]===this.motion
     if(compact && (motion==='hold' || elapsed<(media ? 16 : 26)))return
-    const level=effects && this.motion ? t.level() : 0
+    const level=effects && theme==='glow' && this.motion ? t.level() : 0
     if(motion!=='hold'){
       this.sentTime=t.time
       this.lastSent=stamp
@@ -118,7 +118,7 @@ export class Roll extends Scene {
     this.sent=t.targets
     const req:PaintRequest= { ...clock,score,
       layout:this.dimensions(),
-      state:{effects,colors:colors.slice(),coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
+      state:{effects,theme,colors:colors.slice(),coaching,wait,playing,speed,held,trails,pending,live,liveStart,listening,
         fullRange,auto,fingers,confirmations,gateNotes:t.gateNotes}}
     this.steady=idle?req:undefined
     this.worker.postMessage(req)

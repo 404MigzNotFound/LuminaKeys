@@ -31,10 +31,31 @@ function Toggle({ name, value, change, detail }: {
   </button>
 }
 
+export function SourceChoice({ mixed, change }: { mixed:boolean, change:(mixed:boolean)=>void }) {
+  return <>
+    <div className="segments source-choice" role="group" aria-label="Recording type">
+      <button aria-pressed={!mixed} onClick={()=>change(false)}>Solo Piano</button>
+      <button aria-pressed={mixed} onClick={()=>change(true)}>Full Mix / Vocals</button>
+    </div>
+    <p>{mixed ? 'For band or vocal recordings. The voice is separated from the instruments first.'
+      : 'For piano-only recordings. Skips separation, so it adds no separation artifacts.'}</p>
+  </>
+}
+
+export function ThemeChoice({ t, update }: {t:Transport,update:()=>void}) {
+  return <div className="theme-choice" role="group" aria-label="Visual style">
+    {(['clean','glow'] as const).map(theme=><button key={theme} aria-pressed={t.theme===theme} onClick={()=>{
+      t.theme=theme
+      try { localStorage.setItem('lumina-keys:theme',theme) } catch { /* tab only */ }
+      t.visualRevision++
+      update()
+    }}>{theme==='clean' ? 'Clean' : 'Glow'}</button>)}
+  </div>
+}
+
 export function Sound({ piano, update }: { piano:Piano, update:()=>void }) {
   return <>
     <h3 className="row-title">Yamaha C5 <small>{piano.ready ? 'Acoustic samples' : piano.failed ? 'Synth fallback' : 'Loading samples…'}</small></h3>
-    <small>Recent samples ready {piano.coverage}% · Alternate sounds used {piano.fallbacks} times</small>
     <div className="presets">{presets.map(p =>
       <button key={p} aria-pressed={piano.preset === p} onClick={() => {
         piano.setPreset(p)
@@ -296,18 +317,21 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
     </small>}
     <h3 className="row-title"><span className="truncate">{song.title}</span>
       <small>≈ {Math.round(60/song.beat)} BPM · {key}</small></h3>
-    {song.audit && !song.section && <details className="chord-list"><summary>Instrument verification</summary>
-      <p>{Object.entries(song.audit.counts).map(([label,count])=>label+' '+count).join(' · ')}</p>
-      <small>{song.audit.timing.anchors} onset pairs · estimated shift {Math.round(song.audit.timing.offset*1000)} ms · drift {(song.audit.timing.slope*60000).toFixed(1)} ms/min</small>
-    </details>}
     {song.rhythm && <p>{song.rhythm.meter} · {song.rhythm.subdivision} · {Math.round(song.rhythm.confidence*100)}% of beats supported</p>}
     {!!song.chords?.length && <details className="chord-list"><summary>Chord changes · {song.chords.length}</summary>
       <div>{song.chords.map(c=><button className="secondary" key={c.time} onClick={()=>{
         t.seek(c.time);setA(c.time);setB(Math.min(song.duration,Math.max(c.end,c.time+song.beat)));update()
       }}>{clock(c.time)} {chordName(c)}</button>)}</div></details>}
+    {(!!song.detected?.length || (song.audit && !song.section)) && <details className="chord-list advanced-audio">
+      <summary>Advanced Audio</summary>
     {!!song.detected?.length && <Toggle name="Original detections" value={settings.raw}
       detail="Review the detector output before arrangement. Apply to edit or export."
       change={raw=>setSettings({...settings,raw})}/>}
+    {song.audit && !song.section && <details className="chord-list"><summary>Instrument verification</summary>
+      <p>{Object.entries(song.audit.counts).map(([label,count])=>label+' '+count).join(' · ')}</p>
+      <small>{song.audit.timing.anchors} onset pairs · estimated shift {Math.round(song.audit.timing.offset*1000)} ms · drift {(song.audit.timing.slope*60000).toFixed(1)} ms/min</small>
+    </details>}
+    </details>}
     {!settings.raw && <>
       {settings.part==='All' && <>
         <h3>Arrangement</h3>
@@ -382,10 +406,10 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
       <button className="secondary" disabled={!!draft} onClick={edit}><ListMusic/>Edit notes</button>
       <button className="secondary" disabled={!!draft} onClick={download}><Download/>Export MIDI</button>
     </div>
-    {!draft && piano && <SaveMedia song={t.song} piano={piano} before={()=>{t.pause();update()}}/>}
+    {!draft && piano && <SaveMedia song={t.song} piano={piano} look={{theme:t.theme,colors:t.colors}} before={()=>{t.pause();update()}}/>}
     <p>Editing uses the full score. MIDI, MP3 and video export the active arrangement as piano.</p>
     {!draft && song.source && <div className="panel-unit">
-      <Toggle name="Separate vocals" value={mixed} change={setMixed} detail="Use for mixed recordings. Leave off for solo piano."/>
+      <SourceChoice mixed={mixed} change={setMixed}/>
       <button className="secondary w-full" onClick={()=>reanalyze(mixed)}><Sparkles/>Reanalyze from Original</button>
       {b-a>=.5 && (a>0 || b<song.duration) && <button className="secondary w-full mt-4"
         onClick={()=>reanalyze(mixed,[a,b])}>Reanalyze selected section</button>}
@@ -399,11 +423,12 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
 export function Effects({ t, update }: {t:Transport,update:()=>void}) {
   function repaint() { t.visualRevision++; update() }
   return <>
+    <ThemeChoice t={t} update={update}/>
     <Toggle name="Reactive lighting" detail="Piano volume, key bursts and pedal trails" value={t.effects} change={v=>{t.effects=v;repaint()}}/>
     {['Left hand','Right hand'].map((hand,i) => <label className="setting" key={hand}>
       {hand}<input type="color" value={t.colors[i]} onChange={e=>{t.colors[i]=e.target.value;repaint()}}/>
     </label>)}
-    <button className="secondary w-full mt-4" onClick={()=>{t.colors=['#bb66ff','#32dfff'];t.effects=true;repaint()}}>Reset colors and effects</button>
+    <button className="secondary w-full mt-4" onClick={()=>{t.colors=['#bb66ff','#32dfff'];t.effects=true;t.theme='glow';try{localStorage.removeItem('lumina-keys:theme')}catch{/* tab only */}repaint()}}>Reset colors and effects</button>
     <p>Fullscreen hides the main navigation. Reduced motion settings limit particles automatically.</p>
   </>
 }

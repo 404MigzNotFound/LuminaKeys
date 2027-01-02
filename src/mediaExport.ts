@@ -2,11 +2,12 @@ import { getContext } from 'tone'
 import { encodeMp3 } from './mp3.ts'
 import type { Piano } from './piano.ts'
 import { Scheduler } from './scheduler.ts'
-import { endOf, type Song } from './music.ts'
+import { cleanTitle, endOf, nameOf, type Song } from './music.ts'
 import captureURL from './capture.js?url&no-inline'
 
 const tail = 1.5
 export type Progress = (fraction:number)=>void
+export type Look = { theme:'clean'|'glow', colors:string[] }
 
 // Play the arrangement once at normal speed, in real time, while `tick`
 // reports the position that is currently audible.
@@ -92,7 +93,7 @@ export const videoType = () => typeof MediaRecorder==='undefined' ? undefined : 
 ].find(type=>MediaRecorder.isTypeSupported(type))
 
 // Falling notes above a keyboard, independent of the on-screen view.
-function painter(song:Song) {
+function painter(song:Song, look:Look) {
   const canvas=document.createElement('canvas')
   canvas.width=1280; canvas.height=720
   const g=canvas.getContext('2d')!
@@ -105,33 +106,57 @@ function painter(song:Song) {
   let whites=0
   const keys=all.map(m=>black(m) ? {m,x:whites*width-width*.3,w:width*.6} : {m,x:whites++*width,w:width})
   const top=580, ahead=3
+  const glowing=look.theme==='glow', title=cleanTitle(song.title)
+  const [left,right]=look.colors
+  const halo=(x:number,y:number,r:number,color:string)=>{
+    const light=g.createRadialGradient(x,y,0,x,y,r)
+    light.addColorStop(0,color+'b0'); light.addColorStop(1,color+'00')
+    g.fillStyle=light; g.fillRect(x-r,y-r,r*2,r*2)
+  }
   return { canvas, draw(at:number) {
     g.fillStyle='#0b0d14'; g.fillRect(0,0,1280,720)
-    const down=new Set<number>()
+    const down=new Map<number,string>()
     for(const n of song.notes) {
       const from=n.startTimeSeconds-at, to=endOf(n)-at
       if(from>ahead || to<0) continue
       const key=keys[n.pitchMidi-low]
       if(!key) continue
-      if(from<=0) down.add(n.pitchMidi)
+      const color=(n.hand ? n.hand==='Left' : n.pitchMidi<60) ? left : right
+      if(from<=0) down.set(n.pitchMidi,color)
       const y=top-to/ahead*top, h=Math.max(4,(to-from)/ahead*top-2)
-      g.fillStyle=n.pitchMidi<60 ? '#6ea8ff' : '#b58cff'
-      g.fillRect(key.x+1,y,key.w-2,Math.min(h,top-y))
+      const shown=Math.min(h,top-y), x=key.x+1, w=key.w-2
+      g.fillStyle=color
+      if(!glowing) { g.fillRect(x,y,w,shown); continue }
+      g.beginPath(); g.roundRect(x,y,w,shown,Math.min(6,w/3,shown/2))
+      g.strokeStyle=color+'30'; g.lineWidth=10; g.stroke()
+      g.strokeStyle=color+'66'; g.lineWidth=5; g.stroke()
+      g.fill()
+      if(shown>18) {
+        g.font='700 '+Math.max(10,Math.min(15,w*.5))+'px sans-serif'
+        g.textAlign='center'; g.lineWidth=3; g.strokeStyle='#090a12cc'; g.fillStyle='#fff'
+        g.strokeText(nameOf(n.pitchMidi),x+w/2,y+shown-6,w); g.fillText(nameOf(n.pitchMidi),x+w/2,y+shown-6,w)
+        g.textAlign='left'
+      }
     }
     for(const dark of [false,true]) for(const k of keys) {
       if(black(k.m)!==dark) continue
-      g.fillStyle=down.has(k.m) ? '#ffd166' : dark ? '#16181f' : '#f4f4f6'
+      const lit=down.get(k.m)
+      g.fillStyle=lit ? (glowing ? lit : '#ffd166') : dark ? '#16181f' : '#f4f4f6'
       g.fillRect(k.x+1,top,k.w-2,dark ? 88 : 140)
     }
-    g.fillStyle='#fff'; g.font='24px sans-serif'; g.fillText(song.title,24,40,1200)
+    if(glowing) for(const k of keys) {
+      const lit=down.get(k.m)
+      if(lit) halo(k.x+k.w/2,top+8,width*1.5,lit)
+    }
+    g.fillStyle='#fff'; g.font='24px sans-serif'; g.fillText(title,24,40,1200)
   }}
 }
 
-export async function recordVideo(piano:Piano, song:Song, signal:AbortSignal, progress:Progress) {
+export async function recordVideo(piano:Piano, song:Song, signal:AbortSignal, progress:Progress, look:Look) {
   const type=videoType()
   if(!type) throw new Error('This browser cannot record video. Download the MP3 instead.')
   await piano.unlock()
-  const {canvas,draw}=painter(song)
+  const {canvas,draw}=painter(song,look)
   const sound=getContext().createMediaStreamDestination()
   draw(0)
   const stream=new MediaStream([...canvas.captureStream(30).getVideoTracks(),...sound.stream.getAudioTracks()])

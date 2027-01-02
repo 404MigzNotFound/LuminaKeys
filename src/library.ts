@@ -147,6 +147,14 @@ export function useLibrary() {
     })
     return item
   }
+  // Note corrections overwrite the saved row, so its ID, mastery and playlists stay.
+  function revise(song: Song) {
+    setCustom(items => items.map(s => idOf(s) === idOf(song) ? song : s))
+    void keepOpen(songsDB('save',song)).catch(() => {
+      volatile.current = true
+      warn('Storage is full or blocked. This edit is available until you reload.')
+    })
+  }
   function remove(song: Song) {
     const id = idOf(song)
     void keepOpen(songsDB('remove',song)).then(() => {
@@ -187,7 +195,7 @@ export function useLibrary() {
     return ids.flatMap(id => index.get(id) ?? [])
   }
   const activeStreak = [today(),yesterday()].includes(profile.last) ? profile.streak : 0
-  return { all, custom, save, remove, canReload, profile, setProfile, record, resolve, played, activeStreak, warning, warn }
+  return { all, custom, save, revise, remove, canReload, profile, setProfile, record, resolve, played, activeStreak, warning, warn }
 }
 export type Library = ReturnType<typeof useLibrary>
 

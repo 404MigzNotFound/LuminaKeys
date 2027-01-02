@@ -183,3 +183,46 @@ function melody(twinkle: boolean) {
 export const demos: Song[] = [moonlight(), melody(false), melody(true)]
 demos.forEach((song,i) => { song.id = 'demo-' + i })
 export const idOf = (s: Song) => s.id ?? s.kind + '-' + s.title
+
+// Export headers read better without file-naming noise.
+export function cleanTitle(title: string) {
+  const clean = title.replace(/_+/g,' ').replace(/·/g,'-')
+    .replace(/(?<![a-z0-9])(\d{2,3}\s*k(bps|b\/s)?|mp3|wav)(?![a-z0-9])/gi,(tag) => /^\d+$/.test(tag) ? tag : ' ')
+    .replace(/[([{]\s*[-,|]*\s*[)\]}]/g,' ')
+    .replace(/\s+/g,' ').replace(/^[\s\-–|,.]+|[\s\-–|,]+$/g,'')
+  return clean || 'Untitled'
+}
+
+export type NoteEdit = 'delete' | 'up' | 'down' | 'merge'
+const sameNote = (a: Note, b: Note) =>
+  a.pitchMidi === b.pitchMidi && Math.abs(a.startTimeSeconds - b.startTimeSeconds) < .001
+
+export function nextSamePitch(notes: readonly Note[], target: Note) {
+  let next: Note | undefined
+  for (const n of notes) if (n.pitchMidi === target.pitchMidi && n.startTimeSeconds > target.startTimeSeconds + .001 &&
+    (!next || n.startTimeSeconds < next.startTimeSeconds)) next = n
+  return next
+}
+
+// A saved song keeps several views of the same performance (full score, backing
+// instruments, vocal line, raw detections). One correction applies to them all.
+const views = ['notes','instruments','tracked','vocalLine','accompaniment','detected'] as const
+export function editNote(song: Song, target: Note, edit: NoteEdit): Song | undefined {
+  const next = edit === 'merge' ? nextSamePitch(song.notes,target) : undefined
+  if (edit === 'merge' && !next) return
+  const pitch = target.pitchMidi + (edit === 'up' ? 1 : edit === 'down' ? -1 : 0)
+  if (pitch < 21 || pitch > 108) return
+  const result: Song = { ...song }
+  for (const view of views) {
+    const list = song[view]
+    if (!list) continue
+    result[view] = list.flatMap(n => {
+      if (next && sameNote(n,next)) return []
+      if (!sameNote(n,target)) return [n]
+      if (edit === 'delete') return []
+      if (next) return [{ ...n, durationSeconds: Math.max(endOf(n),endOf(next)) - n.startTimeSeconds }]
+      return [{ ...n, pitchMidi: pitch }]
+    })
+  }
+  return result
+}

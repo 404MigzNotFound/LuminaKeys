@@ -5,7 +5,7 @@ import type { Transport } from './transport.ts'
 
 type Ctx = CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D
 type Surface=HTMLCanvasElement|OffscreenCanvas
-export type RollState=Pick<Transport,'targets'|'listening'|'colors'|'effects'|'liveStart'|'coaching'|'wait'|'playing'|'speed'|'held'|'pending'|'live'|'fullRange'|'gateNotes'|'auto'|'fingers'|'trails'|'confirmations'> & {
+export type RollState=Pick<Transport,'targets'|'listening'|'colors'|'effects'|'theme'|'liveStart'|'coaching'|'wait'|'playing'|'speed'|'held'|'pending'|'live'|'fullRange'|'gateNotes'|'auto'|'fingers'|'trails'|'confirmations'> & {
   song:Pick<Transport['song'],'beat'|'kind'|'grid'>
 }
 function surface():Surface {
@@ -135,8 +135,9 @@ export class Scene {
   private byNote = new Map<number, number>()
   private palette(m: number) { return this.shades[this.byNote.get(m) ?? (m < MIDDLE ? 0 : 1)] }
   get activeKeys(){return this.active}
-  animating(t:Pick<RollState,'effects'|'held'|'trails'>, now:number) {
-    return now < this.burstUntil || (this.motion && t.effects && (t.held.size>0 || t.trails.size>0))
+  private glowing = true
+  animating(t:Pick<RollState,'effects'|'theme'|'held'|'trails'>, now:number) {
+    return now < this.burstUntil || (this.motion && t.effects && t.theme!=='clean' && (t.held.size>0 || t.trails.size>0))
   }
   protected motion = typeof matchMedia==='undefined' || !matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -227,6 +228,27 @@ export class Scene {
 
   // Only the opacity changes with the meter. Keep the two lights
   // independent, preserving their original source-over blend and clip.
+  private ahead(beat:number){ return clamp(beat*5.25,3,5.4) }
+  // Screen rectangle of a falling bar, shared by note editing and drawing scale.
+  noteRect(n:{pitchMidi:number,startTimeSeconds:number,durationSeconds:number},time:number,beat:number){
+    const k=this.keys[pianoPitch(n.pitchMidi)-LOW]
+    if(!k)return
+    const scale=this.line/this.ahead(beat)
+    const bottom=this.line-(n.startTimeSeconds-time)*scale, top=bottom-n.durationSeconds*scale
+    if(bottom<=0 || top>=this.line || k.x+k.w<0 || k.x>this.w)return
+    const y=Math.max(0,top)
+    return {x:k.x+k.w*.08,y,w:k.w*.84,h:Math.max(4,Math.min(this.line,bottom)-y),black:k.black}
+  }
+  noteAt<T extends {pitchMidi:number,startTimeSeconds:number,durationSeconds:number}>(notes:readonly T[],x:number,y:number,time:number,beat:number){
+    let found:T|undefined, black=false
+    for(const n of notes){
+      const r=this.noteRect(n,time,beat)
+      if(!r || x<r.x || x>r.x+r.w || y<r.y || y>r.y+r.h || (black && !r.black))continue
+      found=n;black=r.black
+    }
+    return found
+  }
+
   private ambient(c:Ctx){
     const w=this.w,r=this.ratio,line=this.line
     for(let side=0;side<2;side++){
@@ -418,6 +440,10 @@ export class Scene {
     const top=bottom-h
     const ratio=this.ratio
     c.setTransform(ratio,0,0,ratio,0,bottom*ratio)
+    if(this.glowing){
+      c.strokeStyle=col[3]+'30';c.lineWidth=8;c.stroke(art.path)
+      c.strokeStyle=col[3]+'60';c.lineWidth=4;c.stroke(art.path)
+    }
     c.fillStyle=art.fill
     c.fill(art.path)
     c.strokeStyle=col[0]
@@ -454,6 +480,8 @@ export class Scene {
       c.fillText(String(finger), x + w / 2, top + 10)
     }
     if (this.labels && h > 12) {
+      const outline = this.glowing && w >= 13
+      if (outline) { c.strokeStyle = col[4]==='#ffffff' ? '#090a12cc' : '#ffffffaa'; c.lineWidth = 2.5; c.lineJoin = 'round' }
       c.fillStyle = col[4]
       c.font = art.font
       c.textAlign = 'center'
@@ -465,7 +493,10 @@ export class Scene {
         c.rotate(-Math.PI / 2)
         c.fillText(art.label, 0, 0, Math.min(h - 3, 23))
         c.restore()
-      } else c.fillText(art.label, x + w / 2, center, w - 2)
+      } else {
+        if (outline) c.strokeText(art.label, x + w / 2, center, w - 2)
+        c.fillText(art.label, x + w / 2, center, w - 2)
+      }
     }
   }
 
@@ -473,7 +504,9 @@ export class Scene {
     const { ctx: c, line, w, h, ratio } = this
     if (w <= 0 || h <= 0 || !this.fade) return
     const { song, listening } = t
-    if (this.cachedColors[0]!==t.colors[0] || this.cachedColors[1]!==t.colors[1]) {
+    const glowing=t.theme!=='clean'
+    if (this.glowing!==glowing || this.cachedColors[0]!==t.colors[0] || this.cachedColors[1]!==t.colors[1]) {
+      this.glowing=glowing
       this.invalidateTiles()
       this.cachedColors = t.colors.slice()
       this.shades = t.colors.map(colors)
@@ -495,14 +528,14 @@ export class Scene {
       this.beams.clear()
       this.active.clear()
     }
-    const fx = t.effects && this.motion
+    const fx = glowing && t.effects && this.motion
     // The first drawImage of a new surface can synchronously rasterize
     // it. Prime both textures behind the opaque bed on the setup frame
     // so that work never waits for the first audible hammer.
     if(fx && !this.lights.length)this.ambient(c)
-    if(t.effects && !this.halos.length)this.prepareHalos(c)
+    if(glowing && t.effects && !this.halos.length)this.prepareHalos(c)
     c.drawImage(this.backdrop, 0, 0, this.backdrop.width / ratio, this.backdrop.height / ratio)
-    const ahead = clamp(song.beat * 5.25, 3, 5.4), scale = line / ahead
+    const ahead = this.ahead(song.beat), scale = line / ahead
     c.save()
     c.beginPath()
     c.rect(0, 0, w, line)
@@ -616,6 +649,10 @@ export class Scene {
     // Redraw black keys over their neighbours whenever a white key lights.
     for (const k of this.keys) if (k.black && k.x+k.w>=-4 && k.x<=w+4 && (active.has(k.midi) ||
       active.has(k.midi - 1) || active.has(k.midi + 1))) this.stamp(c, k, active.has(k.midi))
+    if (glowing) for (const m of active) {
+      const k=this.keys[m-LOW]
+      glow(c,k.x+k.w/2,line+this.keyHeight*(k.black?.3:.6),k.w*(k.black?1.1:.9),this.keyHeight*.45,this.palette(m)[0]+'70')
+    }
     for (const p of pending) {
       const k=this.keys[p-LOW]
       const center=k.x+k.w/2
@@ -662,7 +699,7 @@ export class Scene {
     }
     for (const m of active) {
       const k = this.keys[m - LOW], x = k.x + k.w / 2, col = this.palette(m)
-      if (!t.effects || x+k.w*2.6<0 || x-k.w*2.6>w) continue
+      if (!glowing || !t.effects || x+k.w*2.6<0 || x-k.w*2.6>w) continue
       const halo=this.halos[col===this.shades[0]?0:1]
       const half=halo.x*k.w
       c.drawImage(halo.image,x-half,halo.y,half*2,halo.image.height/ratio)

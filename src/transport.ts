@@ -70,6 +70,7 @@ export class Transport {
   clockRevision = 0
   colors = ['#bb66ff','#32dfff']
   effects = true
+  theme: 'clean' | 'glow' = 'glow'
   loopRegion?: [number, number]
   private pedals = new Map<string, number>()
   confirmations = new Map<number,number>()
