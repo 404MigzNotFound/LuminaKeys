@@ -597,8 +597,10 @@ export function ringingChords(notes:Note[],pcm:Float32Array,pulses:Pulse[]) {
   return keys.filter(n=>n.durationSeconds>0).sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds || a.pitchMidi-b.pitchMidi)
 }
 
-export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, side?:Float32Array, pulses:Pulse[]=transients(pcm,sampleRate)) {
+export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, side?:Float32Array, pulses:Pulse[]=transients(pcm,sampleRate),
+    key?:{root:number,minor:boolean}) {
   let pulse=0
+  const scale=key && (key.minor ? [0,2,3,5,7,8,10] : [0,2,4,5,7,9,11]).map(i=>(key.root+i)%12)
   const attacks = new Set<Note>()
   const prior = new Map<number, Note>()
   const accepted: Note[] = []
@@ -609,10 +611,17 @@ export function refine(candidates: Candidate[], pcm: Float32Array, mixed=false, 
     while(pulse<pulses.length && pulses[pulse].time<n.startTimeSeconds-.055) pulse++
     const transient=pulses[pulse]
     const noisy=transient?.noise && transient.time<=n.startTimeSeconds+.055
-    if ((mixed || noisy) && unpitched(n,pcm,support)) continue
+    // A middle-register chord tone in key, over a bass already accepted as its
+    // root, needs 12% less harmonic support. Loud peaks mask these voices.
+    const voicing = n.pitchMidi>=48 && n.pitchMidi<=67 && !!scale?.includes(n.pitchMidi%12) &&
+      accepted.some(b=>b.pitchMidi<48 && [0,3,4,7].includes((n.pitchMidi-b.pitchMidi)%12) &&
+        scale.includes(b.pitchMidi%12) &&
+        b.startTimeSeconds<=n.startTimeSeconds+.055 && endOf(b)>n.startTimeSeconds+.05)
+    const ease = voicing ? .88 : 1
+    if ((mixed || noisy) && unpitched(n,pcm,support/ease)) continue
     // Reject short percussion leaks and weak, synchronous harmonics. Real
     // octave doublings with independent attacks survive these checks.
-    if (support === 0 || (weak && support < .009 && (n.durationSeconds < .18 || n.amplitude < .31))) continue
+    if (support === 0 || (weak && support < .009*ease && (n.durationSeconds < .18 || n.amplitude < .31))) continue
     const clearTone=mixed && n.pitchMidi>=48 && support>.12 && n.onset>.38
     if (!clearTone && weak && n.durationSeconds < .105 && n.amplitude < .34) continue
     if (weak && [12,19,24].some(interval => {

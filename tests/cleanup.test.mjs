@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { cleanup } from '../src/cleanup.ts'
 import { tuningOffset, retune } from '../src/tuning.ts'
 import { Scheduler } from '../src/scheduler.ts'
+import { arrangement } from '../src/arrange.ts'
 import { songFromNotes } from '../src/music.ts'
 import { Transport } from '../src/transport.ts'
 
@@ -92,4 +93,35 @@ test('a speed change keeps position, decay age and proportional durations',()=>{
     const up=audio.calls.find(c=>c[0]==='release' && c[4]===1)
     assert.ok(Math.abs(up[3]-down[4]-2)<1e-9)
   }finally{transport.pause()}
+})
+
+// A held key as a sine that dips while an upper chord lands at 1 s.
+const held=(level)=>Float32Array.from({length:2*22050},(_,i)=>{
+  const t=i/22050
+  return level(t)*Math.sin(2*Math.PI*110*t)
+})
+const chord=[note(57,0,.01),note(64,1.01,.5),note(45,0,.98),note(45,1.12,.6)]
+  .slice(1).sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds)
+const basses=pcm=>cleanup(chord,pcm).notes.filter(n=>n.pitchMidi===45)
+
+test('a held bass dipped by a chord hit is rejoined, a fresh strike is not',()=>{
+  assert.equal(basses(held(t=>t>.98 && t<1.08 ? .2 : .4)).length,1)
+  assert.equal(basses(held(t=>t<.98 ? .25 : t<1.08 ? .05 : .6)).length,2)
+})
+
+test('brief doubtful semitone neighbors are absorbed into the longer melody note',()=>{
+  const line=(...extra)=>cleanup([note(67,0,.5),...extra]).notes
+  const join=line(note(68,.51,.08,.6))
+  assert.equal(join.length,1)
+  assert.ok(Math.abs(join[0].durationSeconds-.59)<1e-9)
+  assert.equal(line(note(68,.51,.08,.9)).length,2)
+  assert.equal(line(note(68,.56,.08,.6)).length,2)
+})
+
+test('the left hand ducks under a sounding right-hand note in audio scores only',()=>{
+  const notes=[{...note(48,0,1,.9,.6),hand:'Left'},{...note(72,0,1,.9,.6),hand:'Right'},{...note(48,2,1,.9,.6),hand:'Left'}]
+  const levels=kind=>arrangement(songFromNotes('Duck','',notes,3,.5,kind),'Original','Both',false,{part:'All'}).notes
+    .filter(n=>n.pitchMidi===48).map(n=>+n.amplitude.toFixed(3))
+  assert.deepEqual(levels('Audio'),[.492,.6])
+  assert.deepEqual(levels('MIDI'),[.6,.6])
 })

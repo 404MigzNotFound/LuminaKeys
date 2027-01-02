@@ -10,6 +10,7 @@ import { transients } from './evidence.ts'
 import type { Note } from './music.ts'
 import { sampleRate as rate, candidate, joinWindow, refine } from './transcription.ts'
 import { cleanup } from './cleanup.ts'
+import { tonalCenter } from './arrange.ts'
 import { measureVelocity } from './touch.ts'
 import { tuningOffset, retune, retuneRatio } from './tuning.ts'
 
@@ -104,7 +105,7 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
   const detected:Note[]=notes.map(({pitchMidi,startTimeSeconds,durationSeconds,amplitude,peak,onset})=>
     ({pitchMidi,startTimeSeconds,durationSeconds,amplitude,confidence:.55*peak+.45*onset}))
   const pulses=transients(pcm,rate)
-  const {result:cleaned,audit}=verify(detected,refine(notes,pcm,mixed,side,pulses),pcm,pulses,reference)
+  const {result:cleaned,audit}=verify(detected,refine(notes,pcm,mixed,side,pulses,tonalCenter(notes)),pcm,pulses,reference)
   postMessage({stage:'Checking rhythm, bass and chord changes'})
   const timing=rhythmOf([...cleaned,...guide].sort((a,b)=>a.startTimeSeconds-b.startTimeSeconds),pcm.length/rate,pulses)
   const result=adjustAttacks(cleaned,pulses)

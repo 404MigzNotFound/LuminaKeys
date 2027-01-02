@@ -438,11 +438,18 @@ function touched(source:Song,score:Song):Song {
   const heard=new Map<string,Note>()
   for(const n of source.tracked?.length ? [...source.notes,...source.instruments??[]] : source.notes)
     heard.set(n.pitchMidi+'@'+n.startTimeSeconds,n)
-  return {...score,notes:score.notes.map(n=>{
+  const notes=score.notes.map(n=>{
     const from=heard.get(n.pitchMidi+'@'+n.startTimeSeconds)
     if(n.lead || from?.touch===undefined || !from.amplitude)return n
     return {...n,amplitude:clamp(from.touch*n.amplitude/from.amplitude,.25,1)}
-  })}
+  })
+  // Keep the tune clear: the left hand gives way while the right is sounding.
+  // Entered and imported MIDI keeps its own dynamics.
+  if(!audioScore(source)) return {...score,notes}
+  const tune=notes.filter(n=>n.hand==='Right')
+  return {...score,notes:notes.map(n=>n.hand==='Left' && !n.lead &&
+    tune.some(r=>r.startTimeSeconds<=n.startTimeSeconds+.045 && endOf(r)>n.startTimeSeconds)
+    ? {...n,amplitude:Math.min(n.amplitude,Math.max(.25,n.amplitude*.82))} : n)}
 }
 
 function arranged(song:Song,difficulty:Difficulty,hands:Hands,lead:boolean,options:Arrangement):Song {

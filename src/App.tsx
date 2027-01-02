@@ -1,3 +1,4 @@
+import { engine } from './versions.ts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -643,6 +644,7 @@ function App() {
             onClick={() => setPanel('How to play')}><CircleHelp /></button>
         </div>
       </div>
+      <small className="build-tag">v{__APP_VERSION__} · Engine v{engine(false)}/{engine(true)}</small>
     </header>
 
     <div className="shell workspace">
