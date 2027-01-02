@@ -10,6 +10,7 @@ import { transients } from './evidence.ts'
 import type { Note } from './music.ts'
 import { sampleRate as rate, candidate, joinWindow, refine } from './transcription.ts'
 import { cleanup } from './cleanup.ts'
+import { measureVelocity } from './touch.ts'
 import { tuningOffset, retune, retuneRatio } from './tuning.ts'
 
 // The worker is dedicated to one file. Terminating it also cancels any in-flight
@@ -119,7 +120,8 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
     }
   }
   measureTouch(result,pcm)
-  const tidy=cleanup(result)
+  const tidy=cleanup(result,pcm)
+  measureVelocity(tidy.notes,pcm)
   if(tidy.merged) audit.counts.Merged=(audit.counts.Merged??0)+tidy.merged
   if(tidy.rejected) audit.counts.Rejected=(audit.counts.Rejected??0)+tidy.rejected
   const clock=(n:Note)=>({...n,startTimeSeconds:n.startTimeSeconds*ratio,durationSeconds:n.durationSeconds*ratio})

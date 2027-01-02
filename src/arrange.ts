@@ -221,7 +221,38 @@ function splitHands(song: Song) {
     groups[i]=groups[i].map((n,j)=>({...n, hand:n.hand ?? (j<split.cut || (audioScore(song) && n.pitchMidi<=43) ? 'Left':'Right')}))
     best=split.back
   }
+  if (audioScore(song)) followVoices(groups,song.notes)
   return groups
+}
+
+// A line wandering around middle C stays in the hand that is playing it. Only
+// G3..G4 is ambiguous; outside it the chord split decides. Explicit hands win.
+function followVoices(groups:Note[][],source:Note[]) {
+  const fixed=new Set(source.filter(n=>n.hand || n.finger).map(n=>n.pitchMidi+'@'+n.startTimeSeconds))
+  const past:Note[]=[]
+  for (const group of groups) {
+    for (const n of group) {
+      const t=n.startTimeSeconds
+      if (n.pitchMidi<55 || n.pitchMidi>67 || fixed.has(n.pitchMidi+'@'+t)) continue
+      // The closest recent key in an earlier chord is this line's last step.
+      let prior:Note|undefined, best=Infinity
+      for (let i=past.length-1; i>=0 && t-past[i].startTimeSeconds<2; i--) {
+        const p=past[i], step=Math.abs(p.pitchMidi-n.pitchMidi)
+        if (step>4 || t-endOf(p)>.6) continue
+        const score=step+(t-p.startTimeSeconds)*4
+        if (score<best) { best=score; prior=p }
+      }
+      if (!prior?.hand || prior.hand===n.hand) continue
+      const hand=prior.hand
+      // Do not stretch past a ninth or cross the other hand's held keys.
+      const held=[...past.filter(p=>endOf(p)>t+.025),...group.filter(k=>k!==n)]
+      if (held.some(k=>k.hand===hand ? Math.abs(k.pitchMidi-n.pitchMidi)>14 :
+        hand==='Left' ? k.pitchMidi<n.pitchMidi : k.pitchMidi>n.pitchMidi)) continue
+      n.hand=hand
+    }
+    past.push(...group)
+    if (past.length>64) past.splice(0,past.length-64)
+  }
 }
 
 function fingers(part:Note[], hand:Hand) {
@@ -398,6 +429,23 @@ function redistribute(notes:Note[],source:Note[],expressive=false){
 }
 
 export function arrangement(song:Song,difficulty:Difficulty,hands:Hands,lead:boolean,options:Arrangement) {
+  return touched(song,arranged(song,difficulty,hands,lead,options))
+}
+
+// Arrange on detection salience, then play at the recorded touch, keeping any
+// ducking the arrangement applied. A sung lead is already shaped from its level.
+function touched(source:Song,score:Song):Song {
+  const heard=new Map<string,Note>()
+  for(const n of source.tracked?.length ? [...source.notes,...source.instruments??[]] : source.notes)
+    heard.set(n.pitchMidi+'@'+n.startTimeSeconds,n)
+  return {...score,notes:score.notes.map(n=>{
+    const from=heard.get(n.pitchMidi+'@'+n.startTimeSeconds)
+    if(n.lead || from?.touch===undefined || !from.amplitude)return n
+    return {...n,amplitude:clamp(from.touch*n.amplitude/from.amplitude,.25,1)}
+  })}
+}
+
+function arranged(song:Song,difficulty:Difficulty,hands:Hands,lead:boolean,options:Arrangement):Song {
   const input=interpreted(song,lead,options)
   if(options.raw && song.detected?.length) return input
   if(options.natural && audioScore(song) && difficulty==='Original' && options.part==='All'){

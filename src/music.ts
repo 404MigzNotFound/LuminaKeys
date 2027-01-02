@@ -7,6 +7,7 @@ export interface Note {
   confidence?: number
   continuationOf?: number
   sourceLevel?: number
+  touch?: number
   decayRatio?: number
   reason?:string
   lead?: boolean
