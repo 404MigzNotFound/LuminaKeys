@@ -6,7 +6,11 @@ class PianoCapture extends AudioWorkletProcessor {
     const { start, duration } = options.processorOptions
     this.first = Math.round(start * sampleRate)
     this.nextReport = options.processorOptions.progress ? sampleRate : Infinity
-    this.buffer = new Float32Array(Math.round(duration * sampleRate))
+    // Comparison takes are mono. Downloads ask for both channels, stored
+    // back to back in one buffer.
+    this.channels = options.processorOptions.channels ?? 1
+    this.frames = Math.round(duration * sampleRate)
+    this.buffer = new Float32Array(this.frames * this.channels)
   }
 
   process(inputs, outputs) {
@@ -16,13 +20,19 @@ class PianoCapture extends AudioWorkletProcessor {
     const offset = this.offset ?? (currentFrame - this.first)
     const length = outputs[0][0].length
     const channels = inputs[0]
-    for (let i=Math.max(0,-offset); i<length && offset+i<this.buffer.length; i++) {
+    for (let i=Math.max(0,-offset); i<length && offset+i<this.frames; i++) {
+      if (!channels.length) continue
+      if (this.channels === 2) {
+        this.buffer[offset+i] = channels[0][i]
+        this.buffer[this.frames+offset+i] = (channels[1] ?? channels[0])[i]
+        continue
+      }
       let sum = 0
       for (const channel of channels) sum += channel[i]
-      if (channels.length) this.buffer[offset+i] = sum/channels.length
+      this.buffer[offset+i] = sum/channels.length
     }
     this.offset = offset+length
-    if (this.offset < this.buffer.length) {
+    if (this.offset < this.frames) {
       // Report completed PCM, never wall time or an estimated position.
       // Direct waveform probes still get only the final transfer.
       if (this.offset >= this.nextReport) {

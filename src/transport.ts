@@ -45,11 +45,11 @@ export class Transport {
     this.targets = targetsFor(this.song.notes,value)
     this.seek(this.time)
   }
-  private schedule() {
+  private schedule(heldSpeed=this.speed) {
     this.scheduler.cancel()
     if (this.playing && this.auto && !this.wait && this.mix !== 'Instruments' && this.voice?.clock)
       this.scheduler.start(this.voice,this.song,this.time,this.speed,
-        this.loop && this.loopRegion ? this.loopRegion[1] : this.song.duration,this.useBacking ? this.backing : undefined)
+        this.loop && this.loopRegion ? this.loopRegion[1] : this.song.duration,this.useBacking ? this.backing : undefined,undefined,heldSpeed)
   }
   private warmPhrase(at=this.time) {
     const notes = this.song.notes
@@ -352,11 +352,13 @@ export class Transport {
     ++this.clockRevision
     this.snapshot()
     this.passes = 0
+    // Held strings have been decaying since their strike at the old speed.
+    const previous = this.speed
     this.speed = speed
     this.anchor = performance.now()
     this.offset = this.time
     if (this.backing) this.backing.playbackRate = this.speed
-    this.schedule()
+    this.schedule(previous)
   }
 
   setLoop(on: boolean) {

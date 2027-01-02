@@ -74,18 +74,23 @@ export function beatOf(notes: Note[]) {
 }
 
 const keys = ['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B']
-export function keyOf(notes: Note[]) {
+export function tonalCenter(notes: Note[]) {
   const chroma = new Float64Array(12)
   for (const n of notes) chroma[n.pitchMidi % 12] += Math.min(n.durationSeconds, 3) * n.amplitude
-  let best = -Infinity, key = ''
+  let best = -Infinity, key = { root:0, minor:false }
   for (let root = 0; root < 12; root++) for (const minor of [false,true]) {
     const scale = minor ? [0,2,3,5,7,8,10] : [0,2,4,5,7,9,11]
     const weight = (i: number) => chroma[(root + i) % 12]
     const score = scale.reduce((sum,n) => sum + weight(n), 0) + weight(0) * .5 +
       weight(7) * .25 + weight(scale[2]) * .16 + ((notes.at(-1)?.pitchMidi ?? -1) % 12 === root ? weight(0) * .12 : 0)
-    if (score > best) { best = score; key = (root===1 && !minor ? 'D♭' : keys[root]) + (minor ? ' minor' : ' major') }
+    if (score > best) { best = score; key = { root, minor } }
   }
   return key
+}
+
+export function keyOf(notes: Note[]) {
+  const { root, minor } = tonalCenter(notes)
+  return (root===1 && !minor ? 'D♭' : keys[root]) + (minor ? ' minor' : ' major')
 }
 
 // Find a continuous line through the whole phrase. Taking the highest note

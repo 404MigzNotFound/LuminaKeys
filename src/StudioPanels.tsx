@@ -13,6 +13,7 @@ import { clamp, clock, idOf, nameOf, songFromNotes } from './music.ts'
 import type { Note, Song } from './music.ts'
 import { presets } from './piano.ts'
 import type { Piano } from './piano.ts'
+import { SaveMedia } from './SaveMedia.tsx'
 import type { Transport } from './transport.ts'
 
 function Segments<T extends string>({ options, value, pick, labels }: {
@@ -381,7 +382,8 @@ export function Practice({ song:original, draft, discard, prior, saveVersion, t,
       <button className="secondary" disabled={!!draft} onClick={edit}><ListMusic/>Edit notes</button>
       <button className="secondary" disabled={!!draft} onClick={download}><Download/>Export MIDI</button>
     </div>
-    <p>Editing uses the full score. MIDI exports the active arrangement.</p>
+    {!draft && piano && <SaveMedia song={t.song} piano={piano} before={()=>{t.pause();update()}}/>}
+    <p>Editing uses the full score. MIDI, MP3 and video export the active arrangement as piano.</p>
     {!draft && song.source && <div className="panel-unit">
       <Toggle name="Separate vocals" value={mixed} change={setMixed} detail="Use for mixed recordings. Leave off for solo piano."/>
       <button className="secondary w-full" onClick={()=>reanalyze(mixed)}><Sparkles/>Reanalyze from Original</button>

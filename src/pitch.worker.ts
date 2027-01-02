@@ -9,6 +9,8 @@ import { rhythmOf, adjustAttacks } from './rhythm.ts'
 import { transients } from './evidence.ts'
 import type { Note } from './music.ts'
 import { sampleRate as rate, candidate, joinWindow, refine } from './transcription.ts'
+import { cleanup } from './cleanup.ts'
+import { tuningOffset, retune, retuneRatio } from './tuning.ts'
 
 // The worker is dedicated to one file. Terminating it also cancels any in-flight
 // model operations and frees the backend, even during a long CPU inference.
@@ -30,6 +32,14 @@ async function prepare(url: string) {
 
 async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:Note[]=[],reference?:Int16Array) {
   const detector = await model
+  // Work at concert pitch, then report times on the source recording's clock.
+  const tuning=tuningOffset(pcm,rate), ratio=tuning ? retuneRatio(tuning) : 1
+  if(tuning){
+    pcm=retune(pcm,tuning)
+    side=side && retune(side,tuning)
+    reference=reference && retune(reference,tuning)
+    guide=guide.map(n=>({...n,startTimeSeconds:n.startTimeSeconds/ratio,durationSeconds:n.durationSeconds/ratio}))
+  }
   type Event = NonNullable<ReturnType<typeof candidate>>
   const notes: Event[] = []
   // Overlap windows to keep both the model and onset detector away from seams.
@@ -109,7 +119,13 @@ async function analyze(pcm: Float32Array, mixed=false, side?:Float32Array,guide:
     }
   }
   measureTouch(result,pcm)
-  postMessage({notes:result,detected,audit,...timing,chords})
+  const tidy=cleanup(result)
+  if(tidy.merged) audit.counts.Merged=(audit.counts.Merged??0)+tidy.merged
+  if(tidy.rejected) audit.counts.Rejected=(audit.counts.Rejected??0)+tidy.rejected
+  const clock=(n:Note)=>({...n,startTimeSeconds:n.startTimeSeconds*ratio,durationSeconds:n.durationSeconds*ratio})
+  postMessage({notes:tidy.notes.map(clock),detected:detected.map(clock),audit,
+    beat:timing.beat*ratio,rhythm:timing.rhythm,grid:timing.grid.map(b=>({...b,time:b.time*ratio})),
+    chords:chords.map(c=>({...c,time:c.time*ratio,end:c.end*ratio}))})
 }
 
 self.addEventListener('unhandledrejection', () => {

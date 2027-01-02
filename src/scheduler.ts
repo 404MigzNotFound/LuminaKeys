@@ -82,7 +82,7 @@ export class Scheduler {
       this.events = events.sort((a,b)=>a.time-b.time)
     }
   }
-  start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement, epoch?:number) {
+  start(audio:Instrument, song:Song, from:number, speed:number, stop:number, media?:HTMLAudioElement, epoch?:number, heldSpeed=speed) {
     this.cancel()
     if (!audio.clock) return
     this.audio = audio
@@ -92,11 +92,11 @@ export class Scheduler {
     this.stop = stop
     this.prepare(song)
     if (this.media && (this.media.paused || this.media.seeking || this.media.readyState<3)) this.stalled=true
-    else this.restore(from,epoch)
+    else this.restore(from,epoch,heldSpeed)
     this.fill()
     this.timer = setInterval(this.fill,20)
   }
-  private restore(from:number,epoch?:number) {
+  private restore(from:number,epoch?:number,heldSpeed=this.speed) {
     const audio = this.audio!
     this.cursor = 0
     const pedals = new Map<number,number>()
@@ -138,7 +138,7 @@ export class Scheduler {
     for (const [id,n] of sustained) {
       if (endOf(n) === from && (pedals.get(n.channel ?? 0) ?? 0)<.5) continue
       const pitch = clamp(n.pitchMidi,21,108)
-      audio.attack(pitch,n.amplitude,false,this.anchor,id,n.channel,(from-n.startTimeSeconds)/this.speed,n.lead)
+      audio.attack(pitch,n.amplitude,false,this.anchor,id,n.channel,(from-n.startTimeSeconds)/heldSpeed,n.lead)
       if (endOf(n)<from) audio.release(pitch,false,this.anchor,id,true)
     }
   }

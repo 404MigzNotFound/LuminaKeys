@@ -193,6 +193,11 @@ export class Piano implements Instrument {
   }
 
   unlock() { return start() }
+  // A silent side connection for recorders without an audio output.
+  tap(node:AudioNode) {
+    this.ceiling.connect(node)
+    return () => { this.ceiling.disconnect(node) }
+  }
   volume(v: number) { this.output.gain.rampTo(v, .025) }
   setRoom(v: number) {
     this.ambience = clamp(v, 0, .55)
